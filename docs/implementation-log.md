@@ -222,3 +222,84 @@ von ©swisstopo mit 69 120 Innenzellen, alle gültig.
   Überschreitungen sind Nord- und Südhöhe gleich. Der Vorgänger ersetzt
   die Null durch 10⁻⁸. Terrain behält die Null und gibt bei vollständig
   flachem Gelände NaN als Exposition zurück.
+
+## T2.1 – Schummerung und lokales Relief
+
+20. Dezember 2026, Arbeitsbaum auf `595a79c`, macOS ARM64, Gradle 9.9.3,
+Temurin 25.0.5 und Java-Release 21. Beide Snapshot-JARs haben dieselben
+SHA-256-Werte wie in T0. Die 47 bisherigen Tests bestanden vor und nach
+dem Verschieben von `Operation` und `Terrain` ins interne Paket.
+
+```sh
+./gradlew clean check installDist javadoc javadocJar docImages
+shasum -a 256 docs/images/*/*.png > build/images.sha256
+./gradlew --offline docImages
+shasum -a 256 -c build/images.sha256
+```
+
+67 JUnit-Tests erfolgreich, keine ausgelassen. Für alle vier neuen
+Verfahren stimmen die Werte des zweiten DEM-Bands im Java-Fenster,
+im Gesamtbild und mit `--bounds` bzw. `--window` einschliesslich NaN
+überein. Die [Prüffälle](roadmap.md#5-t21-prüffälle) umfassen u. a.
+Kachelnähte, Masken, Reihenfolge und Einheiten der Bänder, extreme
+Gewichte und abgelehnte Kombinationen ohne Ausgabedatei.
+Die installierte CLI unter Java 21 liess ein vorhandenes Ziel unverändert.
+Ein vorhandenes Ziel, `--compute_edges` und Gewichte mit Summe null
+lieferten jeweils Exit-Code 1, leeres stdout und einen Hinweis auf stderr.
+
+### Referenzwerte auf dem Solothurner Ausschnitt
+
+Unter Temurin 21.0.10 mit GDAL 3.13.3 und NumPy. Der zweite Aufruf
+benötigt zusätzlich RVT-Py 2.2.1 mit SciPy (lokal 1.18.1).
+
+```sh
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+```
+
+[Eingabe](../examples/fixtures/README.md) war swissALTI3D von ©swisstopo,
+290 × 242 Zellen, 0,5 m Auflösung. Die Einzelbeleuchtung verwendet
+315°/35°, der Stapel die vier Hauptrichtungen ab Nord bei 30°,
+SLRM ein Quadrat von 10 m Radius. Die Mittel wurden unabhängig aus
+den gelesenen Bändern berechnet. Für `terrainvis@1869a98` wurde
+`RvtRenderer.renderTile` direkt vor der Byte-Streckung aufgerufen,
+wie in T1 mit GeoTools 35.2 und CRS-Platzhalter. Der Vergleich
+umfasst den alten Rechenkern ohne den früheren Dateischreibpfad.
+
+| Vergleich | Werte | Grösste absolute Abweichung | Spalte, Zeile, ggf. Band |
+|---|---:|---:|---|
+| GDAL Horn | 69 120 | 0,499999901 Byte-Stufen | 47, 142 |
+| GDAL Zevenbergen–Thorne | 69 120 | 0,499993564 Byte-Stufen | 131, 55 |
+| terrainvis Einzelschummerung | 69 120 | 8,105 × 10⁻⁸ | 23, 205 |
+| terrainvis Stapel | 276 480 | 1,129 × 10⁻⁷ | 157, 200, 1 |
+| terrainvis SLRM | 50 500 | 2,383 × 10⁻⁷ m | 157, 202 |
+| RVT-Py Einzelschummerung | 69 120 | 9,016 × 10⁻⁸ | 5, 55 |
+| RVT-Py Stapel und vier einzelne Richtungen | je 276 480 | 1,106 × 10⁻⁷ | 182, 182, 1 |
+| RVT-Py SLRM | 50 500 | 1,525 × 10⁻⁵ m | 50, 30 |
+| NumPy SLRM, direktes 41 × 41-Mittel | 50 500 | 2,842 × 10⁻¹⁴ m | 136, 25 |
+| Mittel, gleich gewichtet | 69 120 | 0 | überall |
+| Mittel, Gewichte 0, 1, 0, 3 | 69 120 | 2,220 × 10⁻¹⁶ | 176, 4 |
+
+Keine Überschreitungen der [Toleranzen](roadmap.md#6-referenzen-und-vorversuche-für-t21)
+und keine Gültigkeitsunterschiede in den vollständigen Innenfenstern.
+Bei GDAL wurde `1 + 254 × Intensität` gegen die Byte-Werte geprüft.
+RVT-Py liefert beim Stapel nur 240 × 288 Zellen je Band. Der Vergleich
+beginnt deshalb bei (1, 1) der Quelle. Terrain behält das ganze Grid
+und lässt im strengen Modus den Rand ungültig. Für SLRM entfällt der
+20 Zellen breite Rand im Vergleich. Lücken führen in Terrain zu NaN
+statt zu einem Mittel aus einer kleineren Nachbarschaft.
+Auf der 41 × 41-Ost-Rampe ergab die Standardschummerung am Westrand
+NaN und mit `--compute-edges` wie im Inneren 0,81515581. Bei Radius 1 m
+und einer isolierten Spitze von 9 m ergab SLRM 8 m, mit fehlendem
+Westnachbarn NaN.
+
+### Beispiele und Bilder
+
+Die [vier Reliefrezepte](recipes/relief/relief.adoc) liefen unter Java 21
+gegen die installierte Distribution. Alle sieben neuen und zwölf bisherigen
+Java- und CLI-Dateipaare enthielten dieselben Werte. Bei (145, 121) ergaben
+sich 0,389126 bei gleichen Gewichten und 0,234241 bei Gewichten 0, 1, 0, 3
+sowie +0,739549 m für SLRM mit 10 m Radius. Die elf Abbildungen waren
+im zweiten Lauf bytegleich. Der [lokale Handbuchbau](../README.md#handbuch)
+mit Thoth Biblios `8412bec` enthielt alle elf Bilder, die Java-Beispiele,
+Anker, Navigation und Suchindex.

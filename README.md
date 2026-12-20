@@ -2,12 +2,15 @@
 
 Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
 Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
+Für Reliefdarstellungen stehen Schummerungen aus einer oder mehreren
+Richtungen und das lokale Reliefmodell (SLRM) zur Verfügung.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
 ## Handbuch
 
-Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die [Fachreferenz](docs/morphometry/derivatives.adoc)
+Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die Fachreferenz für
+[Morphometrie](docs/morphometry/derivatives.adoc) und [Relief](docs/relief/relief.adoc)
 und [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) und einen
 [swissALTI3D-Ausschnitt](docs/recipes/morphometry/local-terrain.adoc) aus Solothurn (©swisstopo).
@@ -135,9 +138,9 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 - Höhen nach Anwendung von Band-Scale und -Offset müssen in Metern vorliegen.
   Fehlt die Bandeinheit, nehmen API und CLI Meter an. Die CLI meldet dies
   auf stderr. NoData und interne Masken gelten vor der Skalierung.
-- Fehlende benötigte Nachbarn ergeben NaN. Bei Neigung, Exposition und
-  Normalen setzt `--compute-edges` das Gelände am äusseren Quellrand
-  linear fort. Datenlücken bleiben erhalten.
+- Fehlende benötigte Nachbarn ergeben NaN. Bei Neigung, Exposition,
+  Normalen und allen drei Schummerungen setzt `--compute-edges` das
+  Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
 - Die Ausgabe enthält Float64-Werte mit NaN als NoData. Das horizontale
   CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
 
@@ -153,5 +156,27 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 | TRI | `--method riley` (Standard) bildet die Wurzel der Summe der quadrierten Höhendifferenzen, `--method wilson` die mittlere absolute Differenz. |
 | TPI | Zentralhöhe minus Nachbarmittel. Standard sind acht Nachbarn. Mit `--radius` in Metern wählt `--shape circle` (Standard) einen Kreis, `--shape square` ein Quadrat. |
 | Rauheit | Grösste absolute Höhendifferenz zum Zentrum in Metern. |
+
+## Relief
+
+```sh
+terrain relief hillshade dem.tif shade.tif
+terrain relief multi-hillshade dem.tif four.tif --directions 4 --sun-elevation 30
+terrain relief mean-hillshade dem.tif mean.tif --azimuths 270,90 --weights 3,1
+terrain relief slrm dem.tif local.tif --radius 10
+```
+
+`terrain` steht hier für `build/install/terrain/bin/terrain`.
+Die Standardbeleuchtung kommt aus Nordwesten (315°) bei 35° Sonnenhöhe.
+`--sun-azimuth` und `--sun-elevation` ändern die Winkel. Die drei
+Schummerungen unterstützen `--method`, `--z-factor` und `--compute-edges`.
+Sie liefern Intensitäten von 0 bis 1. `multi-hillshade` schreibt ein Band
+pro Richtung, `mean-hillshade` deren Mittel. Beide verwenden standardmässig
+16 gleichmässig verteilte Richtungen ab Nord.
+
+SLRM zieht das lokale Mittel einschliesslich der Mitte von der Höhe ab.
+`--radius` in Metern ist erforderlich, `--shape` ist standardmässig
+`square`. Die [Reliefrezepte](docs/recipes/relief/relief.adoc) zeigen
+alle vier Verfahren mit Java und CLI.
 
 Der [Etappenplan](docs/roadmap.md) beschreibt den weiteren Ausbau.

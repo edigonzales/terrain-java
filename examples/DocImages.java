@@ -26,21 +26,31 @@ public final class DocImages {
         Path dir = Files.createTempDirectory(Path.of("build"), "doc-images-");
         try {
             Slope.run(dir);
-            figure(dir, "slope", 4, new Panel("hill", "Elevation (m)", 500, 580),
+            figure(dir, "morphometry/slope", 4, new Panel("hill", "Elevation (m)", 500, 580),
                     new Panel("slope", "Slope (°)", 0, 60));
             LocalTerrain.run(dir);
-            figure(dir, "gradients", 2, new Panel("central", "Central differences (°)", 0, 80),
+            figure(dir, "morphometry/gradients", 2, new Panel("central", "Central differences (°)", 0, 80),
                     new Panel("horn", "Horn (°)", 0, 80));
-            figure(dir, "edges", 20, new Panel("central", "Strict (°)", 0, 20),
+            figure(dir, "morphometry/edges", 20, new Panel("central", "Strict (°)", 0, 20),
                     new Panel("edges", "Extrapolated (°)", 0, 20));
-            figure(dir, "direction", 2, new Panel("aspect", "Downhill azimuth (°)", 0, 360, 0, COMPASS),
+            figure(dir, "morphometry/direction", 2, new Panel("aspect", "Downhill azimuth (°)", 0, 360, 0, COMPASS),
                     new Panel("normals", "Upward component", 0, 1, 2, COLORS));
-            figure(dir, "curvature", 2, new Panel("profile", "Profile (1/m)", -1, 1),
+            figure(dir, "morphometry/curvature", 2, new Panel("profile", "Profile (1/m)", -1, 1),
                     new Panel("plan", "Plan (1/m)", -1, 1));
-            figure(dir, "texture", 2, new Panel("wilson", "TRI · Wilson (m)", 0, 1),
+            figure(dir, "morphometry/texture", 2, new Panel("wilson", "TRI · Wilson (m)", 0, 1),
                     new Panel("roughness", "Roughness (m)", 0, 1));
-            figure(dir, "position", 2, new Panel("near", "TPI · 1 m radius (m)", -0.5, 0.5),
+            figure(dir, "morphometry/position", 2, new Panel("near", "TPI · 1 m radius (m)", -0.5, 0.5),
                     new Panel("far", "TPI · 5 m radius (m)", -0.5, 0.5));
+
+            ReliefExamples.run(dir, dir.resolve("hill.tif"));
+            figure(dir, "relief/hillshade", 4, new Panel("northwest", "Northwest · 315°", 0, 1),
+                    new Panel("southeast", "Southeast · 135°", 0, 1));
+            figure(dir, "relief/stack", 2, new Panel("four", "East · band 1", 0, 1, 1, COLORS),
+                    new Panel("four", "West · band 3", 0, 1, 3, COLORS));
+            figure(dir, "relief/mean", 2, new Panel("equal", "Four equal weights", 0, 1),
+                    new Panel("weighted", "East 25% · West 75%", 0, 1));
+            figure(dir, "relief/slrm", 2, new Panel("local5", "SLRM · 5 m radius (m)", -2, 2),
+                    new Panel("local10", "SLRM · 10 m radius (m)", -2, 2));
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);
@@ -67,20 +77,20 @@ public final class DocImages {
     }
 
     private static void figure(Path dir, String name, int scale, Panel left, Panel right) throws IOException {
-        boolean hill = name.equals("slope");
+        boolean markHill = name.equals("morphometry/slope");
         var image = new BufferedImage(1256, 684, BufferedImage.TYPE_INT_RGB);
         var g = image.createGraphics();
         try {
             g.setColor(Color.WHITE);
             g.fillRect(0, 0, image.getWidth(), image.getHeight());
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            panel(dir, scale, g, 32, left, hill);
-            panel(dir, scale, g, 644, right, hill);
-            if (!hill) label(g, "©swisstopo", 1120, 673, 18, false);
+            panel(dir, scale, g, 32, left, markHill);
+            panel(dir, scale, g, 644, right, markHill);
+            if (!markHill && !name.equals("relief/hillshade")) label(g, "©swisstopo", 1120, 673, 18, false);
         } finally {
             g.dispose();
         }
-        String relative = "morphometry/" + name + ".png";
+        String relative = name + ".png";
         Path file = IMAGES.resolve(relative);
         Files.createDirectories(file.getParent());
         if (!generated.add(relative) || !ImageIO.write(image, "png", file.toFile())) {

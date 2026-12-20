@@ -4,25 +4,34 @@ import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterReader;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
+import ch.so.agi.terrain.relief.Relief;
+import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 
 final class TerrainCli {
-    private static final List<String> COMMANDS = List.of("slope", "aspect", "normals", "profile-curvature",
+    private static final List<String> MORPHOMETRY = List.of("slope", "aspect", "normals", "profile-curvature",
             "plan-curvature", "tri", "tpi", "roughness");
-    private static final String HELP = """
-            terrain morphometry slope <dem.tif> <output.tif> [options]
-            Replace slope with aspect, normals, profile-curvature, plan-curvature, tri, tpi or roughness.
+    private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm");
+    private static final String COMMON = """
+            terrain <group> <command> <dem.tif> <output.tif> [options]
 
             All commands use a local projected metre grid. Missing elevation units imply metres.
               --band <index>                         Zero-based elevation band (default 0)
               --bounds <west>,<south>,<east>,<north> Source coordinates with positive cell overlap
               --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
             Choose at most one extent. It limits output only. Default is the whole raster.
+            Writes a new Float64 GeoTIFF. Missing required samples yield NaN.
+            """;
+    private static final String MORPHOMETRY_HELP = """
+
+            terrain morphometry slope <dem.tif> <output.tif> [options]
+            Replace slope with aspect, normals, profile-curvature, plan-curvature, tri, tpi or roughness.
 
             slope, aspect, normals
               --method zevenbergen-thorne|horn       Central (default) or weighted differences
@@ -38,7 +47,30 @@ final class TerrainCli {
                       --shape circle|square         Requires radius (default circle)
             TRI, TPI and roughness use metres and eight neighbours unless TPI specifies a radius.
             TPI excludes the centre from the mean. Roughness is the largest absolute difference from it.
-            Writes a new Float64 GeoTIFF. Missing required samples yield NaN.""";
+            """;
+    private static final String RELIEF_HELP = """
+
+            terrain relief hillshade <dem.tif> <output.tif> [options]
+            Replace hillshade with multi-hillshade, mean-hillshade or slrm.
+
+            hillshade, multi-hillshade, mean-hillshade produce intensities from 0 to 1.
+              --sun-elevation <degrees>             Above horizon, 0 to 90 (default 35)
+              --method zevenbergen-thorne|horn      Central (default) or weighted differences
+              --z-factor <factor>                   Positive exaggeration (default 1)
+              --compute-edges                       Extend source edges linearly, never fill gaps
+            Azimuths are clockwise from grid north in degrees [0, 360).
+            hillshade
+              --sun-azimuth <degrees>               Light direction (default 315)
+            multi-hillshade writes one band per direction. mean-hillshade writes their mean.
+              --directions <count>                  Equal spacing from north (default 16)
+              --azimuths <a,b,...>                  Instead of count, distinct angles in given order
+              --weights <w1,w2,...>                 Mean only, one per angle (default equal)
+            Use 1 to 65535 directions (at most 4095 for a stack before compression).
+            Use finite non-negative weights with at least one positive value.
+            slrm returns height minus local mean in metres, including the centre.
+              --radius <metres>                     Required, must reach a neighbour
+              --shape square|circle                 Default square, radius is half the side
+            """;
 
     private TerrainCli() {}
 
@@ -47,16 +79,22 @@ final class TerrainCli {
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
-        var command = List.of(args);
-        if (command.equals(List.of("--help")) || command.equals(List.of("morphometry", "--help"))
-                || args.length == 3 && args[0].equals("morphometry") && COMMANDS.contains(args[1])
-                && args[2].equals("--help")) {
-            out.println(HELP);
+        String group = args.length == 0 ? "" : args[0];
+        boolean knownGroup = group.equals("morphometry") || group.equals("relief");
+        var commands = group.equals("relief") ? RELIEF : MORPHOMETRY;
+        boolean knownCommand = knownGroup && args.length >= 2 && commands.contains(args[1]);
+        if (args.length == 1 && group.equals("--help")) {
+            out.print(COMMON + MORPHOMETRY_HELP + RELIEF_HELP);
             return 0;
         }
-        if (args.length < 4 || !args[0].equals("morphometry") || !COMMANDS.contains(args[1])
+        if ((args.length == 2 && knownGroup || args.length == 3 && knownCommand)
+                && args[args.length - 1].equals("--help")) {
+            out.print(COMMON + (group.equals("relief") ? RELIEF_HELP : MORPHOMETRY_HELP));
+            return 0;
+        }
+        if (args.length < 4 || !knownCommand
                 || args[2].startsWith("-") || args[3].startsWith("-")) {
-            err.println("Usage: " + HELP);
+            err.print("Usage: " + COMMON + MORPHOMETRY_HELP + RELIEF_HELP);
             return 1;
         }
         try {
@@ -82,8 +120,14 @@ final class TerrainCli {
         double factor = defaults.zFactor();
         var tri = TriMethod.DEFAULT;
         Double radius = null;
-        var shape = Shape.DEFAULT;
-        boolean gradient = command.equals("slope") || command.equals("aspect") || command.equals("normals");
+        var shape = command.equals("slrm") ? Relief.SLRM_SHAPE : Shape.DEFAULT;
+        double elevation = HillshadeOptions.DEFAULT.sunElevation();
+        double azimuth = Relief.SUN_AZIMUTH;
+        var angles = Relief.AZIMUTHS;
+        List<Double> weights = null;
+        boolean multiple = command.equals("multi-hillshade") || command.equals("mean-hillshade");
+        boolean shade = multiple || command.equals("hillshade");
+        boolean gradient = shade || command.equals("slope") || command.equals("aspect") || command.equals("normals");
         var seen = new HashSet<String>();
         for (int i = 4; i < args.length; i++) {
             String option = args[i];
@@ -92,9 +136,13 @@ final class TerrainCli {
                 case "--band", "--window", "--bounds" -> true;
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
-                case "--z-factor" -> command.equals("slope") || command.equals("normals");
+                case "--z-factor" -> gradient && !command.equals("aspect");
                 case "--compute-edges" -> gradient;
-                case "--shape", "--radius" -> command.equals("tpi");
+                case "--shape", "--radius" -> command.equals("tpi") || command.equals("slrm");
+                case "--sun-elevation" -> shade;
+                case "--sun-azimuth" -> command.equals("hillshade");
+                case "--directions", "--azimuths" -> multiple;
+                case "--weights" -> command.equals("mean-hillshade");
                 default -> false;
             };
             if (!allowed) throw new IllegalArgumentException("Invalid option for " + command + ": " + option);
@@ -127,9 +175,18 @@ final class TerrainCli {
                 case "--z-factor" -> factor = Double.parseDouble(value);
                 case "--shape" -> shape = choice(Shape.values(), option, value);
                 case "--radius" -> radius = Double.parseDouble(value);
+                case "--sun-elevation" -> elevation = Double.parseDouble(value);
+                case "--sun-azimuth" -> azimuth = Double.parseDouble(value);
+                case "--directions" -> angles = Relief.evenAzimuths(Integer.parseInt(value));
+                case "--azimuths" -> angles = numbers(value, option);
+                case "--weights" -> weights = numbers(value, option);
             }
         }
         if (bounds != null && window != null) throw new IllegalArgumentException("Choose --bounds or --window");
+        if (seen.contains("--directions") && seen.contains("--azimuths")) {
+            throw new IllegalArgumentException("Choose --directions or --azimuths");
+        }
+        if (command.equals("slrm") && radius == null) throw new IllegalArgumentException("slrm requires --radius");
         if (seen.contains("--shape") && radius == null) throw new IllegalArgumentException("--shape requires --radius");
         Path target = Path.of(args[3]);
         try (var source = RasterReader.open(Path.of(args[2]))) {
@@ -148,11 +205,29 @@ final class TerrainCli {
                 case "plan-curvature" -> Morphometry.writePlanCurvature(dem, window, target);
                 case "tri" -> Morphometry.writeTri(dem, window, tri, target);
                 case "roughness" -> Morphometry.writeRoughness(dem, window, target);
+                case "slrm" -> Relief.writeSlrm(dem, window, radius, shape, target);
+                case "hillshade" -> Relief.writeHillshade(dem, window, azimuth,
+                        new HillshadeOptions(elevation, method, factor, edges), target);
+                case "multi-hillshade" -> Relief.writeMultiHillshade(dem, window, angles,
+                        new HillshadeOptions(elevation, method, factor, edges), target);
+                case "mean-hillshade" -> {
+                    var light = new HillshadeOptions(elevation, method, factor, edges);
+                    if (weights == null) Relief.writeMeanHillshade(dem, window, angles, light, target);
+                    else Relief.writeMeanHillshade(dem, window, angles, weights, light, target);
+                }
                 case "tpi" -> {
                     if (radius == null) Morphometry.writeTpi(dem, window, target);
                     else Morphometry.writeTpi(dem, window, radius, shape, target);
                 }
             }
+        }
+    }
+
+    private static List<Double> numbers(String value, String option) {
+        try {
+            return Arrays.stream(value.split(",", -1)).map(Double::valueOf).toList();
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(option + " requires a comma-separated list of numbers");
         }
     }
 

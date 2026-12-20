@@ -1,0 +1,115 @@
+[[recipes-relief]]
+== Relief
+
+Run these examples from the project root after <<getting-started,building Terrain>>.
+The Java program generates the same hill as the <<recipe-slope,slope example>>
+and reads the local <<recipe-local-terrain,Solothurn crop>> of swissALTI3D
+(0.5 m grid, ©swisstopo). Use fresh output paths for repeat runs.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/relief-examples examples/morphometry/Slope.java examples/relief/ReliefExamples.java
+java -cp 'build/relief-examples:build/install/terrain/lib/*' ReliefExamples
+terrain=build/install/terrain/bin/terrain
+hill=build/relief-hill.tif
+dem=examples/fixtures/solothurn.tif
+----
+
+The snippets use `dir` for `build/` and write the Java results there.
+The CLI writes to separate paths for comparison. Grey marks missing samples.
+
+[[recipe-hillshade]]
+=== Reverse the light
+
+How does reversing the light change the appearance of a rounded hill?
+Start with the default <<hillshade,hillshade>> and then move the light
+to the southeast. Keep the elevation at 35°.
+
+[source,java]
+----
+include::../../../examples/relief/ReliefExamples.java[tag=hillshade,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief hillshade "$hill" build/northwest-cli.tif
+$terrain relief hillshade "$hill" build/southeast-cli.tif --sun-azimuth 135
+----
+
+.The same hill lit from opposite directions. Both maps show intensity from 0 to 1.
+image::relief/hillshade.png[The bright flank switches from northwest to southeast,width=100%]
+
+The summit at (72, 60) gives 0.573576 under either light. On the eastern
+flank at (92, 60) the intensity rises from 0 to 0.811817.
+
+[[recipe-stack]]
+=== Read east and west as separate bands
+
+Use the open Solothurn `dem` and its full 290 × 242 cell `window` for
+the remaining examples. Which side of a feature faces east?
+Generate <<multi-hillshade,four directional bands>> with a 30° sun elevation.
+
+[source,java]
+----
+include::../../../examples/relief/ReliefExamples.java[tag=stack,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief multi-hillshade "$dem" build/four-cli.tif --directions 4 --sun-elevation 30
+----
+
+.East and west illumination on a common 0–1 scale. Band numbering starts at 0.
+image::relief/stack.png[Opposing flanks stand out under east and west light,width=100%]
+
+At column 145, row 121, the four intensities are 0.571978 north,
+0.936966 east, 0.047559 south and 0 west. This slope faces east of north.
+
+[[recipe-mean]]
+=== Give the west light more weight
+
+How much detail remains when the four directions are combined?
+Keep `angles` and `light` from the previous example. Compare the
+<<multi-hillshade,arithmetic mean>> with a mixture of one part east
+and three parts west.
+
+[source,java]
+----
+include::../../../examples/relief/ReliefExamples.java[tag=mean,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief mean-hillshade "$dem" build/equal-cli.tif --directions 4 --sun-elevation 30
+$terrain relief mean-hillshade "$dem" build/weighted-cli.tif --directions 4 --sun-elevation 30 --weights 0,1,0,3
+----
+
+.Equal and directional weighting. Both outputs contain a single intensity band.
+image::relief/mean.png[West-weighted light increases the contrast between opposing slopes,width=100%]
+
+At (145, 121) the equal mean is 0.389126. The weighted mean is
+`(east + 3 × west) / 4`, or 0.234241 using the unrounded band values.
+
+[[recipe-slrm]]
+=== Change the scale of local relief with SLRM
+
+How far does the surface rise above its surroundings?
+Compare the <<slrm,simple local relief model>> at two square radii.
+On this grid, 5 m uses 21 × 21 samples and 10 m uses 41 × 41.
+
+[source,java]
+----
+include::../../../examples/relief/ReliefExamples.java[tag=slrm,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief slrm "$dem" build/local5-cli.tif --radius 5
+$terrain relief slrm "$dem" build/local10-cli.tif --radius 10
+----
+
+.Blue marks lower ground and orange marks higher ground. Only the display saturates at ±2 m.
+image::relief/slrm.png[The larger neighbourhood reveals broader height differences and a wider missing border,width=100%]
+
+At (145, 121) the sample stands 0.43420 m above the 5 m mean and
+0.73955 m above the 10 m mean. The missing border grows from 10 to 20 cells.

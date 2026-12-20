@@ -1,9 +1,10 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0 und T1 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1 und T2.1 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-berechnen acht Geländegrössen. Für [T2.1](#t21--schummerung-und-lokales-relief)
-liegt der Detailplan vor. Es gelten die [Projektregeln](../AGENTS.md)
+umfassen acht morphometrische und vier Reliefverfahren.
+Nächste Etappe ist [T2.2](#t22--archäologische-reliefdarstellungen).
+Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
 ## Ziel und Grenzen
@@ -103,8 +104,8 @@ vom Vorgänger sind mit Ursache und Auswirkung zu dokumentieren.
 ### CLI und Migration
 
 Ein Aufruf hat die Form `terrain <Fachgebiet> <Verfahren> <Eingaben> <Ziel>`.
-Der Aufruf für die Hangneigung ist verfügbar. Die weiteren Beispiele
-zeigen die geplanten Aufrufe ab T2.1.
+Hangneigung, Schummerungen und SLRM sind verfügbar. VAT und Ambient
+Occlusion sind für T2.2 und T2.3 geplant.
 
 | Bisher | Aufruf in Terrain Java |
 |---|---|
@@ -121,7 +122,7 @@ zeigen die geplanten Aufrufe ab T2.1.
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T2.1 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T2.2 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -665,7 +666,11 @@ Produkt Java-Fenster, geschriebene Datei und CLI-Ausschnitt vergleichen.
 
 ## T2.1 – Schummerung und lokales Relief
 
-**Geplant** — Vier numerische Verfahren unter `terrain relief`. Die
+**Umgesetzt** — [Abnahme](implementation-log.md#t21--schummerung-und-lokales-relief),
+[Java-API](../src/main/java/ch/so/agi/terrain/relief/Relief.java) und
+[bebilderte Rezepte](recipes/relief/relief.adoc).
+
+Vier numerische Verfahren unter `terrain relief`. Die
 Einzelschummerung liefert die Beleuchtung einer Fläche, `multi-hillshade`
 bewahrt jede Lichtrichtung als Band, `mean-hillshade` fasst sie zu einem
 gewichteten Mittel zusammen. Das Simple Local Relief Model (`slrm`) zeigt
@@ -717,8 +722,9 @@ kommagetrenntes Argument mit Dezimalpunkt, in Eingabereihenfolge.
 
 `--directions` und `--azimuths` schliessen sich aus. Ohne beide
 Optionen beziehen sich explizite Gewichte auf die 16 Vorgaberichtungen.
-Ein einzelner
-Listeneintrag ist zulässig und muss dieselbe Intensität wie `hillshade`
+Die Richtungszahl ist auf 65 535 beschränkt, beim Stapel zusätzlich
+auf höchstens 4095 Float64-Bänder pro 256 × 256-Kachel vor Kompression.
+Ein einzelner Listeneintrag ist zulässig und muss dieselbe Intensität wie `hillshade`
 liefern. Im Zenit hat die Richtung keinen Einfluss. Keine implizite
 Sortierung, Winkelmodulo, Zusammenlegung oder Ergänzung von Gewichten.
 
@@ -883,11 +889,10 @@ beträgt die Zellweite 1 m. `x` und `y` wachsen nach Osten und Norden.
 
 ### 6. Referenzen und Vorversuche für T2.1
 
-Vorversuche vom 20. Dezember 2026 unter macOS ARM64. Die folgenden
-Werte dienen der Planung. Die Abnahme mit den neuen Java- und CLI-Aufrufen
-steht aus. Den [Referenzlauf](../src/test/reference/verify.py) ergänzen.
-RVT-Py nur für die gesonderte Reliefprüfung laden, damit der bisherige
-GDAL-Lauf unabhängig bleibt.
+Vorversuche vom 20. Dezember 2026 unter macOS ARM64. Die Ergebnisse
+der anschliessenden [Abnahme](implementation-log.md#t21--schummerung-und-lokales-relief)
+bestätigen die folgenden Vergleichsregeln. Der [Referenzlauf](../src/test/reference/verify.py)
+lädt RVT-Py nur mit `--relief`, damit der GDAL-Lauf unabhängig bleibt.
 
 1. **Vorgänger.** `RvtRenderer.renderTile` aus `1869a98` wurde direkt
    mit Java 21, GeoTools 35.2 und CRS-Platzhalter auf 41 × 41 Zellen
@@ -961,7 +966,6 @@ Die [gemeinsame Abnahme](#gemeinsame-abnahme) einschliesslich
 Die externen Java-21- und CLI-Beispiele ausführen und das
 [lokale Handbuch](../README.md#handbuch) prüfen.
 README, Javadoc, Hilfe, Handbuch, Etappenprotokoll und Roadmap abgleichen.
-Erst danach T2.1 als abgeschlossen markieren.
 
 ## T2.2 – Archäologische Reliefdarstellungen
 

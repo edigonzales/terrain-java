@@ -1,6 +1,9 @@
 [[recipes]]
 = Recipes
 
+Start with <<recipes-morphometry,Morphometry>> to measure slopes and terrain shape
+or <<recipes-relief,Relief>> to explore lighting and local height differences.
+
 [[recipes-morphometry]]
 == Morphometry
 
