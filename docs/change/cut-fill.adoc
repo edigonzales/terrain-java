@@ -1,0 +1,66 @@
+[[cut-fill]]
+= cut-fill
+
+Measure the volumes removed and added between surveys in one pass
+over the two inputs. No intermediate difference file is needed.
+
+.CLI syntax
+[source,text]
+----
+terrain change cut-fill <old> <new> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--threshold` |Absolute exclusion threshold (m) |Finite, nonnegative |0
+|===
+
+Use the <<change,paired input options>> and <<inputs,extent options>>.
+The report takes no output path, writer options or thread count.
+
+.Java API
+[source,java]
+----
+var pair = Change.between(oldDem, newDem);
+Change.CutFill all = pair.cutFill(window);
+Change.CutFill filtered = pair.cutFill(window, 0.5);
+----
+
+.Algorithm
+Compute the same full-resolution heights and signed changes as
+<<difference,difference>>. Choose a threshold based on the surveys'
+uncertainty. Terrain makes no estimate from cell size. A change counts
+only when its absolute value *exceeds* the threshold. Use its full
+magnitude with no deduction or rounding. Equal and smaller changes
+still count towards valid area.
+
+Multiply by the projected horizontal cell area (width × height in metres).
+Each cell selected by `--bounds` counts in full, including partial overlaps.
+For two point grids, approximate each sample's footprint by a full cell
+centred on the point. This calculation ignores surface slope.
+Blocks are visited in a fixed order. Separate compensated sums for cut,
+fill and net retain small residuals when large volumes cancel.
+
+.Output
+The CLI prints one `name=value` per line on success. The names match
+the accessors on `Change.CutFill`. Warnings and errors go to standard error.
+
+[cols="2,4",options="header"]
+|===
+|Name |Meaning
+|`verticalEpsg` |Common height reference of both surveys
+|`thresholdMetres` |Effective threshold in metres
+|`validCells`, `missingCells` |Counts of jointly valid cells and cells missing either height
+|`validAreaM2`, `missingAreaM2` |Corresponding areas in m²
+|`cutM3`, `fillM3` |Nonnegative volumes removed and added in m³
+|`netM3` |Signed volume in m³, positive for net fill. Summed independently before rounding
+|===
+
+If every cell is missing, all volumes and valid area are zero.
+Check `validCells` before interpreting a zero balance.
+
+.Examples
+* <<recipe-cells,Check a balance by hand>>
+* <<recipe-earthworks,Separate a small rise from simulated earthworks>>

@@ -20,29 +20,31 @@ import java.util.concurrent.Executors;
 
 /** Turns one calculation into complete files. Raster Java owns TIFF encoding and atomic publication. */
 final class TerrainWriter {
-    private final Terrain terrain;
+    private final Calculation terrain;
     private final TerrainOutput target;
     private final Window window;
     private final RasterWriter.Options options;
+    private final RasterMetadata metadata;
     private final double marker;
     private final int workers;
 
-    TerrainWriter(Terrain terrain, TerrainOutput target, Window window, Operation op) {
+    TerrainWriter(Calculation terrain, TerrainOutput target, Window window) throws IOException {
         this.terrain = terrain;
         this.target = target;
         this.window = window;
         options = target.writer();
         marker = target.noData().orElse(Double.NaN);
-        boolean colour = op.type == SampleType.UInt8;
+        metadata = terrain.outputMetadata(window, marker);
+        boolean colour = metadata.sampleType() == SampleType.UInt8;
         if (colour && (target.noData().isPresent() || options.overview() != RasterWriter.Overview.NEAREST)) {
             throw new IllegalArgumentException("RGBA requires nearest overviews and uses alpha instead of NoData");
         }
         if (options.predictor() != 1 && (options.compression() == TiffCompression.NONE
                 || options.predictor() != (colour ? 2 : 3))) {
-            throw new IllegalArgumentException("Invalid predictor for " + op.type + " and " + options.compression());
+            throw new IllegalArgumentException("Invalid predictor for " + metadata.sampleType() + " and " + options.compression());
         }
         long pixels = (long) options.tileWidth() * options.tileHeight();
-        int bytes = op.type.bytes() * op.bands.size();
+        int bytes = metadata.sampleType().bytes() * metadata.bandCount();
         if (pixels > (Integer.MAX_VALUE - 8) / bytes || pixels * bytes > Runtime.getRuntime().maxMemory() / 4) {
             throw new IllegalArgumentException("TIFF block too large for band count and heap, reduce --tile");
         }
@@ -57,7 +59,6 @@ final class TerrainWriter {
                 writeParts(target.parts().get(), pool);
                 return;
             }
-            var metadata = terrain.outputMetadata(window, marker);
             RasterWriter.Tiles blocks = (x, y, w, h) -> {
                 var samples = terrain.compute(new Window(window.column() + x, window.row() + y, w, h), pool, workers);
                 encode(samples);

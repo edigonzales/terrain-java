@@ -1,0 +1,51 @@
+[[difference]]
+= difference
+
+Locate rises and falls between two surveys of the same surface.
+The input order determines the sign. Swapping the surveys reverses it.
+
+.CLI syntax
+[source,text]
+----
+terrain change difference <old> <new> <output> [options]
+----
+
+.Parameters
+Use the <<change,paired input options>>, <<inputs,extent options>> and
+<<output,raster output options>>. There is no threshold or edge option.
+
+.Java API
+[source,java]
+----
+var pair = Change.between(oldDem, newDem);
+var delta = pair.difference(window);
+pair.writeDifference(window, output);
+----
+
+For the second band of the old source and the first band of the new
+source, confirm a missing LN02 declaration explicitly. A destination
+with writer settings goes first.
+
+[source,java]
+----
+var pair = Change.between(new ElevationBand(oldDem, 1), new ElevationBand(newDem, 0), 5728);
+pair.writeDifference(TerrainOutput.file(output).withThreads(4), window);
+----
+
+.Algorithm
+At each position, check both masks and raw NoData values. Apply each
+band's scale and offset separately (defaults 1 and 0). Subtract the
+earlier height in metres from the later height in metres. A simple
+subtraction of raw samples in `raster calc` can give a different result.
+All positions including the four corners use only the two matching cells.
+
+.Output
+One Float64 band `elevation_difference` in metres. Missing on either
+side gives NaN in memory. On disk the default is NaN. The horizontal
+grid and pixel convention are preserved. Changes have no vertical CRS,
+scale or offset. Average overviews use valid differences. When masks
+differ, averaging the surveys separately could compare different cells.
+
+.Examples
+* <<recipe-cells,Check a balance by hand>>
+* <<recipe-earthworks,Separate a small rise from simulated earthworks>>

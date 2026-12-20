@@ -122,6 +122,25 @@ class RangeInputTest {
     }
 
     @Test
+    void pairedRemoteInputsAndFailedSecondSurvey() throws IOException {
+        var report = new ByteArrayOutputStream();
+        var log = new ByteArrayOutputStream();
+        for (String input : List.of(dir.resolve("source.tif").toString(), url + "/ok")) {
+            report.reset();
+            String[] args = {"change", "cut-fill", input, url + "/ok", "--vertical-epsg", "5728"};
+            assertEquals(0, TerrainCli.run(args, new PrintStream(report), new PrintStream(log)), log.toString());
+            assertTrue(report.toString().contains("validCells=262144"));
+            assertTrue(report.toString().contains("netM3=0.0"));
+            report.reset();
+            args[3] = url + "/changed?key=secret";
+            assertEquals(1, TerrainCli.run(args, new PrintStream(report), new PrintStream(log)));
+            assertEquals(0, report.size());
+            assertFalse(log.toString().contains("secret"));
+        }
+        try (var files = Files.list(dir)) { assertEquals(1, files.count()); }
+    }
+
+    @Test
     void timeoutClosesTheRequest() {
         assertThrows(IOException.class, () -> RasterReader.open(URI.create(url + "/timeout"), Duration.ofMillis(50)));
     }

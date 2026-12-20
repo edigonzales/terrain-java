@@ -14,6 +14,9 @@ extract <<recipe-msrm,multi-scale relief>> at <<recipe-width,two resolutions>>
 and interpret <<recipe-mstp,three scales of topographic position>>
 with <<recipe-sign,signed values and colour>>.
 
+In <<recipes-change,Change>>, <<recipe-cells,check four cells by hand>>
+and <<recipe-earthworks,measure simulated earthworks>> in Solothurn.
+
 [[recipes-morphometry]]
 == Morphometry
 

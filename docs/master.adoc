@@ -9,8 +9,8 @@ include::getting-started.adoc[leveloffset=+1]
 [[inputs]]
 == Inputs and outputs
 
-All commands use `terrain <group> <command> <file-or-url> <output> [options]`.
-Choose `morphometry` or `relief`.
+For `morphometry` and `relief` use `terrain <group> <command> <file-or-url> <output> [options]`.
+The <<change,change commands>> take two inputs and select a band per source.
 Supply a north-up GeoTIFF, BigTIFF or COG with a known projected CRS in metres.
 Use a local path or a stable HTTP(S) URL serving unencoded byte ranges (206).
 Use the final URL without embedded credentials or a fragment. The reader does
@@ -22,7 +22,7 @@ metres and produce a CLI warning. Masks and NoData apply to raw values.
 [cols="1,2",options="header"]
 |===
 |Common option |Effect
-|`--band index` |Select the elevation band, starting at 0. The default is 0 even for multiband rasters.
+|`--band index` |For single inputs select the elevation band, starting at 0. The default is 0 even for multiband rasters.
 |`--bounds west,south,east,north` |Include cells with positive overlap in source coordinates.
 |`--window col,row,width,height` |Use a pixel window entirely inside the raster, starting at zero in the upper left.
 |===
@@ -31,7 +31,7 @@ Choose at most one extent. The default is the whole source. Windows and tiles
 limit the output only. Neighbours beyond them still contribute. An invalid
 centre or missing required neighbour gives NaN across all numeric bands by default.
 Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>> and <<mstp,MSTP colour>> use
-UInt8 RGBA with transparent black for missing pixels. By default each command writes
+UInt8 RGBA with transparent black for missing pixels. By default each raster command writes
 a new local GeoTIFF preserving the horizontal grid and pixel convention.
 The output has no vertical CRS.
 
@@ -64,6 +64,50 @@ include::relief/local-dominance.adoc[leveloffset=+2]
 include::relief/msrm.adoc[leveloffset=+2]
 include::relief/mstp.adoc[leveloffset=+2]
 
+[[change]]
+== Change
+
+Supply the earlier survey first. Both inputs must have exactly the same
+dimensions, upper left outer corner, X and Y steps, pixel convention and
+projected horizontal CRS. Prepare different grids explicitly with
+`raster clip` or `raster align`. A common window cannot correct misalignment.
+Check that the surveys represent the same type of surface and are registered
+to each other. Terrain performs no coordinate or height transformation.
+
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--old-band` |Earlier height band |Zero-based index in old source |0
+|`--new-band` |Later height band |Zero-based index in new source |0
+|`--vertical-epsg` |Confirm a common vertical CRS |Known vertical EPSG code with upward axis in metres |Required if either declaration is missing
+|===
+
+For example, LN02 (5728) and LHN95 (5729) both use metres but cannot be
+compared directly. Verify missing information against the survey documentation
+before confirming the code. An explicit code cannot override conflicting
+or unrecognised metadata. The CLI reports which input needed confirmation.
+The same file may supply two different bands. Keep both sources open and
+unchanged while using a Java `Change` pair.
+
+Terrain uses only band scale and offset for height conversion. A single-band
+GeoTIFF with a nontrivial grid Z mapping and neither band scale nor band offset
+is ambiguous. Both change commands reject it. Export physical heights in
+metres on a 2D grid or supply explicit band scale and offset. Preserve the
+NoData mask when converting.
+
+The Java examples use two open sources `oldDem` and `newDem`,
+a `RasterGrid.Window window` and a new `Path output`.
+
+[source,java]
+----
+import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.change.Change;
+import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
+----
+
+include::change/difference.adoc[leveloffset=+2]
+include::change/cut-fill.adoc[leveloffset=+2]
+
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
@@ -71,3 +115,4 @@ include::recipes/relief/relief.adoc[leveloffset=+1]
 include::recipes/relief/archaeology.adoc[leveloffset=+1]
 include::recipes/relief/ambient-occlusion.adoc[leveloffset=+1]
 include::recipes/relief/scales.adoc[leveloffset=+1]
+include::recipes/change/earthworks.adoc[leveloffset=+1]

@@ -1,7 +1,8 @@
 [[output]]
 = Output files and workers
 
-The default is one new local GeoTIFF. All commands share these options.
+The default is one new local GeoTIFF. These options apply to commands that write rasters.
+The <<cut-fill,cut-fill report>> writes only to standard output.
 Use the <<recipe-gradients,slope example>> for average overviews and
 <<recipe-direct,ambient occlusion>> for parallel computation with a temporary file.
 

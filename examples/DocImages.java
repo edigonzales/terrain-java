@@ -98,6 +98,9 @@ public final class DocImages {
                     new Panel("difference", "Horizon minus raytracing", -0.06, 0.06));
             figure(dir, "relief/reflection", 4, new Panel("street-direct", "Direct light", 0, 1, 0, GREY),
                     new Panel("street-bounce", "One reflection · 60% retained", 0, 1, 0, GREY));
+
+            change(dir, "delta", Earthworks.fourCells(dir));
+            change(dir, "earthworks", Earthworks.solothurn(dir));
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);
@@ -146,6 +149,64 @@ public final class DocImages {
         } finally {
             g.dispose();
         }
+        save(name, image);
+    }
+
+    private static void change(Path dir, String name, Earthworks.Comparison comparison) throws IOException {
+        boolean simulation = name.equals("earthworks");
+        var image = new BufferedImage(1256, 684, BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        try {
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, image.getWidth(), image.getHeight());
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            if (simulation) {
+                panel(dir, 2, g, 32, new Panel(name, "Simulated change (m)", -2, 2), name);
+                label(g, "Original DEM ©swisstopo", 994, 670, 18, false);
+            } else {
+                label(g, "Height change (m)", 32, 45, 32, true);
+                try (var reader = RasterReader.open(dir.resolve(name + ".tif"))) {
+                    var values = reader.readBand(0, 0, 0, 2, 2);
+                    for (int i = 0; i < 4; i++) {
+                        int x = 78 + i % 2 * 246, y = TOP + i / 2 * 246;
+                        double v = values.value(i);
+                        g.setColor(color((v + 2) / 4, SIGNED));
+                        g.fillRect(x, y, 240, 240);
+                        String text = Double.isNaN(v) ? "NoData" : String.format(Locale.ROOT, "%+.2f", v);
+                        g.setFont(new Font("SansSerif", Font.BOLD, 40));
+                        g.setColor(Math.abs(v) > 1 ? Color.WHITE : INK);
+                        g.drawString(text, x + 120 - g.getFontMetrics().stringWidth(text) / 2, y + 134);
+                    }
+                }
+                label(g, "Each cell covers 4 m². Zero means no change.", 32, 616, 24, false);
+            }
+            label(g, "Cut and fill (m³)", 670, 45, 32, true);
+            var all = comparison.all();
+            double max = Math.max(all.cutM3(), all.fillM3());
+            int y = 110;
+            for (var b : java.util.List.of(all, comparison.filtered())) {
+                label(g, "Threshold " + b.thresholdMetres() + " m", 670, y, 26, true);
+                bar(g, y + 25, "Cut", b.cutM3(), max, SIGNED[0]);
+                bar(g, y + 82, "Fill", b.fillM3(), max, SIGNED[4]);
+                label(g, String.format(Locale.ROOT, "Net change   %+.0f m³", b.netM3()), 670, y + 170, 25, true);
+                y += 250;
+            }
+            label(g, String.format(Locale.ROOT, "Valid area  %.0f m²      Missing  %.0f m²",
+                    all.validAreaM2(), all.missingAreaM2()), 670, 616, 24, false);
+        } finally {
+            g.dispose();
+        }
+        save("change/" + name, image);
+    }
+
+    private static void bar(Graphics2D g, int y, String name, double volume, double max, int rgb) {
+        label(g, name, 670, y + 27, 24, false);
+        g.setColor(new Color(rgb));
+        g.fillRect(740, y, (int) Math.round(365 * volume / max), 35);
+        label(g, String.format(Locale.ROOT, "%.0f", volume), 1130, y + 27, 24, true);
+    }
+
+    private static void save(String name, BufferedImage image) throws IOException {
         String relative = name + ".png";
         Path file = IMAGES.resolve(relative);
         Files.createDirectories(file.getParent());

@@ -5,6 +5,7 @@ import ch.so.agi.raster.RasterReader;
 import ch.so.agi.raster.RasterWriter;
 import ch.so.agi.raster.TiffCompression;
 import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.change.Change;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
@@ -29,7 +30,10 @@ final class TerrainCli {
     private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm",
             "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
             "sky-illumination", "local-dominance", "msrm", "mstp");
+    private static final List<String> CHANGE = List.of("difference", "cut-fill");
     private static final Map<String, Set<String>> OPTIONS = Map.of(
+            "difference", Set.of("--old-band", "--new-band", "--vertical-epsg"),
+            "cut-fill", Set.of("--old-band", "--new-band", "--vertical-epsg", "--threshold"),
             "ambient-occlusion", Set.of("--method", "--bias", "--z-factor", "--directions",
                     "--rays", "--bounces", "--reflectance"),
             "sky-illumination", Set.of("--sky-model", "--directions", "--z-factor", "--method", "--compute-shadow",
@@ -41,13 +45,17 @@ final class TerrainCli {
             "--predictor", "--zstd-level", "--overview", "--nodata", "--threads", "--cog-temp",
             "--tile-files", "--start-tile");
     private static final String COMMON = """
-            terrain <group> <command> <file-or-url> <output> [options]
+            terrain morphometry|relief <command> <file-or-url> <output> [options]
+              --band <index>                         Zero-based elevation band (default 0)
+            """;
+    private static final String EXTENT = """
 
             Local or HTTP(S) GeoTIFF on a projected metre grid. Missing elevation units imply metres.
-              --band <index>                         Zero-based elevation band (default 0)
               --bounds <west>,<south>,<east>,<north> Source coordinates with positive cell overlap
               --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
             Choose at most one extent. It limits output only. Default is the whole raster.
+            """;
+    private static final String WRITING = """
             Writes new local files only. Numeric results use Float64 with missing values.
               --format auto|classic|bigtiff          TIFF container (default auto)
               --compression none|deflate|lzw|zstd    Lossless codec (default deflate)
@@ -166,6 +174,27 @@ final class TerrainCli {
             with distinct windows. All four require full support. No edge extrapolation.
             """;
 
+    private static final String DIFFERENCE = """
+            terrain change difference <old> <new> <output> [options]
+            Write new minus old in metres. Missing on either side gives NoData. No threshold.
+            """;
+    private static final String CUT_FILL = """
+            terrain change cut-fill <old> <new> [options]
+              --threshold <metres>                   Finite, nonnegative (default 0)
+            Only absolute changes strictly above the threshold contribute their full volume.
+            Report valid and missing cells and areas (m²), cut, fill and signed net (m³) on stdout.
+            Net is positive for fill. Valid area includes unchanged cells. No output or worker options.
+            """;
+    private static final String PAIR = """
+            Both inputs must have the same grid, pixel convention and horizontal and vertical CRS.
+              --old-band <index>                     Earlier elevation band, zero-based (default 0)
+              --new-band <index>                     Later elevation band, zero-based (default 0)
+              --vertical-epsg <code>                 Confirm common height CRS if missing (up, metres)
+            No alignment or height transformation. Options for writing apply only to difference.
+            """;
+    private static final String HELP = COMMON + EXTENT + WRITING + MORPHOMETRY_HELP + RELIEF_HELP
+            + "\n" + DIFFERENCE + CUT_FILL + PAIR;
+
     private TerrainCli() {}
 
     public static void main(String[] args) {
@@ -174,25 +203,38 @@ final class TerrainCli {
 
     static int run(String[] args, PrintStream out, PrintStream err) {
         String group = args.length == 0 ? "" : args[0];
-        boolean knownGroup = group.equals("morphometry") || group.equals("relief");
-        var commands = group.equals("relief") ? RELIEF : MORPHOMETRY;
+        var commands = switch (group) {
+            case "morphometry" -> MORPHOMETRY;
+            case "relief" -> RELIEF;
+            case "change" -> CHANGE;
+            default -> List.<String>of();
+        };
+        boolean knownGroup = !commands.isEmpty();
         boolean knownCommand = knownGroup && args.length >= 2 && commands.contains(args[1]);
         if (args.length == 1 && group.equals("--help")) {
-            out.print(COMMON + MORPHOMETRY_HELP + RELIEF_HELP);
+            out.print(HELP);
             return 0;
         }
         if ((args.length == 2 && knownGroup || args.length == 3 && knownCommand)
                 && args[args.length - 1].equals("--help")) {
-            out.print(COMMON + (group.equals("relief") ? RELIEF_HELP : MORPHOMETRY_HELP));
+            if (group.equals("change")) {
+                if (!args[1].equals("cut-fill")) out.print(DIFFERENCE);
+                if (!args[1].equals("difference")) out.print(CUT_FILL);
+                out.print(PAIR + EXTENT);
+                if (!args[1].equals("cut-fill")) out.print(WRITING);
+            } else {
+                out.print(COMMON + EXTENT + WRITING + (group.equals("relief") ? RELIEF_HELP : MORPHOMETRY_HELP));
+            }
             return 0;
         }
         if (args.length < 4 || !knownCommand
-                || args[2].startsWith("-") || args[3].startsWith("-")) {
-            err.print("Usage: " + COMMON + MORPHOMETRY_HELP + RELIEF_HELP);
+                || args[2].startsWith("-") || args[3].startsWith("-")
+                || args[1].equals("difference") && (args.length < 5 || args[4].startsWith("-"))) {
+            err.print("Usage: " + HELP);
             return 1;
         }
         try {
-            execute(args, err);
+            execute(args, out, err);
             return 0;
         } catch (NoSuchFileException e) {
             err.println("terrain: file or directory not found: " + e.getFile());
@@ -206,7 +248,7 @@ final class TerrainCli {
         return 1;
     }
 
-    private static void execute(String[] args, PrintStream err) throws IOException {
+    private static void execute(String[] args, PrintStream out, PrintStream err) throws IOException {
         String command = args[1];
         int band = 0;
         RasterGrid.Window window = null;
@@ -239,12 +281,16 @@ final class TerrainCli {
         var specific = OPTIONS.getOrDefault(command, Set.of());
         var options = new HashMap<String, String>();
         var seen = new HashSet<String>();
-        for (int i = 4; i < args.length; i++) {
+        boolean paired = args[0].equals("change");
+        boolean report = command.equals("cut-fill");
+        int firstOption = command.equals("difference") ? 5 : 4;
+        for (int i = firstOption; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
-            boolean commandOption = specific.contains(option) || OUTPUT.contains(option);
+            boolean commandOption = specific.contains(option) || !report && OUTPUT.contains(option);
             boolean allowed = commandOption || switch (option) {
-                case "--band", "--window", "--bounds" -> true;
+                case "--band" -> !paired;
+                case "--window", "--bounds" -> true;
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
@@ -315,6 +361,10 @@ final class TerrainCli {
             }
         }
         if (bounds != null && window != null) throw new IllegalArgumentException("Choose --bounds or --window");
+        if (paired) {
+            change(args, options, window, bounds, out, err);
+            return;
+        }
         if (seen.contains("--directions") && seen.contains("--azimuths")) {
             throw new IllegalArgumentException("Choose --directions or --azimuths");
         }
@@ -329,10 +379,9 @@ final class TerrainCli {
         var ambient = occlusion ? ambientOptions(options) : null;
         var target = output(Path.of(args[3]), options);
         try (var source = open(args[2])) {
-            var dem = new ElevationBand(source, band);
             var metadata = source.metadata();
-            if (bounds != null) window = RasterGrid.from(metadata).snapAndClip(bounds);
-            if (window == null) window = new RasterGrid.Window(0, 0, metadata.width(), metadata.height());
+            window = extent(source, window, bounds);
+            var dem = new ElevationBand(source, band);
             if (metadata.bands().get(band).unit().isEmpty()) {
                 err.println("terrain: no elevation unit for band " + band + ", assuming metres");
             }
@@ -415,6 +464,65 @@ final class TerrainCli {
                 }
             }
         }
+    }
+
+    private static RasterGrid.Window extent(RasterReader source, RasterGrid.Window window, RasterGrid.Bounds bounds) {
+        if (window != null) return window;
+        var m = source.metadata();
+        if (bounds != null) return RasterGrid.from(m).snapAndClip(bounds);
+        return new RasterGrid.Window(0, 0, m.width(), m.height());
+    }
+
+    private static void change(String[] args, Map<String, String> options, RasterGrid.Window window,
+            RasterGrid.Bounds bounds, PrintStream out, PrintStream err) throws IOException {
+        Integer code = options.containsKey("--vertical-epsg") ? Integer.valueOf(options.get("--vertical-epsg")) : null;
+        Change.CutFill balance;
+        try (var a = open(args[2]); var b = open(args[3])) {
+            var old = selection("old", a, options);
+            var current = selection("new", b, options);
+            var pair = code == null ? Change.between(old, current) : Change.between(old, current, code);
+            assumptions("old", old, code, err);
+            assumptions("new", current, code, err);
+            window = extent(a, window, bounds);
+            if (args[1].equals("difference")) {
+                pair.writeDifference(output(Path.of(args[4]), options), window);
+                return;
+            }
+            balance = options.containsKey("--threshold")
+                    ? pair.cutFill(window, Double.parseDouble(options.get("--threshold"))) : pair.cutFill(window);
+        }
+        print(balance, out);
+    }
+
+    private static ElevationBand selection(String epoch, RasterReader source, Map<String, String> options) {
+        String option = "--" + epoch + "-band";
+        try {
+            return new ElevationBand(source, count(options, option, 0));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(option + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static void assumptions(String epoch, ElevationBand band, Integer code, PrintStream err) {
+        var metadata = band.source().metadata();
+        if (metadata.bands().get(band.band()).unit().isEmpty()) {
+            err.println("terrain: " + epoch + " band " + band.band() + " has no elevation unit, assuming metres");
+        }
+        if (metadata.geoKeys().verticalEpsg().isEmpty()) {
+            err.println("terrain: " + epoch + " has no vertical CRS, using EPSG " + code);
+        }
+    }
+
+    private static void print(Change.CutFill b, PrintStream out) {
+        out.println("verticalEpsg=" + b.verticalEpsg());
+        out.println("thresholdMetres=" + b.thresholdMetres());
+        out.println("validCells=" + b.validCells());
+        out.println("missingCells=" + b.missingCells());
+        out.println("validAreaM2=" + b.validAreaM2());
+        out.println("missingAreaM2=" + b.missingAreaM2());
+        out.println("cutM3=" + b.cutM3());
+        out.println("fillM3=" + b.fillM3());
+        out.println("netM3=" + b.netM3());
     }
 
     private static RasterReader open(String input) throws IOException {

@@ -5,13 +5,15 @@ Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
 Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
 Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
+Für zwei Aufnahmen berechnet Terrain die Höhenänderung sowie Abtrag und Auftrag.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
 ## Handbuch
 
 Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die Fachreferenz für
-[Morphometrie](docs/morphometry/derivatives.adoc) und [Relief](docs/relief/relief.adoc)
+[Morphometrie](docs/morphometry/derivatives.adoc), [Relief](docs/relief/relief.adoc) und
+[Geländeveränderungen](docs/change/difference.adoc)
 und [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
 [swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
@@ -101,7 +103,7 @@ auf stderr und Exit-Code 1. Hilfe und Erfolg liefern 0.
 ### Grosse Raster und Ausgabe
 
 Alle Verfahren lesen auch HTTP(S)-Quellen mit Byte-Range-Unterstützung.
-Die [Ausgabeoptionen](docs/output.adoc) gelten für Java und CLI.
+Die [Ausgabeoptionen](docs/output.adoc) gelten für Rasterausgaben in Java und CLI.
 
 ```sh
 terrain morphometry slope dem.tif slope-cog.tif --cog --tile 512,512 --overview average --nodata -9999
@@ -160,9 +162,32 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 - Fehlende benötigte Nachbarn ergeben bei numerischen Ergebnissen NaN. Bei Neigung, Exposition,
   Normalen und allen drei Schummerungen setzt `--compute-edges` das
   Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
-- Numerische Ausgaben enthalten Float64-Werte mit standardmässig NaN als NoData.
+- Numerische Rasterausgaben enthalten Float64-Werte mit standardmässig NaN als NoData.
   Simple Red Relief und `mstp --color` liefern UInt8-RGBA mit transparenten Lücken. Das horizontale
   CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
+
+## Geländeveränderung, Abtrag und Auftrag
+
+```sh
+terrain change difference alt.tif neu.tif delta.tif
+terrain change cut-fill alt.tif neu.tif --threshold 0.5
+```
+
+[`difference`](docs/change/difference.adoc) schreibt `neu − alt` in Metern.
+[`cut-fill`](docs/change/cut-fill.adoc) meldet Abtrag, Auftrag und
+Nettoänderung in m³ sowie gültige und fehlende Fläche in m² auf stdout.
+Nur Beträge über der Schwelle (Standard 0 m) zählen zum Volumen.
+In Java liefert `Change.between(oldDem, newDem)` das geprüfte Paar für
+`difference(window)`, `writeDifference(window, path)` und `cutFill(window, 0.5)`.
+
+Beide Raster müssen dasselbe Gitter und denselben Höhenbezug haben.
+`--old-band` und `--new-band` wählen die Höhenbänder einzeln ab 0 (Standard 0).
+Fehlt der Höhenbezug, bestätige ihn nach Prüfung der Quelldaten mit
+`--vertical-epsg`, etwa `5728` für LN02. Widersprüche führen zum Abbruch.
+Bei Einzelbändern mit abweichender Z-Abbildung ohne Bandskalierung
+verlangt Terrain eindeutige Bandangaben oder metrische Höhen auf einem
+2D-Gitter. Die [Beispiele](docs/recipes/change/earthworks.adoc) zeigen vier Zellen
+und simulierte Erdarbeiten in Solothurn.
 
 ## Verfahren und Optionen
 

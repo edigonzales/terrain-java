@@ -1,8 +1,9 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4 und T2.5 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5 und T3.1 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen acht morphometrische und fünfzehn Reliefverfahren.
+umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren sowie
+Höhendifferenz und Volumenbilanz.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -121,7 +122,7 @@ Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T3.1 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T3.2 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -2329,27 +2330,376 @@ repo="$(mktemp -d)"
 
 ## T3.1 – Geländeveränderung, Abtrag und Auftrag
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**[Umgesetzt und geprüft](implementation-log.md#t31--geländeveränderung-abtrag-und-auftrag).**
+Zwei Aufnahmen derselben Oberfläche auf demselben Gitter
+liefern zwei getrennt nutzbare Ergebnisse. `difference` zeigt für jede
+Zelle die Höhenänderung in Metern. `cut-fill` bilanziert Abtrag und
+Auftrag über ein Fenster. Beide lesen die Höhenmodelle in der Reihenfolge
+**alt, neu**. Die Reihenfolge bestimmt das Vorzeichen. Eine Schwelle
+betrifft ausschliesslich die Bilanz.
+
+### 1. Befunde aus T2.5 und Raster Java
+
+- [Terrain](../src/main/java/ch/so/agi/terrain/internal/Terrain.java)
+  prüft in T2.5 ein Höhenband und liest gepufferte Nachbarschaften.
+  `padding(0, step)` bedeutet eine Randzelle. Die Differenz braucht exakt
+  die beiden Werte an derselben Position. Auch die vier Ecken und ein
+  1 × 1-Raster müssen ohne Randoption funktionieren.
+- [TerrainWriter](../src/main/java/ch/so/agi/terrain/internal/TerrainWriter.java)
+  kann für COGs denselben Block zweimal berechnen. Kacheldateien können
+  leere Kerne auslassen oder erst mit einer späteren ID beginnen.
+  Eine dort mitgeführte Volumensumme wäre vom Ausgabeformat abhängig.
+  Die Bilanz bekommt einen eigenen, einmaligen Durchlauf über die Basisdaten.
+- [RasterOperations.calc](https://github.com/edigonzales/raster-java/blob/cd952ab980176dec102e66c2f844008a1e1a5f2c/src/main/java/ch/so/agi/raster/RasterOperations.java#L132-L208)
+  vergleicht die Gitter und rechnet mit Rohwerten. Fehlende vertikale
+  Angaben sind dort zulässig. Nicht endliche Rechenergebnisse werden NaN.
+  Terrain prüft den Höhenbezug beider Epochen, wendet die jeweilige
+  Skalierung an und meldet einen Rechenüberlauf. Für den Vergleich mit
+  `raster calc` die physikalische Umrechnung in der Formel ausschreiben.
+- Die [Solothurner Ausschnitte](../examples/fixtures/README.md) haben
+  dasselbe Gitter und keinen vertikalen EPSG-Code im GeoTIFF.
+  swissALTI3D 2025 ist ein Geländemodell, swissSURFACE3D Raster 2023
+  ein Oberflächenmodell. Gebäude und Vegetation würden die Bilanz
+  verfälschen. Für reproduzierbare Beispiele eine zweite Aufnahme auf
+  Basis von swissALTI3D simulieren. Die Vergleichbarkeit der Oberfläche,
+  Aufnahmemethode und Lage bleibt fachlich zu beurteilen.
+
+### 2. Aufrufe und Parameter
+
+```sh
+terrain change difference alt.tif neu.tif delta.tif
+terrain change cut-fill alt.tif neu.tif
+
+terrain change difference alt.tif neu.tif ausschnitt.tif \
+  --old-band 1 --new-band 0 --vertical-epsg 5728 --window 20,30,256,128 \
+  --cog --tile 128,128 --threads 4
+terrain change cut-fill alt.tif neu.tif \
+  --old-band 1 --new-band 0 --vertical-epsg 5728 --window 20,30,256,128 --threshold 0.5
+```
+
+In `ch.so.agi.terrain.change` bündelt `Change.between` die beiden
+geprüften Eingaben. Die Java-API verwendet das bestehende
+`Morphometry.ElevationBand`. Ein Aufrufer kann mehrere Ausschnitte oder
+Schwellen mit demselben Paar prüfen. Er hält beide Quellen bis zum letzten
+Aufruf offen und unverändert. Der Aufrufer schliesst die Quellen selbst.
+
+```java
+var pair = Change.between(oldDem, newDem);
+RasterSamples delta = pair.difference(window);
+pair.writeDifference(window, Path.of("delta.tif"));
+Change.CutFill balance = pair.cutFill(window);
+```
+
+```java
+var pair = Change.between(new ElevationBand(oldDem, 1),
+        new ElevationBand(newDem, 0), 5728);
+var window = new Window(20, 30, 256, 128);
+var writer = new RasterWriter.Options(RasterWriter.Container.AUTO, true,
+        TiffCompression.DEFLATE, 1, 128, 128, RasterWriter.Overview.NEAREST, false);
+var target = TerrainOutput.file(Path.of("ausschnitt.tif")).withWriter(writer).withThreads(4);
+pair.writeDifference(target, window);
+var balance = pair.cutFill(window, 0.5);
+```
+
+| Gilt für | Java | CLI | Bedeutung, Vorgabe und Grenzen |
+|---|---|---|---|
+| Beide | `between(oldDem, newDem)` | `<old> <new>` | Zwei offene `RasterSource` bzw. lokale Dateien oder HTTP(S)-URLs, Pflicht. Die erste Quelle ist die Ausgangslage. Keine Sortierung anhand von Dateinamen oder Zeitstempeln. |
+| Beide | `between(oldBand, newBand)` mit je einem `ElevationBand` | `--old-band <index>`, `--new-band <index>` | Pro Quelle unabhängig ab 0, Vorgabe jeweils 0. Auch zwei verschiedene Bänder derselben Quelle sind zulässig. |
+| Beide | `between(oldBand, newBand, int verticalEpsg)` | `--vertical-epsg <code>` | Gemeinsamer bestätigter vertikaler EPSG-Code als positive ganze Zahl. Pflicht, wenn er auf mindestens einer Seite fehlt. Ohne Vorgabe aus den zwei eindeutigen Deklarationen bestimmen. |
+| Beide | `RasterGrid.Window` | `--window <col>,<row>,<width>,<height>` oder `--bounds <west>,<south>,<east>,<north>` | Java verlangt das Ausgabefenster, CLI verwendet standardmässig das ganze Gitter. T1-Regeln für positive Überdeckung und gültige Indizes. Beide Quellen verwenden dasselbe Fenster. |
+| `difference` | `difference(window)`, `writeDifference(window, path)`, `writeDifference(target, window)` | `<output>` | In Java wahlweise Speicher oder Datei. Die CLI verlangt ein neues lokales Ziel. Ein Float64-Band `elevation_difference` in `m`. |
+| `difference` | `TerrainOutput` | [Ausgabeoptionen aus T2.5](output.adoc) | Alle Optionen für numerische Raster einschliesslich `--threads` und `--cog-temp` mit ihren bisherigen Vorgaben. `average` mittelt gültige Differenzen. `--nodata` gilt nur auf der Ausgabeseite. |
+| `cut-fill` | `cutFill(window)`, `cutFill(window, double thresholdMetres)` | `--threshold <metres>` | Endliche absolute Schwelle ≥ 0 m, Vorgabe 0 m. Nur Änderungen mit `abs(delta) > threshold` tragen ihr volles Volumen bei. |
+| `cut-fill` | `Change.CutFill` | stdout | Ein Bericht für das gesamte gewählte Fenster. Kein Ausgabepfad, keine TIFF- oder Workeroptionen. T3.1 summiert seriell in fester Reihenfolge. |
+
+`--vertical-epsg` und `--threshold` sind neue fachliche Optionen.
+Ein vertikaler EPSG-Code gilt für beide Epochen.
+`--band` wäre bei zwei Quellen mehrdeutig. Dieses Flag sowie
+`--compute-edges`, `--z-factor`, eine Schwelle für `difference` und
+Schreiboptionen für `cut-fill` mit einer konkreten Meldung ablehnen.
+Keine implizite Ausrichtung, Umprojektion oder vertikale Transformation.
+
+### 3. Welche Höhen dürfen verglichen werden?
+
+Beide Quellen vor der ersten Zellberechnung und vor dem Anlegen von
+Ausgabedateien prüfen. Fehlermeldungen nennen `old` oder `new`, das
+betroffene Merkmal und bei einem Konflikt beide Werte.
+
+1. Je Band die [T1-Prüfungen](#bandwahl-und-randregeln) anwenden.
+   Nur numerische Höhenbänder, endliche Scale und Offset, Höhen in Metern.
+   Fehlt die Bandeinheit, wie bisher Meter annehmen und in der CLI
+   mit Epoche und Band auf stderr melden. Eine fehlende Einheit und ein fehlender
+   Höhenbezug sind zwei verschiedene Fälle.
+   Beim GDAL-Vergleich zeigte sich eine zusätzliche Mehrdeutigkeit.
+   Hat ein Einzelband weder Scale noch Offset, aber eine Z-Abbildung
+   mit einem Faktor ausserhalb von 0 und 1 oder einem Offset ungleich 0,
+   bricht T3.1 ab. Die Z-Abbildung ersetzt keine Bandskalierung.
+2. Beide Gitter mit `RasterGrid.from` prüfen. Ein nordorientiertes
+   projiziertes Gitter in Metern und `MATCH` der horizontalen Komponenten
+   über `CrsCatalog` verlangen. Breite, Höhe, `rasterType`, westliche
+   und nördliche Aussenkante sowie beide vorzeichenbehafteten Schritte
+   müssen wie bei `raster calc` exakt übereinstimmen. Die abgeleiteten
+   Aussenkanten validiert `RasterGrid`. Keine Toleranz in Zellbruchteilen.
+   Ein kleiner gemeinsamer Ausschnitt heilt kein unterschiedliches
+   Quellgitter. Bei Bedarf zuerst explizit mit `raster clip` oder
+   `raster align` vorbereiten und die gewählte Interpolation dokumentieren.
+3. Den Höhenbezug mit `CrsCatalog.identify(geoKeys)` je Quelle auflösen.
+   `verticalDeclared()` und `vertical()` getrennt auswerten.
+   Für eine explizite Angabe `resolve(code)`, `Kind.VERTICAL`, Meter
+   und nach oben gerichtete Achse prüfen. Der verwendete eingebaute
+   [Katalog](https://github.com/edigonzales/crs-java/blob/df66bd8cbdd48e504a1a6c6a5541cd9f51c4a1c7/src/main/resources/ch/so/agi/crs/crs.tsv)
+   kennt dafür derzeit EPSG 5728 (LN02) und 5729 (LHN95).
+   Keine hart codierte Liste in Terrain.
+4. Einen vorhandenen GeoKey 4099 für die vertikale Einheit auch ohne
+   CRS-Code prüfen. Abweichende oder fehlerhafte Einheiten ablehnen.
+   Bei isoliertem Datum (4098) ohne auflösbare Zuordnung oder einem
+   benutzerdefinierten, unauflösbaren CRS die Quelldaten berichtigen
+   lassen. Ein Dateiname, ein Freitext oder eine blosse Meterangabe
+   belegen kein gemeinsames Datum.
+
+| Alt | Neu | Angabe | Entscheidung |
+|---|---|---|---|
+| 5728 | 5728 | fehlt oder 5728 | zulässig |
+| 5728 | fehlt | fehlt | Fehler mit Hinweis auf `--vertical-epsg` |
+| fehlt | 5728 | 5728 | zulässig, Annahme für `old` melden |
+| fehlt | fehlt | 5728 | zulässig, Annahme für beide melden |
+| 5728 | 5729 | beliebig | Fehler, auch bei gleicher Einheit |
+| 5728 | fehlt oder 5728 | 5729 | Fehler, vorhandene Deklaration bleibt verbindlich |
+| deklariert, aber unbekannt oder widersprüchlich | beliebig | beliebig | Fehler, auch bei expliziter Angabe |
+
+Die Regeln gelten symmetrisch. Bei erfolgreicher Ergänzung die betroffenen
+Epochen und den wirksamen Code auf stderr nennen. Beide Methoden verwenden
+dieselbe Prüfung. Das Differenzraster behält das horizontale Gitter und die
+Pixelkonvention. Als relative Höhenänderung hat es keinen vertikalen
+CRS-Code, keine geerbte Skalierung und keinen geerbten Offset.
+
+### 4. Differenz und Volumenbilanz
+
+`delta = (rawNew × scaleNew + offsetNew) − (rawOld × scaleOld + offsetOld)`
+in Float64. Scale ist standardmässig 1, Offset 0. Je Quelle die Maske und
+`metadata.isValidSample(raw)` vor der Umrechnung prüfen. Sobald eine Seite
+fehlt, ist die Differenz NaN. Gültige Nullen bleiben erhalten. Nicht endliche
+Ergebnisse aus gültigen Eingaben als Rechenfehler melden. Dieselbe Funktion
+für Speicher, Schreiben und Bilanz verwenden.
+
+Die horizontale Zellfläche ist `A = stepX × (−stepY)` in m².
+Auch bei rechteckigen Zellen und bei `--bounds` zählt jede ausgewählte
+Zelle ganz. Bei zwei `PixelIsPoint`-Gittern repräsentiert jeder Messpunkt
+die um sein Zentrum liegende volle Rasterzelle. Diese Näherung im Handbuch
+erläutern. Ein gemischtes Paar aus `PixelIsPoint` und `PixelIsArea` ablehnen.
+Es geht um die projizierte Fläche. Hangneigung und Oberflächenvergrösserung
+bleiben ausserhalb der Rechnung.
+
+| Fall bei Schwelle `t` | Fläche | Volumenbeitrag |
 |---|---|---|
-| Differenz | Reihenfolge alt, neu, `--old-band` und `--new-band` sowie bei fehlenden Angaben expliziter Höhenbezug | Beide Epochen erforderlich. Je DEM Bandwahl wie T1. Widersprüchliche Angaben ablehnen. |
-| Abtrag und Auftrag | Unsicherheitsschwelle ≥ 0 m | Standard 0. Nur Beträge oberhalb der Schwelle zählen. Rohdifferenz erhalten. |
+| Eine oder beide Höhen fehlen | fehlend | keiner |
+| `−t ≤ delta ≤ t` | ausgewertet | 0 |
+| `delta > t` | ausgewertet | Auftrag `delta × A` |
+| `delta < −t` | ausgewertet | Abtrag `−delta × A` |
 
-- `terrain change difference alt.tif neu.tif delta.tif` liefert
-  `neu − alt` in Metern. Prüfe Grid, Auflösung, Pixelkonvention,
-  horizontales CRS, Höhenbezug und Einheiten vor der Differenz.
-  Unklare Höhenbezüge offenlegen und eine bewusste Festlegung verlangen.
-  Ein nötiges Alignment bleibt ein expliziter Schritt in Raster Java.
-- Berücksichtige nur gemeinsam gültige Zellen. Gib die rohe Differenz
-  getrennt von der Auswertung mit Unsicherheitsschwelle aus. Summiere
-  Auftrag und Abtrag als positive Beträge über die horizontale Zellfläche.
-  Berichte auch Nettoänderung, ausgewertete und fehlende Fläche.
+Die Schwelle ist eine vom Anwender gesetzte Ausschlussgrenze. Sie wird weder
+von der Differenz abgezogen noch automatisch aus der Rasterauflösung oder
+der Messgenauigkeit geschätzt. Der Vergleich verwendet den ungerundeten
+Wert ohne Epsilon. Die Bilanz liest immer die Basisauflösung.
 
-**Abnahme.** Vier Zellen von je 2 m × 2 m mit Differenzen
-`+2, −1, +0,25, NoData` ergeben 9 m³ Auftrag, 4 m³ Abtrag und 5 m³ netto.
-Mit einer Schwelle von 0,5 m verbleiben 8 m³ und 4 m³. Die fehlende
-Fläche beträgt 4 m². Prüfe die Schwelle selbst, vertauschte Epochen,
-ein versetztes Grid und widersprüchliche Höhenbezüge. Vergleiche die
-rohe Differenz zusätzlich mit `raster calc`.
+`Change.CutFill` liefert folgende Werte. In der CLI nach erfolgreichem
+Abschluss jeweils eine Zeile `name=value` in der Reihenfolge der Tabelle
+ausgeben, mit Dezimalpunkt und ohne Rundung für die Darstellung.
+Hinweise und Fehler gehen auf stderr. Bei Fehler Exit-Code 1 und kein
+Teilbericht auf stdout.
+
+| Feld in Java und CLI | Bedeutung |
+|---|---|
+| `verticalEpsg` | Bestätigter Höhenbezug der Eingaben |
+| `thresholdMetres` | Verwendete Schwelle in m |
+| `validCells`, `missingCells` | Gemeinsam gültige bzw. fehlende Zellen als `long` |
+| `validAreaM2`, `missingAreaM2` | Jeweilige Anzahl × A in m² |
+| `cutM3`, `fillM3` | Nichtnegative Volumen für Abtrag und Auftrag in m³ |
+| `netM3` | Vorzeichenbehaftete Änderung in m³, positiv bei überwiegendem Auftrag |
+
+`validCells + missingCells = (long) width × height`. Bei vollständig
+fehlender Überdeckung sind `validCells`, ausgewertete Fläche und alle
+Volumen 0, die gesamte Auswahl ist fehlend. Damit ist der Fall von einer
+unveränderten gültigen Oberfläche unterscheidbar.
+
+Für Abtrag, Auftrag und Nettoänderung je eine kompensierte Summe
+(z. B. Neumaier) über die Beiträge führen. Netto direkt mit Vorzeichen
+akkumulieren. Bei grossen fast gleichen Beträgen kann die Subtraktion der
+beiden gerundeten Endsummen eine kleine Restmenge verlieren. Fläche,
+Produkte und Summen auf Überlauf prüfen. Eine nicht positive oder nicht
+endliche Zellfläche ist ungültig. Negative Null im Bericht als 0 ausgeben.
+
+### 5. Implementierungsreihenfolge
+
+1. **Eingaben prüfen.** In `internal` die tatsächlich gemeinsamen
+   Bandprüfungen und die Umrechnung aus `Terrain` herauslösen.
+   Ein einzelnes Höhenband soll wie bisher auch ohne Höhenbezug für
+   eine Neigung verwendbar sein. Nur das Paar verlangt einen bestätigten
+   gemeinsamen Bezug. Zunächst `Change.between` und `difference(window)`
+   mit kleinen analytischen JUnit-Fällen umsetzen.
+2. **Blöcke rechnen.** Je Fenster zweimal `readBand` und bei vorhandenen
+   Masken je einmal `readMask` mit identischer Lage und Grösse aufrufen.
+   Die Eingaben dürfen unterschiedliche Dateiformate, Blockgrössen,
+   Datentypen, NoData-Marker und Skalierungen besitzen. Pro Index genau
+   eine Differenz berechnen. Einen Ergebnisblock in Zeilenreihenfolge
+   zurückgeben. Kein Puffer, kein Zugriff auf Nachbarn oder Overviews.
+3. **Bilanz bilden.** Dasselbe Ergebnis blockweise vor jeder Kodierung
+   auswerten. Mit festen 256 × 256 Zellen beginnen, Blöcke zeilenweise
+   ab der linken oberen Ecke des gewählten Fensters besuchen. Letzte
+   Zeile und Spalte kürzen. Jeweils beide Eingaben, Masken und höchstens
+   einen Ergebnisblock halten. Nur Zähler und Summen überleben den Block.
+   Eingaben dürfen grösser als der Heap sein. Bei Abbruch oder Lesefehler
+   keine Teilsumme zurückgeben.
+4. **Datei schreiben.** `TerrainWriter` braucht Blockberechnung und
+   Ausgabemetadaten. Diese beiden Aufgaben intern von der bisherigen
+   Ein-DEM-Operation trennen, sobald die Differenz sie ebenfalls braucht.
+   Typ und Bandzahl aus den Ergebnisdaten ableiten. Die vorhandenen
+   Methoden für horizontales Teilgitter, Aufgabenverteilung über Zeilen,
+   Abbruch und Speicherprüfung gemeinsam verwenden. Beide Eingabeblöcke
+   in der Speicherprüfung berücksichtigen. Schreibpfad, NoData-Kollisionen,
+   Quellschutz, Kacheldateien und COG-Ablage an einer Stelle belassen.
+   Keine zweite Implementierung von `TerrainWriter`.
+5. **CLI anschliessen.** [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+   setzt in T2.5 eine Quelle und einen Zielpfad voraus. Für `change` die
+   zwei Quellargumente und den nur bei `difference` vorhandenen Zielpfad
+   getrennt lesen. `open`, Fensterauswahl und Ausgabeverarbeitung aus T2.5
+   wiederverwenden. Beide Reader mit `try`-with-resources schliessen, auch
+   wenn das Öffnen der zweiten Quelle scheitert. `terrain --help`,
+   Gruppenhilfe und beide Einzelhilfen mit den richtigen Argumentfolgen
+   prüfen. Java-Methoden setzen die fachlichen Vorgaben.
+6. **Dokumentieren und abnehmen.** Die [gemeinsame Abnahme](#gemeinsame-abnahme)
+   einschliesslich der bestehenden T0–T2.5-Verfahren ausführen.
+   Befehle, Prüfsummen, Versionen, Abweichungen und offene Punkte in
+   [implementation-log.md](implementation-log.md) protokollieren.
+   Flächen an geneigten Oberflächen und Volumen über einer Bezugsebene
+   folgen in T3.2.
+
+### 6. Vorversuch mit Raster Java
+
+Unter Temurin 21.0.10 mit den in T2.5 geprüften JARs von
+`raster-java@cd952ab` und `crs-java@df66bd8` zwei 2 × 2-GeoTIFFs
+mit 2 m Zellweite, EPSG 2056 und 5728 angelegt. Im alten DEM liegt die
+Höhe auf Band 1, Band 0 enthält andere Werte. Die Bandnummern im
+Rasterausdruck beginnen ebenfalls bei 0. Beide Dateien verwenden
+`-9999` als NoData-Marker.
+
+| Band | Rohwerte in Zeilenreihenfolge | Scale | Offset | Höhen in m |
+|---|---|---:|---:|---|
+| `A[1]` alt | `[100, 100, 100, 100]` | 0,5 | 10 | `[60, 60, 60, 60]` |
+| `N[0]` neu | `[84, 78, 80.5, -9999]` | 0,5 | 20 | `[62, 59, 60.25, NoData]` |
+
+```sh
+raster calc raw.tif 'N[0] - A[1]' A=alt.tif N=neu.tif
+raster calc physical.tif '(N[0] * 0.5 + 20) - (A[1] * 0.5 + 10)' A=alt.tif N=neu.tif
+```
+
+Der erste Lauf ergab `[−16, −22, −19.5, NaN]`, der zweite
+`[2, −1, 0.25, NaN]`. Beide Ergebnisse enthielten weder Bandeinheit
+noch vertikales CRS. Gegenüber einem Raster mit EPSG 5728 akzeptierte
+`RasterOperations.calc` eine fehlende Deklaration sowie 5728. Es lehnte
+5729 und den hier unbekannten Code 5773 ab. In T3.1 die fehlende
+Deklaration ausdrücklich bestätigen lassen.
+
+### 7. Sollwerte und Abnahme
+
+Für die vier Zellen des Vorversuchs sind 12 m² ausgewertet und 4 m²
+fehlend. Diese Flächen ändern sich mit der Schwelle nicht.
+
+| Eingabe | Schwelle in m | Abtrag in m³ | Auftrag in m³ | Netto in m³ |
+|---|---:|---:|---:|---:|
+| alt, neu | 0 | 4 | 9 | 5 |
+| alt, neu | 0,25 | 4 | 8 | 4 |
+| alt, neu | 0,5 | 4 | 8 | 4 |
+| alt, neu | 1 | 0 | 8 | 8 |
+| alt, neu | 2 | 0 | 0 | 0 |
+| neu, alt mit vertauschter Bandwahl | 0 | 9 | 4 | −5 |
+
+- **Werte und Schwellen.** Die Tabelle einschliesslich identischer
+  Rohdifferenzen für alle Schwellen prüfen. Zusätzlich positive und
+  negative Werte direkt auf, knapp unter und knapp über der Grenze
+  (`Math.nextDown`, `Math.nextUp`). Negative, unendliche und NaN-Schwellen
+  ablehnen. Bei gleicher Eingabe nur gültige Nullen oder fehlende Zellen.
+  Eine gültige 1 × 1-Zelle von 2 × 3 m mit +1,5 m ergibt 9 m³ Auftrag.
+- **Präzision.** Für die exakt binär darstellbaren Fälle bitgleiche
+  gültige Werte, gleiche Gültigkeit und exakte Summen verlangen.
+  Bei Zellfläche 1 m² und `[2^54, 1, −2^54]` muss netto 1 m³ verbleiben.
+  Für weitere Fälle mit nicht exakt darstellbaren Flächen die gerundeten
+  Float64-Beiträge unabhängig mit `BigDecimal` exakt summieren.
+  Vorab höchstens zwei ULP des einmal auf Float64 gerundeten Referenzwerts
+  als Summationsfehler zulassen. Rechenüberlauf separat provozieren.
+- **Gitter und Höhenbezug.** Jeden Fall der Entscheidungstabelle testen.
+  Verschiebung um eine halbe Zelle und um eine ULP, andere Zellweite,
+  Abmessung, horizontales CRS, unaufgelöste Vertikale, Fuss und
+  `PixelIsArea` gegen `PixelIsPoint` ablehnen. Bei zwei Punktgittern
+  Zellzentren und Fläche nach erneutem Öffnen kontrollieren. Gleiche
+  CRS mit unterschiedlichem beschreibendem Text akzeptieren.
+- **Gültigkeit.** Maske nur alt, nur neu und beidseits. Getrennte Marker,
+  NaN, gültige Null, ungültige Bandindizes, unbenutztes Farb- oder
+  Fremdeinheitenband, ganze Lücke und ein nur teilweise gültiges Fenster.
+  Ein Lesefehler ist ein Fehler des Auftrags. Keine stillen Nullhöhen.
+- **Ausgabe.** `difference` in Java im Speicher, als Datei und über die
+  CLI auf identischen Ausschnitten vergleichen. `--window` und `--bounds`,
+  zwei ungleiche Quellblockgrössen, 1 und 4 Arbeiter, normale Datei,
+  COG direkt und temporär, separate Kerne und endliches NoData prüfen.
+  Bei `average` nur gemeinsam gültige Differenzen mitteln. Einen Fall mit
+  disjunkten Lücken beider Quellen wählen. Niemals die beiden Epochen
+  getrennt mitteln und erst dann subtrahieren.
+- **Fehler und Fernzugriff.** Abwechselnd eine und beide Quellen über
+  den lokalen HTTP-Range-Server aus T2.5 öffnen. Den zweiten Abruf
+  während der Bilanz abbrechen. Beide Eingaben als mögliche Ausgabeziele,
+  aliasierte Pfade und vorhandene Dateien schützen. Exit-Code, stdout,
+  stderr und Aufräumen prüfen.
+- **Last.** Zwei lokal erzeugte Raster grösser als `-Xmx128m` mit
+  vorgegebener konstanter Differenz und Lücke über eine Blockgrenze
+  verwenden. Bilanz und Dateiausgabe getrennt messen. Gegenprobe mit
+  doppelter Fläche bei gleichem Block. Gelesene Zellen pro Quelle,
+  gleichzeitig gehaltene Fenster, Laufzeit und Spitzen-RSS festhalten.
+  Die Bilanz besucht jede ausgewählte Position je Epoche genau einmal.
+
+### 8. Handbuch und reproduzierbare Beispiele
+
+Die englische Referenz um `change` mit `difference` und `cut-fill`
+ergänzen. In `docs/master.adoc` die neue Gruppe einbinden. In
+`docs/output.adoc` die Ausgabeoptionen auf Verfahren mit Rasterausgabe
+beschränken. README, CLI-Hilfe, Javadoc und Rezepte
+gemeinsam nachführen. Je Verfahren zwei verknüpfte Beispiele mit
+ausführbarem Java-Code unter `examples/change/` und passenden CLI-Aufrufen.
+
+1. **Vier Zellen nachrechnen.** Zuerst zwei bereits metrische Einzelbänder
+   mit bekanntem Höhenbezug und den obigen Höhen verwenden. Die
+   Differenz als beschriftetes 2 × 2-Gitter mit Nullpunkt und eigener
+   NoData-Farbe zeigen. Daneben Abtrag und Auftrag für 0 und 0,5 m
+   auf derselben Volumenskala vergleichen.
+2. **Simulierte Erdarbeiten in Solothurn.** Das lokale `solothurn.tif`
+   unverändert lassen. Aus den 290 × 242 gültigen Höhen in Float64 eine
+   zweite Datei erzeugen. Im gemeinsamen Raster für das Beispiel LN02
+   explizit als EPSG 5728 bestätigen. Die Originaldatei von swisstopo
+   nennt den Code im [Dateinamen der Quelle](../examples/fixtures/README.md).
+   Die erste Aufnahme als reales Geländemodell und die zweite als
+   Simulation kennzeichnen. Die folgenden Bereiche verwenden
+   `Spalte,Zeile,Breite,Höhe` ab 0. Ausserhalb bleibt die Höhe gleich.
+
+| Fenster | Änderung | Zellzahl | Fläche |
+|---|---|---:|---:|
+| `40,60,80,80` | −1 m | 6400 | 1600 m² |
+| `120,60,60,80` | +0,25 m | 4800 | 1200 m² |
+| `180,60,80,80` | +2 m | 6400 | 1600 m² |
+| `140,180,20,20` | NoData in der zweiten Datei | 400 | 100 m² |
+
+Im Vorversuch ergaben `raster calc sim-ref.tif 'N - A' A=solothurn.tif N=sim.tif`
+und erneutes Einlesen genau diese vier Zellzahlen sowie 52 180 gültige
+Nullen. `raster stats` bestätigte 69 780 gültige Zellen, also 17 445 m².
+Ohne Schwelle ergeben sich 1600 m³ Abtrag, 3500 m³ Auftrag und 1900 m³
+netto. Bei 0,5 m bleiben 1600 m³ Abtrag, 3200 m³ Auftrag und 1600 m³
+netto. Den Streifen von +0,25 m in der Differenz sichtbar lassen und
+in der Bilanzgrafik zeigen, weshalb sein Beitrag von 300 m³ entfällt.
+
+Alle Abbildungen aus den wirklichen Ergebnissen mit `./gradlew docImages`
+erzeugen. Höhenänderung mit einer divergierenden Skala um 0 m darstellen,
+Lücken und unter der Schwelle liegende Zellen unterscheidbar halten.
+©swisstopo und den simulierten Charakter der zweiten Epoche angeben.
+Zwei Läufe per SHA-256 vergleichen. Java- und CLI-Ergebnisse sowie die
+gerenderte Biblios-Seite, Links, Einheiten und Navigation prüfen.
 
 ## T3.2 – Vermessung
 

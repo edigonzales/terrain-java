@@ -785,3 +785,106 @@ für alle 29 PNGs. [Neue Abbildung](images/relief/cog.png) visuell geprüft.
 Thoth Biblios `8412bec` baute das [Handbuch](../README.md#handbuch) aus
 dem Arbeitsbaum. Alle 29 Bilder und internen Sprungziele vorhanden, keine
 doppelten IDs. Ausgabeoptionen in Navigation und Suchindex geprüft.
+
+## T3.1 – Geländeveränderung, Abtrag und Auftrag
+
+[Detailplan](roadmap.md#t31--geländeveränderung-abtrag-und-auftrag) und
+[Java-API](../src/main/java/ch/so/agi/terrain/change/Change.java).
+Abnahme am 20. Dezember 2026 auf Basis von `de212ff` unter macOS 27.0.1
+ARM64 (Apple M5), Gradle 9.9.3 und Temurin 25.0.5 mit Release 21.
+Die SHA-256-Werte der beiden Laufzeitabhängigkeiten stimmen mit T2.5
+überein (`raster-java@cd952ab`, `crs-java@df66bd8`).
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline docImages
+```
+
+184 Tests erfolgreich, keine übersprungen, keine Javadoc-Warnungen.
+[ChangeTest](../src/test/java/ch/so/agi/terrain/change/ChangeTest.java)
+prüft unter anderem benachbarte Float64-Werte an der Schwelle,
+vertauschte Epochen, Höhenbezug, Punktgitter, eine ULP Lageversatz und
+Summation über ungerade Blockgrenzen. Die Beiträge `[2^54, 1, −2^54]`
+ergeben netto 1 m³. Der Vergleich mit der exakten Summe gerundeter
+Einzelbeiträge blieb innerhalb der vorgegebenen zwei ULP.
+
+[ChangeCliTest](../src/test/java/ch/so/agi/terrain/cli/ChangeCliTest.java)
+prüft getrennte Bänder, Masken, Scale, Offset, NoData, Parameter,
+Fenster, Quellschutz und Kacheldateien. Direkte und temporäre COGs mit
+einem bzw. vier Arbeitern waren für `nearest` und `average` jeweils
+bytegleich. [RangeInputTest](../src/test/java/ch/so/agi/terrain/cli/RangeInputTest.java)
+prüft eine und zwei HTTP-Quellen. Bei geänderter zweiter Quelle blieb
+stdout leer. Ein bestehendes Ziel blieb auch bei einem externen Aufruf
+unverändert (Exit-Code 1).
+
+### Zahlen und Referenzen
+
+Die [beiden Rezepte](recipes/change/earthworks.adoc) mit Temurin 21.0.10
+gegen das installierte JAR und die CLI ausgeführt. Die jeweiligen TIFFs
+waren bytegleich. Gegenprobe mit `raster calc ref.tif 'N - A' A=alt.tif N=neu.tif`,
+erneut gelesen mit GDAL 3.13.3 und NumPy 2.5.3. In beiden Fällen 0
+abweichende Zellen, identische Gültigkeit, maximaler Fehler 0 m.
+Das Original von Solothurn ist swissALTI3D (©swisstopo). Die zweite
+Aufnahme ist eine Simulation.
+
+| Beispiel | gültig / fehlend | Abtrag, Auftrag, netto in m³ bei 0 m | bei 0,5 m |
+|---|---:|---:|---:|
+| Vier Zellen | 3 / 1 | 4, 9, +5 | 4, 8, +4 |
+| Solothurn | 69 780 / 400 | 1600, 3500, +1900 | 1600, 3200, +1600 |
+
+Zusätzlich mit GDAL geschriebene Mehrbanddateien gemäss Vorversuch
+mit `--old-band 1` und `raster calc` mit expliziter Formel
+`(N[0] * 0.5 + 20) - (A[1] * 0.5 + 10)` verglichen. Alle vier Werte
+einschliesslich NoData stimmen exakt überein. Bei einem Einzelband
+mit vertikalem CRS schrieb GDAL die Skalierung 0,5 und den Offset 20
+allein in die GeoTIFF-Z-Abbildung. Die anfängliche Rechnung mit den
+Bandvorgaben lieferte dadurch 250 m³ Auftrag. T3.1 weist diesen
+mehrdeutigen Fall jetzt vor der Rechnung zurück. Gegenprobe mit
+derselben Datei ergab Exit-Code 1 und leeres stdout. Bei expliziter
+Bandskalierung ergeben sich die korrekten 9 m³. T0–T2.5 bleiben
+bei ihrer bisherigen Interpretation der Bandmetadaten.
+
+`python3 src/test/reference/verify.py` lief mit GDAL 3.13.3,
+`python3 src/test/reference/verify.py --relief` mit GDAL 3.12.3 und
+RVT-Py 2.2.3. Der erste RVT-Lauf scheiterte am Import von `get_cmap`
+unter Matplotlib 3.11.2. Mit der bereits vorhandenen Version 3.10.8
+aus der T2.4-Prüfung bestand der gesamte Vergleich.
+
+### Speicher und Laufzeit
+
+Lokales Java-21-Messprogramm mit `-Xmx128m`. Zwei unkomprimierte
+Float64-TIFFs von je 136 bzw. 272 MiB plus Header, EPSG 2056 und 5728,
+1 m² pro Zelle, konstante Höhen 100 und 102 m. Eine 3 × 3-Lücke um
+(256, 256) kreuzt vier Blöcke. Bilanz und Standard-GeoTIFF mit einem
+Arbeiter, je Prozess ein Warmlauf und drei Messungen mit warmem
+Dateicache. Zeit ab Öffnen bis Schliessen der Quellen. Jede Ausgabe
+ausserhalb der Zeitmessung vollständig geprüft. Spitzen-RSS mit
+`/usr/bin/time -l` für den gesamten Prozess einschliesslich Nachprüfung.
+
+| Gitter | Vorgang | Median (Min.–Max.) in ms | Mio. Zellen/s | Spitzen-RSS in MiB |
+|---|---|---:|---:|---:|
+| 4352 × 4096 | Bilanz | 117,61 (117,47–140,41) | 151,6 | 91,7 |
+| 4352 × 4096 | Datei | 499,26 (492,37–499,92) | 35,7 | 102,6 |
+| 8704 × 4096 | Bilanz | 258,01 (253,82–280,48) | 138,2 | 96,4 |
+| 8704 × 4096 | Datei | 1010,60 (1002,03–1013,58) | 35,3 | 102,3 |
+
+Ein separater Zähler an `Elevation.read` ergab je Lauf und Quelle
+272 bzw. 544 Fenster zu 256 × 256 Zellen. Das entspricht exakt
+17 825 792 bzw. 35 651 584 Eingabezellen ohne Randpuffer. Pro Block
+bleiben zwei Eingabefenster und ein Ergebnisfenster in der Rechnung.
+Gemessen wurden logische Bandabrufe, keine physischen Datenträgerzugriffe.
+
+### Handbuch
+
+Thoth Biblios Build 55 mit `--use-local-working-tree` wie im
+[README](../README.md#handbuch). Alle 326 lokalen Ankerverweise
+lösen auf. Die sechs neuen Kapitel- und Rezeptanker stehen in der
+Navigation. Alle 31 PNGs waren bei wiederholter Erzeugung und in
+der gerenderten Seite bytegleich. Beide neuen Bilder visuell geprüft.
+
+| Datei | SHA-256 |
+|---|---|
+| `delta.tif` | `21ffac424c2579fe8b3f32c0d704f567aa60e84ffe6ee6c00d7b6d3f05397e83` |
+| `earthworks.tif` | `82018607680b0a602fe619cd30109bd4a14e9583f5b8f57c615462be268ce9a6` |
+| `change/delta.png` | `758e17a55b401d348d6f908de283e1506d665916ecf7c92f0a63cf26a1a66824` |
+| `change/earthworks.png` | `bce8d5d3036fd20ae54314dbe8401739fc8b8e1077455331149d1ca2bfcf54f6` |

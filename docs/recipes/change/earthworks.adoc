@@ -1,0 +1,76 @@
+[[recipes-change]]
+== Change
+
+Use <<difference,difference>> to locate changes and <<cut-fill,cut-fill>>
+to measure their volumes. From the repository root, run the example once
+after building Terrain. It creates the inputs and Java outputs in `build/`.
+Use fresh file names for subsequent runs.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/change-examples examples/change/Earthworks.java
+java -cp 'build/change-examples:build/install/terrain/lib/*' Earthworks
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-cells]]
+=== Check a balance by hand
+
+The first survey has four 2 m × 2 m cells at 60 m. The second survey
+reads 62 m, 59 m, 60.25 m and NoData in row order. Both specify LN02.
+Use `oldFile` and `newFile` from the example. Each calculation returns
+a balance that the example collects in a `Comparison` record.
+
+[source,java]
+----
+include::../../../examples/change/Earthworks.java[tag=cells,indent=0]
+----
+
+[source,bash]
+----
+$terrain change difference build/old.tif build/new.tif build/delta-cli.tif
+$terrain change cut-fill build/old.tif build/new.tif
+$terrain change cut-fill build/old.tif build/new.tif --threshold 0.5
+----
+
+The two rises add `(2 + 0.25) × 4 = 9 m³`. The fall removes `1 × 4 = 4 m³`.
+At 0.5 m the smaller rise drops out of the balance. Its cell still
+counts towards the 12 m² of valid area. The missing cell accounts for 4 m².
+
+.A threshold of 0.5 m reduces net fill from 5 to 4 m³. The original differences remain visible.
+image::change/delta.png[Four height changes and cut and fill volumes at two thresholds,width=100%]
+
+[[recipe-earthworks]]
+=== Separate a small rise from simulated earthworks
+
+The first survey is the 0.5 m Solothurn swissALTI3D crop (©swisstopo).
+The second is a simulation. The source tile identifies LN02 (EPSG 5728).
+The cropped TIFF omits that declaration, so confirm it for both inputs.
+Compare terrain models of the same surface. Comparing bare ground with
+a surface model would also measure trees and buildings.
+
+The example lowers an 80 × 80 cell patch by 1 m, raises a strip of
+60 × 80 cells by 0.25 m and raises another 80 × 80 patch by 2 m.
+It removes 20 × 20 observations south of the works. Open the original
+as `original` and use the generated file `simulated` for the second survey.
+
+[source,java]
+----
+include::../../../examples/change/Earthworks.java[tag=simulation,indent=0]
+----
+
+[source,bash]
+----
+old=examples/fixtures/solothurn.tif
+new=build/simulated.tif
+$terrain change difference "$old" "$new" build/earthworks-cli.tif --vertical-epsg 5728
+$terrain change cut-fill "$old" "$new" --vertical-epsg 5728
+$terrain change cut-fill "$old" "$new" --vertical-epsg 5728 --threshold 0.5
+----
+
+The central strip covers 1200 m². Its 0.25 m rise adds 300 m³.
+Excluding that change reduces fill from 3500 to 3200 m³. Cut remains
+1600 m³. The 400 missing cells cover 100 m² in both reports.
+
+.Simulated change over swissALTI3D (©swisstopo). Blue shows cut, red shows fill, cream indicates zero and grey marks the gap.
+image::change/earthworks.png[Simulated cut and fill patches with a narrow pale orange strip and a grey gap,width=100%]
