@@ -4,6 +4,7 @@ import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
+import ch.so.agi.terrain.internal.AmbientOcclusion;
 import ch.so.agi.terrain.internal.Archaeology;
 import ch.so.agi.terrain.internal.Horizon;
 import ch.so.agi.terrain.internal.Operation;
@@ -587,6 +588,170 @@ public final class Relief {
         VatPreset(int percent) {
             this.percent = percent;
         }
+    }
+
+    /**
+     * Ambient light on vertical columns extending downwards. Full light gives 1.
+     * Missing heights anywhere inside the search disk give NaN, even behind obstacles.
+     */
+    public sealed interface OcclusionOptions permits RaytracingOptions, HorizonOptions {
+        /** {@return angular exponent, with 1 for cosine weighting} */
+        double bias();
+        /** {@return multiplier of elevation differences} */
+        double zFactor();
+    }
+
+    /**
+     * Deterministic samples tied to the source column and row. Diffuse reflections
+     * share the primary ray's horizontal distance budget.
+     * @param rays positive number of primary rays per cell
+     * @param bounces maximum diffuse reflections, zero for direct light
+     * @param reflectance retained light per reflection in (0, 1], must be 1 without reflections
+     * @param bias finite positive exponent, larger values favour low primary rays
+     * @param zFactor finite positive vertical exaggeration
+     */
+    public record RaytracingOptions(int rays, int bounces, double reflectance, double bias, double zFactor)
+            implements OcclusionOptions {
+        /** 128 primary rays, direct light only, cosine weighting and true heights. */
+        public static final RaytracingOptions DEFAULT = new RaytracingOptions(128, 0, 1, 1, 1);
+
+        /** Validate ray counts, weights and exaggeration. */
+        public RaytracingOptions {
+            if (rays < 1) throw new IllegalArgumentException("Rays must be positive");
+            if (bounces < 0) throw new IllegalArgumentException("Bounces must be non-negative");
+            if (!(reflectance > 0 && reflectance <= 1)) throw new IllegalArgumentException("Reflectance must be in (0, 1]");
+            if (bounces == 0 && reflectance != 1) throw new IllegalArgumentException("Reflectance requires bounces");
+            Operation.requirePositive(bias, "Bias");
+            Operation.requirePositive(zFactor, "Z factor");
+        }
+    }
+
+    /**
+     * Direct light integrated above the column horizon at each sector midpoint.
+     * @param directions positive number of equal azimuth sectors clockwise from grid north
+     * @param bias finite positive exponent, larger values favour low rays
+     * @param zFactor finite positive vertical exaggeration
+     */
+    public record HorizonOptions(int directions, double bias, double zFactor) implements OcclusionOptions {
+        /** 32 sectors, cosine weighting and true heights. */
+        public static final HorizonOptions DEFAULT = new HorizonOptions(32, 1, 1);
+
+        /** Validate sector count, weighting and exaggeration. */
+        public HorizonOptions {
+            if (directions < 1) throw new IllegalArgumentException("Directions must be positive");
+            Operation.requirePositive(bias, "Bias");
+            Operation.requirePositive(zFactor, "Z factor");
+        }
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops, 128 direct rays.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples ambientOcclusion(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return ambientOcclusion(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops, 128 direct rays.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAmbientOcclusion(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeAmbientOcclusion(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops, 128 direct rays.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples ambientOcclusion(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return ambientOcclusion(dem, window, radiusMetres, RaytracingOptions.DEFAULT);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops, 128 direct rays.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAmbientOcclusion(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeAmbientOcclusion(dem, window, radiusMetres, RaytracingOptions.DEFAULT, target);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param options raytracing or horizon settings
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples ambientOcclusion(RasterSource dem, Window window,
+            double radiusMetres, OcclusionOptions options) throws IOException {
+        return ambientOcclusion(new ElevationBand(dem, 0), window, radiusMetres, options);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param options raytracing or horizon settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAmbientOcclusion(RasterSource dem, Window window,
+            double radiusMetres, OcclusionOptions options, Path target) throws IOException {
+        writeAmbientOcclusion(new ElevationBand(dem, 0), window, radiusMetres, options, target);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param options raytracing or horizon settings
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples ambientOcclusion(ElevationBand dem, Window window,
+            double radiusMetres, OcclusionOptions options) throws IOException {
+        return AmbientOcclusion.operation(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+                .compute(dem, window);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param options raytracing or horizon settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAmbientOcclusion(ElevationBand dem, Window window,
+            double radiusMetres, OcclusionOptions options, Path target) throws IOException {
+        AmbientOcclusion.operation(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+                .write(dem, window, target);
     }
 
     /**

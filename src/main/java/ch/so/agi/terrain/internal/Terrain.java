@@ -157,7 +157,7 @@ final class Terrain {
         final double dy = -grid.reference().stepY();
         final int rx = padX;
         final int ry = padY;
-        private final int width, height;
+        private final int left, top, width, height;
         private final RasterSamples raw;
         private final byte[] mask;
         private int x, y;
@@ -166,11 +166,16 @@ final class Terrain {
             if ((long) width * height > Integer.MAX_VALUE - 8) {
                 throw new IllegalArgumentException("Buffered input window too large");
             }
+            this.left = left;
+            this.top = top;
             this.width = width;
             this.height = height;
             raw = dem.readBand(bandIndex, left, top, width, height);
             mask = dem.hasMask() ? dem.readMask(left, top, width, height) : null;
         }
+
+        int column() { return left + x; }
+        int row() { return top + y; }
 
         double at(int east, int south) {
             int col = x + east;

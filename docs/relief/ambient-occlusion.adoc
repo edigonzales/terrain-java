@@ -1,0 +1,54 @@
+[[ambient-occlusion]]
+= Ambient occlusion
+
+`terrain relief ambient-occlusion dsm.tif light.tif --radius 10` estimates
+the fraction of diffuse sky light reaching the centre of each horizontal
+cell top. The Float64 band `ambient_occlusion` has unit `1`. A value of
+*1 means full light*, *0 means darkness* and NaN means incomplete support.
+There is no sun, display stretch or per-window normalisation.
+
+Call `Relief.ambientOcclusion(dsm, window, radiusMetres)` in memory or
+`Relief.writeAmbientOcclusion(dsm, window, radiusMetres, target)` for a
+GeoTIFF. Pass a `Relief.RaytracingOptions` or `Relief.HorizonOptions`
+after the radius to select and configure the method. See <<inputs,Inputs and outputs>>
+for band selection, units and window coordinates.
+
+[cols="1,3",options="header"]
+|===
+|Setting |Effect
+|`--radius` |Required horizontal distance in metres. Must extend inside at least one neighbouring cell. All segments of a reflected path share this distance.
+|`--method` |Choose `raytracing` (default) or `horizon` for direct light only.
+|`--bias` |Positive exponent. The default 1 weights the sky by the cosine of the angle from vertical. Larger values favour low rays. Only the primary rays change.
+|`--z-factor` |Positive multiplier of elevation differences, default 1.
+|`--rays` |Raytracing only. Positive integer number of primary rays per cell, default 128.
+|`--bounces` |Raytracing only. Maximum number of diffuse reflections per path, default 0. Use a non-negative integer.
+|`--reflectance` |Fraction retained at each reflection, greater than 0 and at most 1. Defaults to 1. The CLI accepts this option only with positive bounces. In Java use 1 when bounces are zero.
+|`--directions` |Horizon only. Positive integer number of equal sectors, default 32. Sample each midpoint clockwise from grid north.
+|===
+
+All numbers must be finite. Each cell occupies its full rectangular footprint
+and extends down indefinitely. Only relative heights matter. A neighbouring
+cell is required if its footprint overlaps the open disk around the origin.
+Touching the circle at one point is insufficient. Missing heights inside
+the disk, even behind a wall, give NaN. There is no `--compute-edges`.
+On a 0.5 m grid a 10 m radius therefore leaves a 20-cell margin.
+
+== Choosing a method
+
+* <<recipe-direct,Raytracing>> counts the fraction of rays that escape.
+  The sequence advances by a golden-ratio turn per ray and samples one
+  value `u` in each equal interval of the unit range. The squared sine of
+  the elevation angle is `u^bias`. The offsets depend on the source pixel
+  indices. Changing an output window preserves samples. Cropping the
+  input file first can change them. More rays reduce sampling noise.
+* <<recipe-horizon,The horizon method>> finds the largest positive rise
+  divided by the horizontal distance to the near face in each direction.
+  For a horizon angle θ above horizontal, the contribution is
+  `1 − sin(θ)^(2 / bias)`. Average these contributions. A 45° horizon
+  contributes 0.5 at bias 1. The <<sky-view,sky-view factor>> uses
+  cell centres and gives about 0.293 at that angle. Sparse sectors can
+  miss narrow obstructions entirely.
+* <<recipe-reflection,Diffuse reflections>> redirect blocked rays around
+  the outward wall or roof normal with cosine weighting. A path escaping
+  upwards after k reflections contributes `reflectance^k`. A further hit
+  after the last allowed reflection or a downward exit contributes zero.

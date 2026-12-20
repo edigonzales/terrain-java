@@ -121,7 +121,9 @@ class TerrainCliTest {
             "mean-hillshade --directions 4 --weights 0,1,0,3", "slrm --radius 2 --shape circle",
             "svf --radius 3 --directions 5", "positive-openness --radius 4", "negative-openness --radius 3",
             "asvf --radius 6 --directions 7 --noise 3 --azimuth 90 --anisotropy-level 2 --z-factor 2",
-            "vat --general-opacity 30", "simple-red-relief --radius 3"
+            "vat --general-opacity 30", "simple-red-relief --radius 3",
+            "ambient-occlusion --radius 3 --rays 8 --bias 1.5 --bounces 2 --reflectance 0.6",
+            "ambient-occlusion --radius 3 --directions 7 --method horizon --z-factor 2"
     })
     void apiAndTiledCliAgree(String command) throws IOException {
         Path source = dir.resolve("two.tif");
@@ -182,6 +184,8 @@ class TerrainCliTest {
                 case "positive-openness" -> Relief.positiveOpenness(b, w, 4);
                 case "negative-openness" -> Relief.negativeOpenness(b, w, 3);
                 case "asvf" -> Relief.asvf(b, w, 6, new Relief.SkyViewOptions(7, 3, 2), 90, 2);
+                case "ambient-occlusion" -> Relief.ambientOcclusion(b, w, 3, fields.contains("horizon")
+                        ? new Relief.HorizonOptions(7, 1, 2) : new Relief.RaytracingOptions(8, 2, 0.6, 1.5, 1));
                 case "vat" -> Relief.vat(b, w, 30);
                 case "simple-red-relief" -> Relief.simpleRedRelief(b, w, 3);
                 default -> throw new AssertionError(name);
@@ -205,7 +209,7 @@ class TerrainCliTest {
             var unit = switch (name) {
                 case "slope" -> "percent";
                 case "aspect", "positive-openness", "negative-openness" -> "degree";
-                case "svf", "asvf", "vat" -> "1";
+                case "svf", "asvf", "vat", "ambient-occlusion" -> "1";
                 case "normals", "hillshade", "multi-hillshade", "mean-hillshade" -> "1";
                 case "profile-curvature", "plan-curvature" -> "1/m";
                 default -> "m";
@@ -364,5 +368,45 @@ class TerrainCliTest {
             assertFalse(err.toString().isBlank());
             assertFalse(Files.exists(output));
         }
+    }
+
+    @Test
+    void ambientDefaultsAndErrors() throws IOException {
+        String input = ramp();
+        String name = "ambient-occlusion";
+        assertEquals(0, run("relief", name, "--help"));
+        assertTrue(out.toString().contains("--reflectance"));
+        for (String method : List.of("raytracing", "horizon")) {
+            var file = dir.resolve(method + ".tif");
+            var args = new ArrayList<>(List.of("relief", name, input, file.toString(), "--radius", "3"));
+            if (method.equals("horizon")) args.addAll(List.of("--method", method));
+            assertEquals(0, run(args.toArray(String[]::new)), err.toString());
+            var other = dir.resolve(method + "-explicit.tif");
+            args.set(3, other.toString());
+            args.addAll(List.of("--band", "0", "--bias", "1", "--z-factor", "1"));
+            if (method.equals("horizon")) args.addAll(List.of("--directions", "32"));
+            else args.addAll(List.of("--method", method, "--rays", "128", "--bounces", "0"));
+            assertEquals(0, run(args.toArray(String[]::new)), err.toString());
+            try (var a = RasterReader.open(file); var b = RasterReader.open(other)) {
+                assertArrayEquals(a.readBands(0, 0, 9, 9).doubles(), b.readBands(0, 0, 9, 9).doubles());
+            }
+        }
+        var target = dir.resolve("old.tif");
+        assertEquals(1, run("relief", name, input, target.toString()));
+        assertTrue(err.toString().contains("--radius"));
+        for (String invalid : List.of("--method exact", "--method horizon --rays 128",
+                "--method horizon --bounces 0", "--method horizon --reflectance 1", "--directions 32",
+                "--reflectance 1", "--bounces 1 --reflectance NaN", "--bounces -1", "--bias Infinity",
+                "--method horizon --directions 0", "--z-factor 0", "--rays 2147483648", "--rays 0",
+                "--compute-edges", "--noise 0", "--azimuths 45", "-r 8", "--z_factor 2", "--band 1")) {
+            var args = new ArrayList<>(List.of("relief", name, input, target.toString(), "--radius", "3"));
+            args.addAll(List.of(invalid.split(" ")));
+            assertEquals(1, run(args.toArray(String[]::new)), invalid);
+            assertFalse(err.toString().isBlank());
+            assertFalse(Files.exists(target));
+        }
+        Files.writeString(target, "original");
+        assertEquals(1, run("relief", name, input, target.toString(), "--radius", "3"));
+        assertEquals("original", Files.readString(target));
     }
 }

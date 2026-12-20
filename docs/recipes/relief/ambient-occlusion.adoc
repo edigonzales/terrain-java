@@ -1,0 +1,88 @@
+[[recipe-occlusion]]
+=== Diffuse light on buildings and streets
+
+Run the example once from the repository root with fresh output paths.
+The surface model is a local crop of swissSURFACE3D Raster 2023 in
+Solothurn (©swisstopo). It covers the same 145 × 121 m as the
+<<recipe-local-terrain,terrain example>> and includes buildings and trees.
+The Java example also creates a synthetic street.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/relief-examples examples/relief/Occlusion.java
+java -cp 'build/relief-examples:build/install/terrain/lib/*' Occlusion
+terrain=build/install/terrain/bin/terrain
+dsm=examples/fixtures/solothurn-dsm.tif
+----
+
+In the snippets, `dsm` is the open input, `window` covers its full grid and
+`dir` points at `build/`. Pixel indices start at zero. The blue-grey margin
+shows missing support. Black is a valid light fraction of zero.
+
+[[recipe-direct]]
+==== Measure the light reaching a surface
+
+Start with <<ambient-occlusion,ambient occlusion>> at a radius of 10 m.
+The default 128 rays account for direct sky light only.
+
+[source,java]
+----
+include::../../../examples/relief/Occlusion.java[tag=direct,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief ambient-occlusion "$dsm" build/direct-cli.tif --radius 10
+----
+
+.Surface elevation in metres and fraction of sky light in Solothurn (©swisstopo). The markers identify the same cell.
+image::relief/ambient.png[Surface model beside direct light with the centre pixel marked,width=100%]
+
+At (145, 121), 61 of the 128 rays reach the sky. The result is 0.4765625.
+
+[[recipe-horizon]]
+==== Compare the horizon approximation
+
+Keep the input and radius fixed. Use the <<ambient-occlusion,horizon method>>
+to integrate over elevation angles in 32 directions.
+
+[source,java]
+----
+include::../../../examples/relief/Occlusion.java[tag=horizon,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief ambient-occlusion "$dsm" build/horizon-cli.tif --radius 10 --method horizon
+----
+
+.Both light fractions use the same scale. The signed difference is clipped to ±0.06 for display (©swisstopo).
+image::relief/horizon.png[Raytracing and horizon light with a signed difference map,width=100%]
+
+At (145, 121) the result is 0.480190, about 0.00363 above the ray estimate.
+Red marks higher horizon estimates and blue marks lower ones. Both methods
+sample directions, so their difference alone cannot establish accuracy.
+
+[[recipe-reflection]]
+==== Add light reflected from the walls
+
+The synthetic model has flat roofs 12 m above a 10.5 m wide street.
+A narrower side street crosses it. Compare identical primary rays with
+and without one <<ambient-occlusion,diffuse reflection>> retaining 60% of the light.
+
+[source,java]
+----
+include::../../../examples/relief/Occlusion.java[tag=bounce,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief ambient-occlusion build/street.tif build/street-direct-cli.tif --radius 10
+$terrain relief ambient-occlusion build/street.tif build/street-bounce-cli.tif --radius 10 --bounces 1 --reflectance 0.6
+----
+
+.One reflection brightens the street. Both panels show light fractions from 0 to 1.
+image::relief/reflection.png[Direct light and additional diffuse light between the buildings,width=100%]
+
+At (72, 75) the fraction rises from 0.5 to 0.6265625.
+The unobstructed roof at (45, 75) stays at 1 in both runs.

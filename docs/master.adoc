@@ -50,9 +50,11 @@ include::morphometry/derivatives.adoc[leveloffset=+2]
 
 include::relief/relief.adoc[leveloffset=+2]
 include::relief/archaeology.adoc[leveloffset=+2]
+include::relief/ambient-occlusion.adoc[leveloffset=+2]
 
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
 include::recipes/relief/relief.adoc[leveloffset=+1]
 include::recipes/relief/archaeology.adoc[leveloffset=+1]
+include::recipes/relief/ambient-occlusion.adoc[leveloffset=+1]

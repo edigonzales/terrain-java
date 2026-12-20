@@ -19,6 +19,8 @@ Then <<recipe-local-terrain,explore a real elevation model>> with the same Java 
 The <<recipes-relief,relief examples>> show how to light the hill and measure local height differences.
 Use <<recipe-archaeology,Horizons and earthworks>> to explore an artificial bank,
 compare VAT presets and render Simple Red Relief.
+Try <<recipe-occlusion,Diffuse light on buildings and streets>> to compare
+raytracing with the horizon approximation and add reflected light.
 
 Run `./gradlew docImages` from the repository root to rebuild all figures.
 The task runs the examples in a temporary directory and renders the actual

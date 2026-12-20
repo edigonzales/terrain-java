@@ -13,14 +13,19 @@ import java.io.PrintStream;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 final class TerrainCli {
     private static final List<String> MORPHOMETRY = List.of("slope", "aspect", "normals", "profile-curvature",
             "plan-curvature", "tri", "tpi", "roughness");
     private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm",
-            "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief");
+            "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion");
+    private static final Set<String> AMBIENT_OPTIONS = Set.of("--method", "--bias", "--z-factor", "--directions",
+            "--rays", "--bounces", "--reflectance");
     private static final String COMMON = """
             terrain <group> <command> <dem.tif> <output.tif> [options]
 
@@ -90,6 +95,19 @@ final class TerrainCli {
             simple-red-relief combines slope and square SLRM as colour.
               --radius <metres>                     Positive SLRM radius reaching a neighbour (default 20)
             Horizon and composite commands require complete support. No edge extrapolation.
+
+            ambient-occlusion returns diffuse light from 0 (dark) to 1 (full light).
+              --radius <metres>                     Required horizontal distance into a neighbour
+              --method raytracing|horizon           Default raytracing
+              --bias <exponent>                     Positive, above 1 favours low rays (default 1)
+              --z-factor <factor>                   Positive exaggeration (default 1)
+            raytracing only
+              --rays <count>                        Positive primary ray count (default 128)
+              --bounces <count>                     Non-negative reflection limit (default 0)
+              --reflectance <fraction>              In (0, 1], needs positive bounces (default 1)
+            horizon only
+              --directions <count>                  Positive sector count (default 32)
+            Requires valid heights throughout the disk. No edge extrapolation.
             """;
 
     private TerrainCli() {}
@@ -156,17 +174,20 @@ final class TerrainCli {
         int level = Relief.ANISOTROPY_LEVEL;
         var preset = VatPreset.COMBINED;
         Integer opacity = null;
+        boolean occlusion = command.equals("ambient-occlusion");
+        var lightOptions = new HashMap<String, String>();
         var seen = new HashSet<String>();
         for (int i = 4; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
-            boolean allowed = switch (option) {
+            boolean ambientOption = occlusion && AMBIENT_OPTIONS.contains(option);
+            boolean allowed = ambientOption || switch (option) {
                 case "--band", "--window", "--bounds" -> true;
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
                 case "--compute-edges" -> gradient;
-                case "--radius" -> sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
+                case "--radius" -> occlusion || sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
                 case "--shape" -> command.equals("tpi") || command.equals("slrm");
                 case "--sun-elevation" -> shade;
                 case "--sun-azimuth" -> command.equals("hillshade");
@@ -187,6 +208,10 @@ final class TerrainCli {
                 throw new IllegalArgumentException("Missing value for " + option);
             }
             String value = args[i];
+            if (ambientOption) {
+                lightOptions.put(option, value);
+                continue;
+            }
             switch (option) {
                 case "--band" -> band = Integer.parseInt(value);
                 case "--bounds", "--window" -> {
@@ -227,7 +252,7 @@ final class TerrainCli {
         if (seen.contains("--directions") && seen.contains("--azimuths")) {
             throw new IllegalArgumentException("Choose --directions or --azimuths");
         }
-        if ((sky || command.equals("slrm")) && radius == null) {
+        if ((sky || occlusion || command.equals("slrm")) && radius == null) {
             throw new IllegalArgumentException(command + " requires --radius");
         }
         if (opacity != null && preset != VatPreset.COMBINED) {
@@ -235,6 +260,7 @@ final class TerrainCli {
         }
         var search = sky ? new SkyViewOptions(directions, noise, factor) : null;
         if (seen.contains("--shape") && radius == null) throw new IllegalArgumentException("--shape requires --radius");
+        var ambient = occlusion ? ambientOptions(lightOptions) : null;
         Path target = Path.of(args[3]);
         try (var source = RasterReader.open(Path.of(args[2]))) {
             var dem = new ElevationBand(source, band);
@@ -253,6 +279,7 @@ final class TerrainCli {
                 case "tri" -> Morphometry.writeTri(dem, window, tri, target);
                 case "roughness" -> Morphometry.writeRoughness(dem, window, target);
                 case "slrm" -> Relief.writeSlrm(dem, window, radius, shape, target);
+                case "ambient-occlusion" -> Relief.writeAmbientOcclusion(dem, window, radius, ambient, target);
                 case "svf" -> Relief.writeSvf(dem, window, radius, search, target);
                 case "asvf" -> Relief.writeAsvf(dem, window, radius, search, preferred, level, target);
                 case "positive-openness" -> Relief.writePositiveOpenness(dem, window, radius, search, target);
@@ -280,6 +307,35 @@ final class TerrainCli {
                 }
             }
         }
+    }
+
+    private static Relief.OcclusionOptions ambientOptions(Map<String, String> args) {
+        var rays = Relief.RaytracingOptions.DEFAULT;
+        var sky = Relief.HorizonOptions.DEFAULT;
+        String method = args.getOrDefault("--method", "raytracing");
+        Relief.OcclusionOptions defaults = switch (method) {
+            case "raytracing" -> rays;
+            case "horizon" -> sky;
+            default -> throw new IllegalArgumentException("Invalid value for --method: " + method);
+        };
+        double bias = args.containsKey("--bias") ? Double.parseDouble(args.get("--bias")) : defaults.bias();
+        double factor = args.containsKey("--z-factor") ? Double.parseDouble(args.get("--z-factor")) : defaults.zFactor();
+        if (defaults instanceof Relief.HorizonOptions) {
+            for (String option : List.of("--rays", "--bounces", "--reflectance")) {
+                if (args.containsKey(option)) throw new IllegalArgumentException(option + " requires raytracing");
+            }
+            int count = args.containsKey("--directions") ? Integer.parseInt(args.get("--directions")) : sky.directions();
+            return new Relief.HorizonOptions(count, bias, factor);
+        }
+        if (args.containsKey("--directions")) throw new IllegalArgumentException("--directions requires horizon");
+        int count = args.containsKey("--rays") ? Integer.parseInt(args.get("--rays")) : rays.rays();
+        int bounces = args.containsKey("--bounces") ? Integer.parseInt(args.get("--bounces")) : rays.bounces();
+        double reflectance = rays.reflectance();
+        if (args.containsKey("--reflectance")) {
+            if (bounces <= 0) throw new IllegalArgumentException("--reflectance requires positive --bounces");
+            reflectance = Double.parseDouble(args.get("--reflectance"));
+        }
+        return new Relief.RaytracingOptions(count, bounces, reflectance, bias, factor);
     }
 
     private static List<Double> numbers(String value, String option) {

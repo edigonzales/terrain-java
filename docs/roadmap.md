@@ -1,9 +1,8 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1, T2.1 und T2.2 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2 und T2.3 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen acht morphometrische und zehn Reliefverfahren.
-Nächste Etappe ist [T2.3](#t23--ambient-occlusion).
+umfassen acht morphometrische und elf Reliefverfahren.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -41,7 +40,7 @@ für zusätzliche Klassen oder Module.
 | [T1](#t1--grundlegende-geländeanalyse) | Wählbare Gradienten, Exposition, Normalen, Krümmung, TRI, TPI mit Radius und Rauheit | T0 |
 | [T2.1](#t21--schummerung-und-lokales-relief) | Einzelschummerung, Richtungsstapel, gewichtetes Mittel und lokales Relief | T1 |
 | [T2.2](#t22--archäologische-reliefdarstellungen) | SVF, ASVF, positive und negative Openness, VAT und Simple Red Relief | T2.1 |
-| [T2.3](#t23--ambient-occlusion) | Ambient Occlusion mit Raytracing und Horizontnäherung | T0 |
+| [T2.3](#t23--ambient-occlusion) | Ambient Occlusion mit Raytracing und Horizontnäherung | T2.2 |
 | [T2.4](#t24--weitere-reliefverfahren) | Himmelsbeleuchtung, lokale Dominanz und Mehrskalenrelief | T2.1, T2.2 |
 | [T2.5](#t25--raster-integration-grosse-daten-und-distribution) | Grosse Daten, parallele Berechnung, COG und Migrationsabnahme | T0–T2.4 |
 | [T3.1](#t31--geländeveränderung-abtrag-und-auftrag) | DEM of Difference, Abtrag und Auftrag | T0 |
@@ -69,8 +68,8 @@ den neuen Weg durch die Java-API und CLI oder benenne die Lücke.
 | `MainCommand`, `CliSupport`, `RvtCommands`, `OcclusionCommands` | Parameter und Beispiele als Migrationshilfe verwenden. Den parallelen alten Einstieg `OcclusionCommand`, Pflicht-BBOX und die verschachtelten Laufkonfigurationen weglassen. |
 | `GeoToolsCogRasterSource`, `RasterMetadata`, `TilePlanner` | GeoTools, ImageIO-Ext, JAI und eigene Reader-Sitzungen durch Raster Java ersetzen. Die Unterscheidung zwischen Ausgabefenster und gepufferter Eingabe bewahren. |
 | `RvtRenderer`, `RvtDefaults`, `RvtParameters` | Alle 13 Produkte unten zuordnen. Numerische Kerne, Streckung und fachliche Komposition trennen. Gemeinsame Zwischenergebnisse innerhalb einer Berechnung wiederverwenden. |
-| `ExactTileProcessor`, `CpuBvh`, `RaySampler`, `LightingModel` | Säulengeometrie, Strahltests, deterministisches Sampling und Beleuchtungsmodell in T2.3 prüfen und übernehmen. |
-| `HorizonApproxProcessor` | Distanzstufen und Maximalhöhenpyramide als Näherung bewerten. Richtungsprofil und Beleuchtung getrennt prüfen. |
+| `ExactTileProcessor`, `CpuBvh`, `RaySampler`, `LightingModel` | Säulengeometrie und Himmelslicht in T2.3 übernehmen. Treffer direkt im Raster suchen, Stichprobe an die Quellzelle binden. |
+| `HorizonApproxProcessor` | Diffuse Sichtbarkeit aus den Richtungswinkeln ableiten. Die erste Version verwendet die Originalzellen ohne lokale Maximalhöhenpyramide. |
 | `RvtPipeline`, `OcclusionPipeline`, `RenderPipeline` | Begrenzte Zahl laufender Berechnungen erhalten. Eigene Thread-Pools je Verfahren, vollständige Kachellisten und eigene Fortschrittsinfrastruktur entfallen. |
 | `SingleFileAccumulator`, `SingleFileRasterAccumulator`, beide `DiskBackedFloat…`-Klassen und `GeoTiffSupport` | Den Writer von Raster Java verwenden. Der alte UInt8-Einzeldateipfad lädt mit `readAllBands()` das ganze Ergebnis. Für teure COG-Ausgaben in T2.5 eine begrenzte Zwischenablage gegen erneutes Rechnen messen. |
 | `render align-grid`, `GridAlignment` | Gegen `RasterOperations.align` mit `MAX` prüfen. Der Einzelbefehl verlangt identischen Ausschnitt, die Komposition erlaubt teilweise Überdeckung. Beide Fälle getrennt testen. |
@@ -104,8 +103,8 @@ vom Vorgänger sind mit Ursache und Auswirkung zu dokumentieren.
 ### CLI und Migration
 
 Ein Aufruf hat die Form `terrain <Fachgebiet> <Verfahren> <Eingaben> <Ziel>`.
-Hangneigung, Schummerungen, SLRM, Horizontgrössen, VAT und Simple Red Relief
-sind verfügbar. Ambient Occlusion ist für T2.3 geplant.
+Hangneigung, Schummerungen, SLRM, Horizontgrössen, VAT, Simple Red Relief
+und Ambient Occlusion sind verfügbar.
 
 | Bisher | Aufruf in Terrain Java |
 |---|---|
@@ -115,15 +114,15 @@ sind verfügbar. Ambient Occlusion ist für T2.3 geplant.
 | `rvt slrm --radius-cells 20` bei 0,5 m Zellweite | `terrain relief slrm dem.tif local.tif --radius 10` |
 | `rvt svf --svf-radius-px 10` bei 0,5 m Zellweite | `terrain relief svf dem.tif sky.tif --radius 5` |
 | `rvt vat --terrain combined` | `terrain relief vat dem.tif vat.tif --preset combined` |
-| `occlusion exact` | `terrain relief ambient-occlusion dsm.tif ao.tif --method raytracing` |
-| `occlusion horizon` | `terrain relief ambient-occlusion dsm.tif ao.tif --method horizon` |
+| `occlusion exact` | `terrain relief ambient-occlusion dsm.tif ao.tif --method raytracing --radius 10` |
+| `occlusion horizon --horizon-radius-m 10` | `terrain relief ambient-occlusion dsm.tif ao.tif --method horizon --radius 10` |
 
 ## Gemeinsame Abnahme
 
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T2.3 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T2.4 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -975,7 +974,7 @@ Vier Messgrössen beschreiben den
 Horizont einer Zelle. Zwei feste Rezepte machen feines Relief sichtbar.
 Alle sechs Verfahren liegen unter `Relief` und `terrain relief`. Für eigene
 Kombinationen bleiben Neigung, Schummerung, SLRM und die vier Messgrössen
-einzeln abrufbar. Ambient Occlusion folgt in T2.3, das Horizontprofil in T4.
+einzeln abrufbar. Ambient Occlusion ist Teil von T2.3, das Horizontprofil folgt in T4.
 
 ### 1. Bestand und fachliche Entscheidungen
 
@@ -1266,32 +1265,351 @@ Hilfe, Javadoc, Roadmap und [Etappenprotokoll](implementation-log.md) nachführe
 
 ## T2.3 – Ambient Occlusion
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
-|---|---|---|
-| Beide Methoden | `--method raytracing` oder `horizon`, Suchradius in m | Raytracing, Radius > 0 erforderlich. Lesepuffer intern ableiten. |
-| Raytracing | Strahlenzahl > 0, Reflexionen ≥ 0 | Zunächst reines Himmelslicht ohne Reflexionen. Strahlzahl anhand von Fehler und Laufzeit festlegen. |
-| Horizont | Anzahl Richtungen > 0 | Auflösung gegen Raytracing prüfen. Strahlen- und Reflexionsoptionen ablehnen. |
+**[Umgesetzt und geprüft](implementation-log.md#t23--ambient-occlusion).**
+[Referenz](relief/ambient-occlusion.adoc) und
+[drei Rezepte](recipes/relief/ambient-occlusion.adoc).
+`terrain relief ambient-occlusion`
+liefert ein dimensionsloses Float64-Band `ambient_occlusion` mit Einheit
+`1` und NaN für fehlende Stützung. Es schätzt, welcher Anteil des
+Himmelslichts die horizontale Oberseite einer Rasterzelle erreicht.
+**1 bedeutet volle Beleuchtung, 0 kein Licht.** Ohne Reflexionen zählt
+nur der direkt sichtbare Himmel. Keine Streckung, Gamma-Korrektur oder
+Normalisierung pro Fenster.
 
-- `terrain relief ambient-occlusion` bietet Raytracing und die
-  Horizontnäherung als getrennt benannte Methoden an. Definiere den
-  Ausgabewert eindeutig. Im bisherigen reinen Himmelslicht bedeutet 1
-  freie Sicht. Zusätzliche Lichtquellen können Werte über 1 erzeugen.
-- Prüfe die BVH für Säulen, Schattenstrahlen, Reflexionen und Eigenkontakte.
-  Die alte Unterkante bei z = 0 erfordert einen Test mit negativen Höhen.
-  Verwende stabile Quellkoordinaten und Strahlindex für die Stichprobe.
-  Prüfe auch Strahlzahlen unter 16 und ohne ganzzahlige Teilung durch 16.
-- Lege die Suchweite fachlich fest. Im Altcode begrenzen gepufferte
-  Kacheln die Strahlen, beim Horizont ohne Radius beeinflusst die
-  Fenstergrösse die Suche. Trenne den Radius in Metern vom Lesepuffer.
-  Richte Pyramidenstufen am Quellgrid aus. Die Näherung unterstützt
-  zunächst nur den Fall ohne Reflexionen.
+[Raytracing und Horizontnäherung](../src/main/java/ch/so/agi/terrain/internal/AmbientOcclusion.java)
+verwenden
+dieselben Säulen, denselben Radius und dieselben Gültigkeitsregeln.
+Sonnenlicht, Schlagschatten und Himmelsmodelle folgen separat in T2.4
+und T7. Parallelisierung und COG-Ausgabe gehören zu T2.5.
 
-**Abnahme.** Vergleiche kleine Szenen mit einem direkten Test aller
-Säulen ohne BVH. Prüfe freie Ebene, Einzelhindernis, Häuserschlucht,
-konstante Höhenverschiebung und Hindernis knapp innerhalb und ausserhalb
-des Radius. Wiederhole den Fenstervergleich aus der Bestandsanalyse.
-Miss bei gleicher Reichweite Fehler und Zeit der Horizontnäherung
-gegenüber Raytracing auf einem festen Ausschnitt aus swissSURFACE3D Raster.
+### 1. Migration und Befunde
+
+Geprüft an [terrainvis 1869a98](https://github.com/edigonzales/terrainvis/tree/1869a9892fa5512038cd0e3e4a2706c2f4a09359).
+`OcclusionCommands` übergibt die Optionen über `OcclusionJobConfig` an
+`RunConfig`. `OcclusionPipeline` plant die gepufferten Fenster.
+`TileProcessor` wählt `ExactTileProcessor` oder `HorizonApproxProcessor`.
+Die MIT-Lizenz und der Copyright-Vermerk stimmen mit Terrain Java überein.
+Bei einer Übernahme die Herkunft und den Vermerk erhalten.
+
+| Bisher | Entscheidung für T2.3 |
+|---|---|
+| `occlusion exact -r 1024 -B 0` | `--method raytracing`, `--rays 128` und `--bounces 0`. 1024 bleibt für feinere Abtastung wählbar. `exact` suggeriert eine exakte Integration trotz endlicher Stichprobe. |
+| `occlusion horizon --horizon-directions 32 --horizon-radius-m 10` | `--method horizon --directions 32 --radius 10`. Richtungen in die Mitte gleich breiter Sektoren legen. |
+| `--buffer-m`, `--buffer-px`, sonst ein Drittel der Kachelbreite | Verbindlicher Radius in Metern für beide Methoden. Die alte Raytracing-Reichweite hing von der Position im Puffer ab. Es gibt keine exakte Umrechnung. |
+| `-e 1` und `--bias 1` | `--z-factor 1` ändert die Geometrie, `--bias 1` die Winkelgewichtung. Beide unabhängig halten. |
+| `LightingModel` mit `--sky-power 1`, `--ambient-power 0` und `--sun-power 0` | Diese drei Werte sind fest. Die alten Sonnenparameter und Lichtstärken entfallen. Der alte Sonnenkegel im Raytracing und die interpolierte Sonnensicht im Horizontverfahren sind verschiedene Grössen. |
+| `LightingParameters.materialReflectance()` fest 1 | Bei Reflexionen den pro Treffer verbleibenden Anteil explizit wählen können. Keine verdeckte Abdunklung. |
+| `--bbox`, Byte-Ausgabe, einzelne Kacheldateien | Gemeinsame Optionen und numerische Ausgabe wie in T2.2. |
+
+**Bestandsprobe.** Den [9 × 9-Fall](#messungen-am-alten-rechenkern)
+mit `TileProcessor.process`, Java 21, einem Thread und Kachel-ID 0
+wiederholt. Der Puffer enthält immer alle 81 Zellen. Bei (6, 4) steht
+ein 2 m hohes Hindernis, ausgewertet wird (4, 4).
+
+| Grundhöhe und Verfahren | Ganzes Fenster | Nur die Mitte |
+|---|---:|---:|
+| +100 m, `exact`, 8 Strahlen | 1 | 0,875 |
+| +100 m, `exact`, 31 Strahlen | 0,67741936 | 0,7419355 |
+| +100 m, `exact`, 128 Strahlen | 0,9375 | 0,9296875 |
+| −100 m, `exact`, 128 Strahlen | 0,1328125 | 0,125 |
+| ±100 m, `horizon`, 32 Richtungen, 4 m | 0,953125 | 0,953125 |
+
+`RaySampler` verteilt ganzzahlige Gruppen auf 16 Sektoren. Bei acht
+Strahlen bleibt eine Himmelshälfte leer, bei 31 landen 16 im letzten
+Sektor. Kachel-ID und lokaler Index ändern zusätzlich die Stichprobe.
+`CpuBvh.intersectNodeDistance` setzt die Unterkante immer auf Höhe 0.
+Ein nach Osten gerichteter Strahl mit Steigung 2 läuft bei +100 m frei
+und trifft nach der Verschiebung um −200 m fälschlich eine Säule.
+
+### 2. Parameter und Aufrufe
+
+Gemeinsame Optionen mit `RasterCli` in `raster-java@e70d7da` und
+[TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+abgeglichen. Alle Zahlen müssen endlich sein. Zählwerte sind ganze
+Java-`int`-Werte. Ungültige oder wirkungslose Kombinationen vor dem
+Schreiben ablehnen.
+
+| Gilt für | Java / CLI | Bedeutung und gültige Werte | Vorgabe |
+|---|---|---|---|
+| Beide | `ElevationBand` / `--band` | Index des Höhenbands ab 0 | 0 |
+| Beide | `Window` / `--window` oder `--bounds` | `col,row,width,height` in Pixeln bzw. `west,south,east,north` in Quellkoordinaten. Nur Ausgabe begrenzen. | Java verlangt ein Fenster, CLI ganze Quelle |
+| Beide | Optionstyp / `--method` | `raytracing` oder `horizon` | `raytracing` |
+| Beide | `radiusMetres` / `--radius` | Horizontaler Suchradius R in Metern > 0. Muss mindestens eine Nachbarfläche mit positiver Breite erreichen. | Pflicht |
+| Beide | `zFactor` / `--z-factor` | Faktor > 0 auf Höhendifferenzen | 1 |
+| Beide | `bias` / `--bias` | Exponent > 0. Grössere Werte gewichten flache Strahlen stärker. | 1 |
+| Raytracing | `rays` / `--rays` | Primärstrahlen je Zelle > 0, auch einzelne und ungerade Anzahlen | 128 |
+| Raytracing | `bounces` / `--bounces` | Maximale Anzahl diffuser Reflexionen ≥ 0 | 0 |
+| Raytracing | `reflectance` / `--reflectance` | Anteil pro Reflexion in (0, 1]. CLI nur bei `--bounces` > 0, Java ohne Reflexionen nur Vorgabewert. | 1 |
+| Horizont | `directions` / `--directions` | Anzahl gleich breiter Azimutsektoren > 0. Sehr wenige Sektoren können schmale Hindernisse verfehlen. | 32 |
+
+Kein `--compute-edges`. Die lineare Fortsetzung des Quellrands würde
+erfundene Hindernisse erzeugen. Auch `--noise`, `--azimuths` und alte
+Kurzformen ablehnen. Bei `horizon` sind selbst `--bounces 0` und
+`--rays 128` unzulässig, bei Raytracing ist `--directions` unzulässig.
+
+[Relief](../src/main/java/ch/so/agi/terrain/relief/Relief.java) bietet
+`ambientOcclusion` und `writeAmbientOcclusion`. Den Radius immer direkt
+angeben. Zwei kleine Records `RaytracingOptions` und `HorizonOptions`
+implementieren `OcclusionOptions` und tragen die jeweils wirksamen
+Einstellungen und ihre `DEFAULT`-Werte.
+Die CLI liest diese Vorgaben aus Java. Kein zweiter Methodenschalter in
+Java. Der Aufrufer behält die offene Quelle und erhält `RasterSamples`
+oder übergibt als letztes Argument den Zielpfad.
+
+```java
+Relief.ambientOcclusion(dem, window, 10);
+var band = new ElevationBand(dem, 1);
+var horizon = new Relief.HorizonOptions(64, 1.0, 1.0); // directions, bias, zFactor
+Relief.writeAmbientOcclusion(band, window, 10, horizon, target);
+
+// rays, bounces, reflectance, bias, zFactor
+var reflected = new Relief.RaytracingOptions(256, 1, 0.6, 1.0, 1.0);
+Relief.ambientOcclusion(band, window, 10, reflected);
+```
+
+```sh
+terrain relief ambient-occlusion dsm.tif sky.tif --radius 10
+terrain relief ambient-occlusion dsm.tif fast.tif --band 1 --radius 10 --method horizon --directions 64
+terrain relief ambient-occlusion dsm.tif indirect.tif --band 1 --radius 10 --rays 256 --bounces 1 --reflectance 0.6
+```
+
+### 3. Geometrie und Fenster
+
+1. [Terrain](../src/main/java/ch/so/agi/terrain/internal/Terrain.java)
+   validiert Grid und Band wie bisher. Maske und NoData am Rohwert vor
+   Scale und Offset prüfen. Zellbreite `dx`, Zellhöhe `dy` und Höhe
+   in Metern. Jede Zelle ist eine senkrechte, nach unten unbegrenzte
+   Säule mit ihrer vollständigen rechteckigen Grundfläche. Ursprung ist
+   die Mitte der horizontalen Deckfläche. Im lokalen System ist ihre
+   Höhe null. Für alle Säulen gilt `z = zFactor × (Höhe − Ursprungshöhe)`.
+2. R misst die horizontale Strecke ab dem Ursprung. Eine Säule mit
+   Offset `(i,j)` gehört zur Stützung, falls
+   `hypot(max(0, |i|−0.5) × dx, max(0, |j|−0.5) × dy) < R`.
+   Reine Berührung am Kreis reicht nicht. Bei 1 m Zellweite beginnt
+   die zweite östliche Säule unmittelbar nach 1,5 m. Das Zellzentrum
+   bei 2 m ist für diese Grenze unerheblich.
+3. Für [Operation.Padding](../src/main/java/ch/so/agi/terrain/internal/Operation.java)
+   die maximale Reichweite je Achse mit `max(0, ceil(R / Zellweite − 0.5))`
+   berechnen und an der tatsächlichen Kante in Metern nachprüfen.
+   Grössen und Indexprodukte vor Allokationen auf Überlauf prüfen.
+   Für jede betroffene Zeile reicht ein horizontaler Indexbereich.
+   Eine fehlende Zelle innerhalb dieser Stützung ergibt NaN bei beiden
+   Methoden, unabhängig von Strahlzahl, Abschattung und Reflexionen.
+   Unbenutzte Pufferecken dürfen fehlen.
+4. Die Kachel behält die Quellposition ihres gepufferten Fensters.
+   Zur Stichprobe die **absoluten Pixelindizes der Quelle** verwenden.
+   Dieselbe Quelle mit anderer Ausgabe-BBOX muss dieselben Werte liefern.
+   Ein neu zugeschnittenes Eingaberaster hat eigene Pixelindizes.
+   Reader, Ausgabemetadaten und gekachelten Writer von T2.2 verwenden.
+   Kein eigener Scheduler, keine Zwischendateien.
+
+### 4. Strahltest und Horizont
+
+[Columns](../src/main/java/ch/so/agi/terrain/internal/Columns.java)
+durchläuft die geschnittenen Zellen in Distanzreihenfolge (2D-DDA). Die nächste vertikale oder
+horizontale Gitterlinie bestimmt den Eintritt in die nächste Säule.
+Für die erste Grenze gelten `dx / (2 × |sin a|)` und `dy / (2 × |cos a|)`,
+danach die vollen Zellweiten entlang des Strahls. Nullkomponenten haben
+unendliche Grenzdistanz. Azimut `a` ab Gitternord im Uhrzeigersinn,
+Spalten nach Osten, Zeilen nach Süden.
+
+- Nur Intervalle mit positiver Länge vor R zählen. Bei Eckdurchgang
+  beide Achsen weiterschalten. Rundungsdifferenzen bis acht ULP der
+  kleineren Eintrittsdistanz als Gleichstand behandeln. Keine seitlich
+  bloss berührte Säule testen. Bei gleicher Höhe an der Eintrittskante
+  bleibt ein ansteigender Strahl frei. Ein echter Eintritt unter die
+  Deckfläche blockiert. Die Startsäule blockiert den Primärstrahl nie.
+- Raytracing ohne Reflexion bricht beim ersten Treffer ab. Für den
+  Horizont die grösste positive Steigung `s = max(0, z / Eintrittsdistanz)`
+  je Richtung bestimmen. Beide Wege nutzen denselben Zellendurchlauf.
+  Die BVH des Vorgängers bleibt ein Vergleichsfall. Ihr Aufbau und die
+  zweite Geometriedarstellung entfallen im ersten Produktionspfad.
+- Die alte Maximalhöhenpyramide gruppiert ab dem lokalen Pufferrand
+  und kann Höhen ausserhalb des Radius einbeziehen. Die erste Version
+  arbeitet nur auf Originalzellen. Eine spätere Beschleunigung muss
+  Blöcke an (0, 0) der Quelle ausrichten, Randblöcke exakt auflösen
+  und gegen den direkten Durchlauf Zeitgewinn und Fehler belegen.
+- [Horizon aus T2.2](../src/main/java/ch/so/agi/terrain/internal/Horizon.java)
+  misst Winkel zu Zellzentren. SVF verwendet `1 − sin(θ)`. Hier zählt
+  der Eintritt in die Säule und bei Bias 1 der Anteil `cos²(θ)`.
+  Ein Horizont von 45° ergibt in dieser Richtung 0,5 für Ambient
+  Occlusion und rund 0,293 für SVF. Den SVF-Kern unverändert lassen.
+
+### 5. Stichprobe, Gewichtung und Reflexionen
+
+**Primärstrahlen.** Für `N = rays` und `i = 0 … N−1` die Verteilung
+der Höhenwinkel in N gleich wahrscheinliche Intervalle teilen. Den
+Azimut je Strahl um rund 222,49° erhöhen. Zwei feste Verschiebungen `a, b`
+je Quellzelle vermeiden ein gemeinsames Strahlenmuster im ganzen Bild.
+Der Vorversuch verwendet folgende reproduzierbare Folge.
+
+```text
+key = 1423L XOR ((long) col << 32) XOR row
+a = unit(key)
+b = unit(key + 0x9E3779B97F4A7C15L)
+azimut = 2π × frac(a + i × 0.6180339887498949)
+u = (i + b) / N
+sin²(Höhenwinkel) = u^bias
+```
+
+`unit(k)` verwendet die oberen 53 Bits nach dem Mischschritt aus
+`RaySampler.mix` **ohne** dessen anfängliche Addition.
+Im Detail zweimal XOR mit logischem Rechtsschub (30 bzw. 27 Bits)
+und danach Multiplikation mit `0xBF58476D1CE4E5B9L` bzw.
+`0x94D049BB133111EBL`, zum Schluss XOR mit Rechtsschub um 31 Bits.
+Java-`long` mit Überlauf verwenden. `((mix(k) >>> 11) + 0.5) × 2⁻⁵³`
+auf das offene Einheitsintervall begrenzen. `frac` ist der gebrochene
+Anteil. Keine gemeinsam fortgeschriebene Zufallsquelle.
+Bei Bias 1 ist die Verteilung kosinusgewichtet. Jeder freie Primärstrahl
+zählt einmal, jeder blockierte null. Durch N teilen. Für sehr kleine
+oder grosse Exponenten horizontale und vertikale Grenzfälle explizit
+behandeln. Kein NaN aus einer Division durch null.
+
+**Horizont.** Für `D = directions` die Sektormitten
+`a = 2π × (i + 0.5) / D` abtasten. Bei 32 Richtungen liegt die erste
+bei 5,625°. So liegen die Standardstrahlen zwischen den Gitterachsen
+und den exakten Diagonalen. Die Winkelverteilung der Primärstrahlen
+in der Höhe analytisch integrieren. Für `θ = atan(s)` gilt pro Richtung
+`1 − sin(θ)^(2 / bias)`, bei Bias 1 vereinfacht `1 / (1 + s²)`.
+Die Beiträge gleich gewichtet mitteln. Bei 32 Richtungen fiel im
+Vorversuch die mittlere absolute Abweichung gegenüber Raytracing mit
+8 192 Strahlen von 0,00806 bei Start im Norden auf 0,00477 mit Sektormitten.
+
+**Optionale Reflexionen.** Erst nach Abnahme des direkten Falls
+`--bounces` > 0 implementieren. Ab dann immer den nächsten echten Eintritt
+samt getroffener Fläche bestimmen. Bei fallenden Strahlen zusätzlich
+den Schnitt mit der Deckfläche innerhalb des Zellintervalls prüfen.
+
+- Vom Treffer aus einen diffus kosinusverteilten Folgestrahl um die
+  äussere Flächennormale ziehen. `bias` gewichtet nur den Primärstrahl.
+  Für den nullbasierten Reflexionsindex `k` den Schlüssel
+  `q = key XOR mix(((long) i << 32) + k)` verwenden. Aus
+  `unit(q + 100)` den Azimutanteil und aus `unit(q + 101)` das
+  Quadrat der Normalkomponente gewinnen. Die lokale Basis wie in
+  `RaySampler.orientToNormal` über Kreuzprodukte bilden und mit
+  festen Testvektoren absichern.
+- Vom Kontakt in den freien Halbraum starten, etwa mit `Math.nextAfter`
+  entlang der Normale. Die eben verlassene Fläche bei Distanz null
+  ausschliessen. Spätere echte Rücktreffer zählen. Bei gleichzeitigen
+  Eintrittsflächen zuerst die Deckfläche, dann die X- und schliesslich
+  die Y-Fläche wählen. Die Reihenfolge mit dem direkten Schnitt prüfen.
+- Die verbrauchte horizontale Strecke aller Segmente von R abziehen.
+  Jeder Pfad bleibt im ursprünglichen Lesepuffer. Bei freiem Austritt
+  nach oben trägt ein Pfad nach k Reflexionen `reflectance^k` bei.
+  Ein weiterer Treffer nach Ausschöpfen der Reflexionen und ein Austritt
+  unterhalb des Horizonts tragen null bei. Keine Himmelshelligkeit von
+  unten. Bei `bounces = 0` muss der direkte Pfad bitgleich bleiben.
+
+### 6. Vorversuch und Wahl der Vorgaben
+
+Temporärer Java-21-Versuch ausserhalb des Produktcodes mit
+[swissSURFACE3D Raster 2023, Kachel 2607-1228](https://data.geo.admin.ch/ch.swisstopo.swisssurface3d-raster/swisssurface3d-raster_2023_2607-1228/swisssurface3d-raster_2023_2607-1228_0.5_2056_5728.tif)
+von ©swisstopo, EPSG:2056, 0,5 m, 2 000 × 2 000 Zellen.
+SHA-256 der Quelle
+`0ceb792cc7be5a503beee808488d6cac040e68f8f87720608c4f4759b209a279`.
+Der Ausschnitt `--window 1100,300,290,242` deckt dieselbe Fläche wie
+das [Geländemodell aus T2.2](../examples/fixtures/README.md) ab.
+Seine 70 180 Höhen sind gültig und reichen von 439,78 bis 483,93 m.
+
+Die **zugeschnittene Datei** ist die Quelle für die Pixelindizes.
+Messfenster `120,100,48,48` darin, 2 304 Zellen, R = 10 m, beide
+Faktoren 1, keine Reflexion. Apple M5, macOS ARM64, Java 21, ein Thread,
+128 MiB Heap. Ein Aufwärmlauf je Variante, danach fünf Rechenläufe auf
+denselben bereits geladenen Float32-Höhen mit Double-Arithmetik.
+Alle Wiederholungen waren identisch. Zeiten als Median und Spannweite.
+Fehler als Mittel und 95. Perzentil der absoluten Differenzen gegenüber
+8 192 Primärstrahlen je Zelle.
+
+| Methode | Anzahl | Mittlerer Fehler | P95 | Maximum bei Spalte, Zeile | ms je Fenster |
+|---|---:|---:|---:|---|---|
+| Raytracing | 64 | 0,01307 | 0,03186 | 0,06506 bei 120,144 | 6,67 (6,59–6,85) |
+| Raytracing | **128** | **0,00742** | **0,01831** | 0,04102 bei 141,131 | 13,03 (12,99–13,13) |
+| Raytracing | 256 | 0,00441 | 0,01086 | 0,02100 bei 126,102 | 25,95 (25,79–26,02) |
+| Raytracing | 1 024 | 0,00149 | 0,00378 | 0,00708 bei 128,122 | 100,85 (100,64–109,05) |
+| Horizont | 16 | 0,01022 | 0,02911 | 0,07388 bei 120,145 | 1,45 (1,44–1,47) |
+| Horizont | **32** | **0,00477** | **0,01258** | 0,03438 bei 123,101 | 2,92 (2,90–2,97) |
+| Horizont | 64 | 0,00225 | 0,00616 | 0,01687 bei 121,127 | 6,01 (5,82–6,09) |
+
+Als Planungsziel für diesen Ausschnitt gelten ein mittlerer Fehler
+unter 0,01 und P95 unter 0,02. **128 Strahlen und 32 Richtungen**
+sind jeweils die kleinsten getesteten Anzahlen, die beides erreichen.
+Die Vorgaben direkt miteinander verglichen ergeben 0,00908 mittlere
+absolute Differenz und maximal 0,05745 bei (123, 101). Am Punkt
+(145, 121) ergaben sich 0,4765625, 0,4801904 und mit 8 192 Strahlen
+0,4788818. Die Referenz mit 8 192 Strahlen ist ebenfalls eine Stichprobe. Ihr
+mittlerer Abstand zum Horizont mit 4 096 Richtungen lag bei 0,000285.
+Beide verwenden denselben Zellendurchlauf. Unabhängige Geometrieprüfungen
+bleiben deshalb erforderlich.
+
+Diese Messung umfasst nur die beiden Rechenkerne auf lückenlosen Daten.
+Lesen, Gültigkeitsprüfung, Schreiben und Reflexionen sind ausgeklammert.
+Bei der Umsetzung den Vergleich mit der installierten Version wiederholen.
+Für den ganzen Ausschnitt Einlesen, Berechnung und Schreiben getrennt
+angeben. Rechenzeit, Zellen pro Sekunde, Spitzenspeicher, JVM, Cache,
+Aufwärmung und Streuung im [Etappenprotokoll](implementation-log.md)
+festhalten. Aus dem kleinen Fenster keine allgemeine Beschleunigung ableiten.
+
+### 7. Implementierungsreihenfolge und Abnahme
+
+1. **Geometrie vor Sampling.** Einen unabhängigen JUnit-Vergleich
+   erstellen, der für kleine Fenster jede Säule einzeln gegen den
+   Strahl schneidet. Dazu die zulässigen Parameterintervalle für X,
+   Y und die Höhenobergrenze schneiden. Kein DDA-Code und keine BVH
+   im Sollwert. Treffer, erste Distanz, Zelle und Normale prüfen.
+   Abstandstoleranz aus ULP und Gitterweite begründen. Die BVH am
+   gleichen Fall diagnostisch mitprüfen, inklusive negativer Höhen.
+2. **Raytracing durchgängig.** Stabile Stichprobe, vollständige Stützung,
+   `Relief`, CLI und Float64-Datei zusammen prüfen. Kleine Testfälle in
+   JUnit ohne Downloads oder GeoTools. Das Ergebnis einer Zelle muss
+   in Gesamtbild, verschobenem Teilfenster und Einzelabruf bitgleich sein.
+3. **Horizont.** Erst die Beiträge einzelner Richtungen, dann das Mittel
+   gegen den direkten Säulenschnitt und die hoch aufgelöste Stichprobe
+   prüfen. Quantisierung bei schmalen Hindernissen sichtbar machen.
+4. **Reflexionen.** Zuerst kontrollierte Folgerichtungen und Flächen,
+   dann deterministische Mehrfachtreffer in einer Häuserschlucht prüfen.
+   Bei senkrechten Strahlen bleibt die horizontale Reststrecke gleich.
+   Ein Strahl nach oben erreicht den Himmel, einer nach unten prüft
+   die Deckfläche direkt unter dem Startpunkt. Die Reflexionszahl
+   begrenzt die Pfadlänge in Treffern auch in diesem Fall.
+5. **Messung und Dokumentation.** Vorversuch reproduzieren, Altwerte
+   und beabsichtigte Änderungen ausweisen. Für jede Option Vorgabe,
+   explizite Vorgabe, messbare Änderung und Fehlereingabe testen.
+   Die [gemeinsame Abnahme](#gemeinsame-abnahme) gilt zusätzlich.
+
+| Prüfaufbau | Erwartung |
+|---|---|
+| Vollständige Ebene bei +100, 0 und −100 m | Für beide Verfahren exakt 1. Keine Selbsttreffer, auch mit Reflexionen. |
+| Einzelhindernis der Bestandsprobe, R = 4 m, Bias 1 | Bei 1, 8, 15, 16, 17, 31, 128 Strahlen genau 1, 8, 14, 15, 16, 29, 120 freie Strahlen. Unverändert nach −200 m Verschiebung. |
+| Dieselbe Szene mit vielen Strahlen | Aus dem Öffnungswinkel folgt `1 − (atan(1/3) − 0.6 × atan(0.2)) / π ≈ 0,93528339`. Im Vorversuch 61 296 freie von 65 536, jeder Treffer mit direktem Schnitt durch die Ostwand geprüft. |
+| Oststrahl, Steigung 0,5 bzw. 2 | Bei 1,5 m Eintritt liegt die Strahlhöhe 0,75 bzw. 3 m über Grund. Die 2 m hohe Säule blockiert nur den ersten. Bei R = 1,5 m ist die Säule noch ausserhalb. `nextDown` und `nextUp` prüfen. |
+| Horizont mit Steigung 1 in einer Richtung | Bei Bias 1 trägt diese Richtung 0,5 bei, bei Bias 2 genau `1 − 1/√2`. Bei Bias 1 und doppelter Überhöhung sinkt der Beitrag auf 0,2. |
+| Rechteckige Zellen, schmaler Wall, diagonal berührte Ecke | Tatsächliche Zellseiten und Eintrittsdistanzen prüfen. Keine zusätzliche Säule durch einen blossen Eckkontakt. |
+| Häuserschlucht und Reflexion | Gegenüberliegende Wände, fallender Strahl auf Deckfläche und Rücktreffer. Ein frei austretender Pfad mit zwei Reflexionen bei 0,6 trägt 0,36 bei. Ohne Restbudget für den zweiten Treffer null. |
+| Maske, Rohwert-NoData, Quelle mit zwei unterschiedlich skalierten Bändern | Fehlende Mitte oder Lücke im Suchkreis ergibt NaN, auch hinter einer Wand. Ein Loch nur in der Pufferecke hat keine Wirkung. |
+| Quelle über 256 Zellen breit, Hindernis auf der Naht | Vollbild, ungerade Fenster, `--window` und `--bounds` vergleichen. Band 0 und 1, PixelIsPoint, horizontales CRS, Einheit und NaN nach Wiederöffnung prüfen. |
+| Fehlender Radius, unzulässige Optionen, nicht endliche Zahlen, übergrosse Fenster | Verständlicher Fehler, CLI-Exit 1, bestehendes Ziel unverändert. Keine Überläufe bei grossen Zählwerten. |
+
+### 8. Handbuch und Bilder
+
+Die englische Reliefreferenz mit den drei Rezepten unter
+`docs/recipes/relief/` in beide Richtungen verlinken. Jeweils ausführbares
+Java-Beispiel unter `examples/relief/`, identischen CLI-Aufruf, Datenquelle,
+Kontrollwert und Abbildung aus dem tatsächlichen Ergebnis liefern.
+
+| Rezept | Abbildung und Kontrolle |
+|---|---|
+| Himmelslicht in Solothurn | Raytracing mit 128 Strahlen und 10 m Radius. Oberflächenmodell und Lichtanteil nebeneinander zeigen. Den Prüfpunkt (145, 121) markieren. |
+| Horizontnäherung beurteilen | Gleicher Ausschnitt und Radius, 32 Richtungen gegen 128 Strahlen. Beide auf 0…1, Differenz mit eigener beschrifteter Skala. Dunkle gültige Zellen von NoData trennen. |
+| Indirektes Licht in der Häuserschlucht | Synthetische Szene mit gleicher Primärstichprobe, null und eine Reflexion bei 0,6. Einen aufgehellten Kontrollpunkt und die weiterhin freie Dachfläche angeben. |
+
+Der [verlustfreie Ausschnitt](../examples/fixtures/README.md#surface-model)
+liegt mit Herkunft, Prüfsumme, ©swisstopo, Nutzungsbedingungen und
+Schnittbefehl unter `examples/fixtures/`.
+[DocImages](../examples/DocImages.java) erzeugt alle Bilder ohne Netz.
+`./gradlew clean check installDist javadoc docImages` und einen zweiten
+Bildlauf mit SHA-256-Vergleich ausführen. Java-21-Beispiele, CLI-Hilfe,
+Javadoc, README und [lokales Thoth-Biblios-Handbuch](../README.md#handbuch)
+prüfen.
 
 ## T2.4 – Weitere Reliefverfahren
 

@@ -3,7 +3,7 @@
 Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
 Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
 Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
-Sky-View Factor, Openness, VAT und Simple Red Relief.
+Sky-View Factor, Openness, VAT, Simple Red Relief und Ambient Occlusion.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
@@ -12,8 +12,9 @@ ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die Fachreferenz für
 [Morphometrie](docs/morphometry/derivatives.adoc) und [Relief](docs/relief/relief.adoc)
 und [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
-[synthetischen Hügel](docs/recipes/morphometry/slope.adoc) und einen
-[swissALTI3D-Ausschnitt](docs/recipes/morphometry/local-terrain.adoc) aus Solothurn (©swisstopo).
+[synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
+[swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
+[swissSURFACE3D Raster](docs/recipes/relief/ambient-occlusion.adoc) in Solothurn (©swisstopo).
 
 Der [Pages-Workflow](.github/workflows/pages.yml) baut das Handbuch bei Änderungen
 an Dokumentation, Beispielen oder Workflow und veröffentlicht es auf `main`.
@@ -202,5 +203,24 @@ Simple Red Relief kombiniert Neigung und SLRM mit 20 m Radius.
 Die [Referenz](docs/relief/archaeology.adoc) beschreibt alle Parameter
 und festen Werte. Die [Beispiele](docs/recipes/relief/archaeology.adoc)
 zeigen die Ergebnisse am synthetischen Wall und in Solothurn.
+
+### Ambient Occlusion
+
+```sh
+terrain relief ambient-occlusion dsm.tif direct.tif --radius 10
+terrain relief ambient-occlusion dsm.tif horizon.tif --radius 10 --method horizon
+terrain relief ambient-occlusion dsm.tif diffuse.tif --radius 10 --bounces 1 --reflectance 0.6
+```
+
+`Relief.ambientOcclusion(dsm, window, 10)` schätzt den Anteil des
+Himmelslichts auf der horizontalen Zelloberseite. 1 bedeutet volle
+Beleuchtung, 0 Dunkelheit. Der horizontale Radius in Metern ist Pflicht.
+Fehlende Höhen im Suchkreis ergeben NaN. Es gibt keine Randfortsetzung.
+
+Raytracing verwendet standardmässig 128 Strahlen ohne Reflexionen.
+Die Horizontnäherung integriert das direkte Licht in 32 Richtungen.
+Die [Referenz](docs/relief/ambient-occlusion.adoc) beschreibt die
+Parameter und Formeln. Die [drei Beispiele](docs/recipes/relief/ambient-occlusion.adoc)
+vergleichen die Verfahren und zeigen den Einfluss reflektierten Lichts.
 
 Der [Etappenplan](docs/roadmap.md) beschreibt den weiteren Ausbau.

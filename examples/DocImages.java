@@ -1,4 +1,5 @@
 import ch.so.agi.raster.RasterReader;
+import ch.so.agi.raster.RasterSamples;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -67,6 +68,14 @@ public final class DocImages {
                     new Panel("sky5", "SVF", 0.7, 1));
             figure(dir, "relief/red", 2, new Panel("red20", "Simple Red Relief · 20 m", 0, 1),
                     new Panel("red12", "Simple Red Relief · 12 m", 0, 1));
+
+            Occlusion.run(dir);
+            var direct = new Panel("direct", "Raytracing · 128 rays", 0, 1, 0, GREY);
+            figure(dir, "relief/ambient", 2, new Panel("surface", "Surface elevation (m)", 440, 484), direct);
+            figure(dir, "relief/horizon", 2, direct, new Panel("horizon", "Horizon · 32 directions", 0, 1, 0, GREY),
+                    new Panel("difference", "Horizon minus raytracing", -0.06, 0.06));
+            figure(dir, "relief/reflection", 4, new Panel("street-direct", "Direct light", 0, 1, 0, GREY),
+                    new Panel("street-bounce", "One reflection · 60% retained", 0, 1, 0, GREY));
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);
@@ -104,11 +113,11 @@ public final class DocImages {
             for (int i = 0; i < panels.length; i++) {
                 int row = i / columns;
                 g.translate(0, row * 660);
-                panel(dir, scale, g, 32 + i % columns * 612, panels[i], markHill);
+                panel(dir, scale, g, 32 + i % columns * 612, panels[i], name);
                 g.translate(0, -row * 660);
             }
             boolean synthetic = markHill || name.equals("relief/hillshade") || name.equals("relief/asvf")
-                    || name.equals("relief/openness");
+                    || name.equals("relief/openness") || name.equals("relief/reflection");
             if (!synthetic) label(g, "©swisstopo", image.getWidth() - 136, image.getHeight() - 11, 18, false);
         } finally {
             g.dispose();
@@ -122,10 +131,15 @@ public final class DocImages {
         System.out.println(file);
     }
 
-    private static void panel(Path dir, int scale, Graphics2D g, int left, Panel panel, boolean hill) throws IOException {
+    private static void panel(Path dir, int scale, Graphics2D g, int left, Panel panel, String figure) throws IOException {
         int columns = WIDTH / scale;
-        double[] values;
-        try (var reader = RasterReader.open(dir.resolve(panel.file + ".tif"))) {
+        RasterSamples values;
+        Path input = switch (panel.file) {
+            case "surface" -> Occlusion.DSM;
+            case "difference" -> dir.resolve("horizon.tif");
+            default -> dir.resolve(panel.file + ".tif");
+        };
+        try (var reader = RasterReader.open(input)) {
             if (reader.metadata().photometricInterpretation() == 2) {
                 int w = reader.metadata().width(), h = reader.metadata().height();
                 var data = reader.readBands(0, 0, w, h);
@@ -142,17 +156,28 @@ public final class DocImages {
                 label(g, "Cyan lows and pale highs show local relief.", left, 616, 24, false);
                 return;
             }
-            values = reader.readBand(panel.band, 0, 0, columns, HEIGHT / scale).doubles();
+            values = reader.readBand(panel.band, 0, 0, columns, HEIGHT / scale);
+        }
+        if (panel.file.equals("difference")) {
+            try (var reader = RasterReader.open(dir.resolve("direct.tif"))) {
+                var direct = reader.readBand(0, 0, 0, columns, HEIGHT / scale);
+                for (int i = 0; i < values.size(); i++) values.doubles()[i] -= direct.value(i);
+            }
         }
         label(g, panel.title, left, 45, 32, true);
         double range = panel.max - panel.min;
-        for (int i = 0; i < values.length; i++) {
-            g.setColor(color((values[i] - panel.min) / range, panel.palette));
+        for (int i = 0; i < values.size(); i++) {
+            g.setColor(color((values.value(i) - panel.min) / range, panel.palette));
             g.fillRect(left + scale * (i % columns), TOP + scale * (i / columns), scale, scale);
         }
-        if (hill) {
+        if (figure.equals("relief/ambient")) {
+            String format = panel.file.equals("surface") ? "%.1f m" : "%.4f";
+            mark(g, left + 145 * scale + 1, TOP + 121 * scale + 1, false,
+                    String.format(Locale.ROOT, format, values.value(121 * columns + 145)));
+        }
+        if (figure.equals("morphometry/slope")) {
             for (int col : new int[]{72, 92}) {
-                double value = values[60 * columns + col];
+                double value = values.value(60 * columns + col);
                 String text = String.format(Locale.ROOT, panel.min == 500 ? "%.1f m" : "%.2f°", value);
                 mark(g, left + col * scale + 2, TOP + 60 * scale + 2, col == 72, text);
             }

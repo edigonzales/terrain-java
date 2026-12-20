@@ -395,3 +395,101 @@ mit der ASVF-Richtung. Alle 17 PNGs waren bei der Wiederholung bytegleich.
 Das [lokale Handbuch](../README.md#handbuch) wurde mit Thoth Biblios
 `8412bec` aus dem Arbeitsbaum gebaut und auf Bilder, Navigation, Anker,
 Java-Ausschnitte und Suchindex geprüft.
+
+## T2.3 – Ambient Occlusion
+
+[Verfahren, Parameter und Sollwerte](roadmap.md#t23--ambient-occlusion).
+Lokaler Stand auf Basis von `08b53dc`. Am 20. Dezember 2026 auf Apple M5,
+macOS 27.0.1 ARM64 mit Gradle 9.9.3 und Temurin 25.0.5 gebaut.
+Die Bibliothek, die installierte CLI und die Beispiele liefen auch mit
+Temurin 21.0.10. Abgleich der Aufrufe mit `raster-java@e70d7da`.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages
+shasum -a 256 docs/images/*/*.png > build/images.sha256
+./gradlew --offline docImages
+shasum -a 256 -c build/images.sha256
+```
+
+97 JUnit-Tests ohne Fehler oder Auslassungen. Ein Aufruf mit
+`--method horizon --rays 128` meldete den Konflikt auf stderr, lieferte
+Exit-Code 1 und liess das vorhandene Ziel unverändert.
+
+### Geometrie und Migration
+
+- [ColumnsTest](../src/test/java/ch/so/agi/terrain/internal/ColumnsTest.java)
+  verglich für 2 000 Strahlen den Rasterdurchlauf mit dem direkten Schnitt
+  aller Säulen. Keine abweichenden Treffer, Zellen oder Normalen. Bei
+  höchstens vier Gitterübertritten pro Achse lagen die Eintrittsdistanzen
+  innerhalb von 16 ULP der vierfachen Zellbreite. Zusätzlich alle 32
+  Horizontsteigungen auf einem Rechteckgitter einzeln verglichen.
+- Die [9 × 9-Probe](roadmap.md#1-migration-und-befunde) mit
+  `terrainvis@1869a98`, `TileProcessor` und `CpuBvh` unter Java 21 wiederholt
+  (GeoTools 35.2 mit CRS-Platzhalter, ohne alte CLI). Bei Steigung 2
+  trifft die alte BVH nur auf −100 m ein Hindernis. Mit 128 Strahlen
+  liefert sie bei +100 m 0,9375 bzw. 0,9296875 je nach Fenster,
+  bei −100 m 0,1328125 bzw. 0,125. Terrain liefert mit relativem
+  Höhenursprung, festen Quellindizes und 4 m Radius in allen Fällen
+  0,9375. Die Zählwerte für 1, 8, 15, 16, 17 und 31 Strahlen stimmen
+  mit dem Detailplan überein.
+- Mit 65 536 Strahlen sind 61 296 frei. Die Differenz zum analytischen
+  Anteil 0,93528339 liegt unter zwei Strahlanteilen. Die Horizontnäherung
+  mit 32 Sektoren ergibt 0,92142179 gegenüber früher 0,953125.
+  Vier Sektormitten erfassen die nahe Wandfläche. Der alte Algorithmus
+  verwendete andere Richtungen und Abstände. Bei der Häuserschlucht
+  liefert ein zweifach reflektierter Pfad bei 60 % Reflexionsgrad 0,36.
+  Bei einer dritten Kollision ohne weitere erlaubte Reflexion ergibt er 0.
+
+### Solothurn und Laufzeit
+
+[swissSURFACE3D Raster 2023](../examples/fixtures/README.md#surface-model)
+(©swisstopo). Alle 70 180 Höhen stimmen mit der Quelldatei überein.
+Der Radius von 10 m lässt 50 500 gültige Werte. Beide Verfahren liefern
+in einem API-Fenster, in 71 × 53 grossen Teilfenstern und beim gekachelten
+Schreiben dieselben Werte einschliesslich NaN. Zwischen den beiden
+Standardverfahren unterscheiden sich 50 480 Zellen. Mittlerer absoluter
+Abstand 0,007827, Maximum 0,057454 bei (123, 101).
+
+Wiederholung des [Vorversuchs](roadmap.md#6-vorversuch-und-wahl-der-vorgaben)
+mit der installierten Java-API, Fenster `120,100,48,48`. Die Zeiten enthalten
+hier auch das Lesen aus dem geöffneten Reader und die Gültigkeitsprüfung.
+Ein Thread, 128 MiB Heap, warmer Dateicache, je ein Aufwärmlauf und fünf
+Wiederholungen mit identischen Ergebnissen. Absolute Differenzen gegenüber
+8 192 Strahlen auf denselben 2 304 Zellen. Diese Stichprobe verwendet dieselbe
+Geometrie und ist selbst eine Näherung.
+
+| Methode | Anzahl | Mittel | P95 | Maximum (Spalte, Zeile) | Median in ms (Min.–Max.) |
+|---|---:|---:|---:|---|---|
+| Raytracing | 64 | 0,01307 | 0,03186 | 0,06506 (120, 144) | 13,09 (12,50–14,09) |
+| Raytracing | 128 | 0,00742 | 0,01831 | 0,04102 (141, 131) | 21,17 (20,84–21,53) |
+| Raytracing | 256 | 0,00441 | 0,01086 | 0,02100 (126, 102) | 37,31 (37,21–37,73) |
+| Raytracing | 1 024 | 0,00149 | 0,00378 | 0,00708 (128, 122) | 134,41 (134,10–134,81) |
+| Horizont | 16 | 0,01022 | 0,02911 | 0,07388 (120, 145) | 5,48 (5,43–5,56) |
+| Horizont | 32 | 0,00477 | 0,01258 | 0,03438 (123, 101) | 7,50 (7,36–7,88) |
+| Horizont | 64 | 0,00225 | 0,00616 | 0,01687 (121, 127) | 11,52 (11,16–11,55) |
+
+Für den gesamten Ausschnitt von 290 × 242 Zellen eine separate JVM je
+Verfahren unter denselben Bedingungen mit jeweils fünf neuen GeoTIFFs
+nach einem Aufwärmlauf verwendet. Temporäre Zeitmessung in einer Kopie
+von `Terrain` um die Eingabefenster und die Zellschleife. Die Restzeit
+enthält Öffnen, Validierung, Vorbereitung und Schreiben. Die ausgegebenen
+Dateien stimmen bytegenau mit denen des unveränderten JARs überein.
+Bei zwei Ausgabekacheln wurden mit Puffer 79 860 Zellen eingelesen
+(1,138 je Ausgabezelle). Mediane der einzelnen Phasen in Millisekunden.
+Spitzenwert des gesamten Prozesses gemäss `/usr/bin/time -l`.
+
+| Verfahren | Lesen | Berechnung | Rest inkl. Schreiben | Gesamt (Min.–Max.) | Ausgabezellen/s | Max. RSS |
+|---|---:|---:|---:|---|---:|---:|
+| 128 Strahlen | 2,14 | 432,82 | 13,66 | 448,62 (444,22–459,21) | 156 435 | 143,8 MiB |
+| 32 Richtungen | 2,10 | 129,50 | 11,46 | 143,95 (143,02–144,19) | 487 531 | 142,3 MiB |
+
+Diese Messungen betreffen nur den lokalen Ausschnitt ohne Reflexionen.
+Parallelisierung und COG-Ausgabe folgen in T2.5.
+
+### Handbuch
+
+Die vier Java- und CLI-Dateipaare der [drei Rezepte](recipes/relief/ambient-occlusion.adoc)
+waren unter Java 21 bytegleich. Beim zweiten Bildlauf stimmten alle 20
+SHA-256-Prüfsummen überein. Das [lokale Handbuch](../README.md#handbuch)
+mit Thoth Biblios `8412bec` gebaut und Bilder, Anker, Navigation, Java-Code
+und Suchindex geprüft.
