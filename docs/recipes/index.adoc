@@ -3,6 +3,8 @@
 
 Start with <<recipes-morphometry,Morphometry>> to measure slopes and terrain shape
 or <<recipes-relief,Relief>> to explore lighting and local height differences.
+The <<recipe-archaeology,earthwork examples>> show how the horizon affects
+visibility of small terrain features.
 
 [[recipes-morphometry]]
 == Morphometry

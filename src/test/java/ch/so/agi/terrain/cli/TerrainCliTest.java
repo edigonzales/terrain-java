@@ -40,8 +40,12 @@ class TerrainCliTest {
     }
 
     private String ramp() throws IOException {
+        return ramp(9);
+    }
+
+    private String ramp(int size) throws IOException {
         var input = dir.resolve("ramp.tif");
-        var grid = RasterGrid.of(9, 9, 2600000, 1200000, 1, -1, GeoKeys.projected(2056, OptionalInt.empty()));
+        var grid = RasterGrid.of(size, size, 2600000, 1200000, 1, -1, GeoKeys.projected(2056, OptionalInt.empty()));
         var metadata = RasterMetadata.numeric(grid, SampleType.Int16, OptionalDouble.empty(),
                 List.of(RasterMetadata.BandMetadata.EMPTY));
         RasterWriter.write(input, metadata, RasterWriter.Options.DEFAULT, (x, y, w, h) -> {
@@ -114,7 +118,10 @@ class TerrainCliTest {
             "tpi --shape circle --radius 2", "roughness",
             "hillshade --sun-azimuth 110 --sun-elevation 30 --method horn --compute-edges --z-factor 2",
             "multi-hillshade --azimuths 270,1.25,90,0",
-            "mean-hillshade --directions 4 --weights 0,1,0,3", "slrm --radius 2 --shape circle"
+            "mean-hillshade --directions 4 --weights 0,1,0,3", "slrm --radius 2 --shape circle",
+            "svf --radius 3 --directions 5", "positive-openness --radius 4", "negative-openness --radius 3",
+            "asvf --radius 6 --directions 7 --noise 3 --azimuth 90 --anisotropy-level 2 --z-factor 2",
+            "vat --general-opacity 30", "simple-red-relief --radius 3"
     })
     void apiAndTiledCliAgree(String command) throws IOException {
         Path source = dir.resolve("two.tif");
@@ -132,7 +139,10 @@ class TerrainCliTest {
         });
         var fields = List.of(command.split(" "));
         String name = fields.getFirst();
-        String group = name.endsWith("hillshade") || name.equals("slrm") ? "relief" : "morphometry";
+        String group = switch (name) {
+            case "slope", "aspect", "normals", "profile-curvature", "plan-curvature", "tri", "tpi", "roughness" -> "morphometry";
+            default -> "relief";
+        };
         var args = new ArrayList<>(List.of(group, name, source.toString(),
                 dir.resolve("whole.tif").toString(), "--band", "1"));
         args.addAll(fields.subList(1, fields.size()));
@@ -168,15 +178,34 @@ class TerrainCliTest {
                 case "mean-hillshade" -> Relief.meanHillshade(b, w, Relief.evenAzimuths(4),
                         List.of(0.0, 1.0, 0.0, 3.0), HillshadeOptions.DEFAULT);
                 case "slrm" -> Relief.slrm(b, w, 2, Shape.CIRCLE);
+                case "svf" -> Relief.svf(b, w, 3, new Relief.SkyViewOptions(5, 0, 1));
+                case "positive-openness" -> Relief.positiveOpenness(b, w, 4);
+                case "negative-openness" -> Relief.negativeOpenness(b, w, 3);
+                case "asvf" -> Relief.asvf(b, w, 6, new Relief.SkyViewOptions(7, 3, 2), 90, 2);
+                case "vat" -> Relief.vat(b, w, 30);
+                case "simple-red-relief" -> Relief.simpleRedRelief(b, w, 3);
                 default -> throw new AssertionError(name);
             };
+            if (name.equals("simple-red-relief")) {
+                assertArrayEquals(expected.bytes(), whole.readBands(3, 1, 511, 258).bytes());
+                assertArrayEquals(expected.bytes(), part.readBands(0, 0, 511, 258).bytes());
+                assertArrayEquals(expected.bytes(), bounds.readBands(0, 0, 511, 258).bytes());
+                assertEquals(2, part.metadata().photometricInterpretation());
+                assertEquals(RasterMetadata.Alpha.UNASSOCIATED, part.metadata().alpha());
+                assertEquals(SampleType.UInt8, part.metadata().sampleType());
+                assertTrue(part.metadata().noData().isEmpty());
+                assertEquals(List.of("Red", "Green", "Blue", "Alpha"), part.metadata().bands().stream()
+                        .map(band -> band.colorInterpretation().orElseThrow()).toList());
+                return;
+            }
             assertArrayEquals(expected.doubles(), whole.readBands(3, 1, 511, 258).doubles());
             assertArrayEquals(expected.doubles(), part.readBands(0, 0, 511, 258).doubles());
             assertArrayEquals(expected.doubles(), bounds.readBands(0, 0, 511, 258).doubles());
             assertEquals(part.metadata().geoReference(), bounds.metadata().geoReference());
             var unit = switch (name) {
                 case "slope" -> "percent";
-                case "aspect" -> "degree";
+                case "aspect", "positive-openness", "negative-openness" -> "degree";
+                case "svf", "asvf", "vat" -> "1";
                 case "normals", "hillshade", "multi-hillshade", "mean-hillshade" -> "1";
                 case "profile-curvature", "plan-curvature" -> "1/m";
                 default -> "m";
@@ -235,6 +264,37 @@ class TerrainCliTest {
     }
 
     @Test
+    void archaeologicalDefaultsMatchExplicitOptions() throws IOException {
+        String input = ramp(51);
+        for (String name : List.of("svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief")) {
+            assertEquals(0, run("relief", name, "--help"));
+            assertTrue(out.toString().contains(name));
+            Path a = dir.resolve(name + ".tif"), b = dir.resolve(name + "-explicit.tif");
+            var args = new ArrayList<>(List.of("relief", name, input, a.toString(), "--window", "25,25,1,1"));
+            boolean red = name.equals("simple-red-relief");
+            boolean vat = name.equals("vat");
+            if (!red && !vat) args.addAll(List.of("--radius", "5"));
+            assertEquals(0, run(args.toArray(String[]::new)), err.toString());
+            args.set(3, b.toString());
+            args.addAll(List.of("--band", "0"));
+            if (red) args.addAll(List.of("--radius", "20"));
+            else if (vat) args.addAll(List.of("--preset", "combined", "--general-opacity", "50"));
+            else {
+                args.addAll(List.of("--directions", "16", "--noise", "0", "--z-factor", "1"));
+                if (name.equals("asvf")) args.addAll(List.of("--azimuth", "315", "--anisotropy-level", "1"));
+            }
+            assertEquals(0, run(args.toArray(String[]::new)), err.toString());
+            try (var first = RasterReader.open(a); var second = RasterReader.open(b)) {
+                var expected = first.readBands(0, 0, 1, 1);
+                var actual = second.readBands(0, 0, 1, 1);
+                assertTrue(Double.isFinite(actual.value(0)));
+                if (red) assertEquals(255, actual.value(3));
+                for (int i = 0; i < expected.size(); i++) assertEquals(expected.value(i), actual.value(i));
+            }
+        }
+    }
+
+    @Test
     void reliefHelpAndRejectedCombinations() throws IOException {
         for (var args : List.of("--help", "relief --help", "relief multi-hillshade --help")) {
             assertEquals(0, run(args.split(" ")));
@@ -253,6 +313,14 @@ class TerrainCliTest {
                 "mean-hillshade --weights 1,2", "mean-hillshade --azimuths 0,10 --weights 0,0",
                 "mean-hillshade --directions 2 --weights 1,-1", "mean-hillshade --sun-azimuth 45",
                 "slrm", "slrm --radius-cells 20", "slrm --radius 0.1", "slrm --radius 1 --compute-edges",
+                "svf", "svf --radius 2 --noise 4", "svf --radius 2 --azimuth 90",
+                "asvf --radius 2 --azimuth 360", "asvf --radius 2 --anisotropy-level 0",
+                "positive-openness --radius 3 --compute-edges", "negative-openness --radius 3 --directions 2",
+                "svf --radius 2 --radius 3", "svf --svf-radius-px 10", "asvf --radius 3 --asvf_direction 30",
+                "vat --preset general --general-opacity 0", "vat --general-opacity 50 --preset flat",
+                "vat --general-opacity 101", "vat --general-opacity 0.1", "vat --preset cvat",
+                "vat --terrain combined", "vat --z-factor 2", "vat --radius 3", "vat --compute-edges",
+                "simple-red-relief --radius NaN", "simple-red-relief --shape circle", "simple-red-relief --compute-edges",
                 "slrm --radius 1 --z-factor 1", "slrm --radius 1 --shape ellipse")) {
             var args = new ArrayList<>(List.of(call.split(" ")));
             args.addAll(1, List.of(input, file.toString()));

@@ -26,9 +26,11 @@ metres and produce a CLI warning. Masks and NoData apply to raw values.
 
 Choose at most one extent. The default is the whole source. Windows and tiles
 limit the output only. Neighbours beyond them still contribute. An invalid
-centre or missing required neighbour gives NaN across all output bands.
-Each command writes a new Float64 GeoTIFF preserving the horizontal grid
-and pixel convention. The output has no vertical CRS.
+centre or missing required neighbour gives NaN across all numeric bands.
+Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>> uses
+UInt8 RGBA with transparent black for missing pixels. Each command writes
+a new GeoTIFF preserving the horizontal grid and pixel convention.
+The output has no vertical CRS.
 
 In Java, call the matching `Morphometry` or `Relief` method with the open source and a
 `RasterGrid.Window`. Pass `new Morphometry.ElevationBand(source, 1)` in place of
@@ -47,8 +49,10 @@ include::morphometry/derivatives.adoc[leveloffset=+2]
 == Relief
 
 include::relief/relief.adoc[leveloffset=+2]
+include::relief/archaeology.adoc[leveloffset=+2]
 
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
 include::recipes/relief/relief.adoc[leveloffset=+1]
+include::recipes/relief/archaeology.adoc[leveloffset=+1]

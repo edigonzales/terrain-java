@@ -6,6 +6,8 @@ import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
 import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
+import ch.so.agi.terrain.relief.Relief.SkyViewOptions;
+import ch.so.agi.terrain.relief.Relief.VatPreset;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.NoSuchFileException;
@@ -17,7 +19,8 @@ import java.util.List;
 final class TerrainCli {
     private static final List<String> MORPHOMETRY = List.of("slope", "aspect", "normals", "profile-curvature",
             "plan-curvature", "tri", "tpi", "roughness");
-    private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm");
+    private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm",
+            "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief");
     private static final String COMMON = """
             terrain <group> <command> <dem.tif> <output.tif> [options]
 
@@ -26,7 +29,8 @@ final class TerrainCli {
               --bounds <west>,<south>,<east>,<north> Source coordinates with positive cell overlap
               --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
             Choose at most one extent. It limits output only. Default is the whole raster.
-            Writes a new Float64 GeoTIFF. Missing required samples yield NaN.
+            Writes a new GeoTIFF. Numeric results use Float64 and NaN for missing support.
+            Simple Red Relief uses UInt8 RGBA and transparent black for missing support.
             """;
     private static final String MORPHOMETRY_HELP = """
 
@@ -51,7 +55,7 @@ final class TerrainCli {
     private static final String RELIEF_HELP = """
 
             terrain relief hillshade <dem.tif> <output.tif> [options]
-            Replace hillshade with multi-hillshade, mean-hillshade or slrm.
+            Choose one relief command from the groups below.
 
             hillshade, multi-hillshade, mean-hillshade produce intensities from 0 to 1.
               --sun-elevation <degrees>             Above horizon, 0 to 90 (default 35)
@@ -70,6 +74,22 @@ final class TerrainCli {
             slrm returns height minus local mean in metres, including the centre.
               --radius <metres>                     Required, must reach a neighbour
               --shape square|circle                 Default square, radius is half the side
+
+            svf, asvf (0 to 1), positive-openness, negative-openness (degrees)
+              --radius <metres>                     Required, must reach a cell in every direction
+              --directions <count>                  3 to 65535, equally spaced from north (default 16)
+              --noise <level>                       0, 1, 2, 3 start at 0, 10, 20, 40 percent (default 0)
+              --z-factor <factor>                   Positive exaggeration (default 1)
+            asvf only
+              --azimuth <degrees>                   Preferred direction [0, 360) (default 315)
+              --anisotropy-level <level>            1 broad (default) or 2 concentrated
+
+            vat combines slope, hillshade, positive openness and SVF (0 to 1).
+              --preset general|flat|combined        Default combined, radii 10 and 20 longer cell sides
+              --general-opacity <percent>           Integer 0 to 100, combined only (default 50)
+            simple-red-relief combines slope and square SLRM as colour.
+              --radius <metres>                     Positive SLRM radius reaching a neighbour (default 20)
+            Horizon and composite commands require complete support. No edge extrapolation.
             """;
 
     private TerrainCli() {}
@@ -128,6 +148,14 @@ final class TerrainCli {
         boolean multiple = command.equals("multi-hillshade") || command.equals("mean-hillshade");
         boolean shade = multiple || command.equals("hillshade");
         boolean gradient = shade || command.equals("slope") || command.equals("aspect") || command.equals("normals");
+        boolean sky = command.equals("svf") || command.equals("asvf") || command.endsWith("-openness");
+        int directions = SkyViewOptions.DEFAULT.directions();
+        int noise = SkyViewOptions.DEFAULT.noise();
+        if (sky) factor = SkyViewOptions.DEFAULT.zFactor();
+        double preferred = Relief.ASVF_AZIMUTH;
+        int level = Relief.ANISOTROPY_LEVEL;
+        var preset = VatPreset.COMBINED;
+        Integer opacity = null;
         var seen = new HashSet<String>();
         for (int i = 4; i < args.length; i++) {
             String option = args[i];
@@ -136,12 +164,17 @@ final class TerrainCli {
                 case "--band", "--window", "--bounds" -> true;
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
-                case "--z-factor" -> gradient && !command.equals("aspect");
+                case "--z-factor" -> sky || gradient && !command.equals("aspect");
                 case "--compute-edges" -> gradient;
-                case "--shape", "--radius" -> command.equals("tpi") || command.equals("slrm");
+                case "--radius" -> sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
+                case "--shape" -> command.equals("tpi") || command.equals("slrm");
                 case "--sun-elevation" -> shade;
                 case "--sun-azimuth" -> command.equals("hillshade");
-                case "--directions", "--azimuths" -> multiple;
+                case "--directions" -> sky || multiple;
+                case "--azimuths" -> multiple;
+                case "--noise" -> sky;
+                case "--azimuth", "--anisotropy-level" -> command.equals("asvf");
+                case "--preset", "--general-opacity" -> command.equals("vat");
                 case "--weights" -> command.equals("mean-hillshade");
                 default -> false;
             };
@@ -177,7 +210,15 @@ final class TerrainCli {
                 case "--radius" -> radius = Double.parseDouble(value);
                 case "--sun-elevation" -> elevation = Double.parseDouble(value);
                 case "--sun-azimuth" -> azimuth = Double.parseDouble(value);
-                case "--directions" -> angles = Relief.evenAzimuths(Integer.parseInt(value));
+                case "--directions" -> {
+                    if (sky) directions = Integer.parseInt(value);
+                    else angles = Relief.evenAzimuths(Integer.parseInt(value));
+                }
+                case "--noise" -> noise = Integer.parseInt(value);
+                case "--azimuth" -> preferred = Double.parseDouble(value);
+                case "--anisotropy-level" -> level = Integer.parseInt(value);
+                case "--preset" -> preset = choice(VatPreset.values(), option, value);
+                case "--general-opacity" -> opacity = Integer.valueOf(value);
                 case "--azimuths" -> angles = numbers(value, option);
                 case "--weights" -> weights = numbers(value, option);
             }
@@ -186,7 +227,13 @@ final class TerrainCli {
         if (seen.contains("--directions") && seen.contains("--azimuths")) {
             throw new IllegalArgumentException("Choose --directions or --azimuths");
         }
-        if (command.equals("slrm") && radius == null) throw new IllegalArgumentException("slrm requires --radius");
+        if ((sky || command.equals("slrm")) && radius == null) {
+            throw new IllegalArgumentException(command + " requires --radius");
+        }
+        if (opacity != null && preset != VatPreset.COMBINED) {
+            throw new IllegalArgumentException("--general-opacity requires the combined preset");
+        }
+        var search = sky ? new SkyViewOptions(directions, noise, factor) : null;
         if (seen.contains("--shape") && radius == null) throw new IllegalArgumentException("--shape requires --radius");
         Path target = Path.of(args[3]);
         try (var source = RasterReader.open(Path.of(args[2]))) {
@@ -206,6 +253,18 @@ final class TerrainCli {
                 case "tri" -> Morphometry.writeTri(dem, window, tri, target);
                 case "roughness" -> Morphometry.writeRoughness(dem, window, target);
                 case "slrm" -> Relief.writeSlrm(dem, window, radius, shape, target);
+                case "svf" -> Relief.writeSvf(dem, window, radius, search, target);
+                case "asvf" -> Relief.writeAsvf(dem, window, radius, search, preferred, level, target);
+                case "positive-openness" -> Relief.writePositiveOpenness(dem, window, radius, search, target);
+                case "negative-openness" -> Relief.writeNegativeOpenness(dem, window, radius, search, target);
+                case "vat" -> {
+                    if (opacity == null) Relief.writeVat(dem, window, preset, target);
+                    else Relief.writeVat(dem, window, opacity, target);
+                }
+                case "simple-red-relief" -> {
+                    if (radius == null) Relief.writeSimpleRedRelief(dem, window, target);
+                    else Relief.writeSimpleRedRelief(dem, window, radius, target);
+                }
                 case "hillshade" -> Relief.writeHillshade(dem, window, azimuth,
                         new HillshadeOptions(elevation, method, factor, edges), target);
                 case "multi-hillshade" -> Relief.writeMultiHillshade(dem, window, angles,

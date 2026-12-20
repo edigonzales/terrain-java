@@ -207,7 +207,7 @@ def relief(root, with_rvt):
             assert out.RasterCount == bands
             for i in range(bands):
                 b = out.GetRasterBand(i + 1)
-                assert b.GetUnitType() == ("m" if command == "slrm" else "1")
+                assert b.GetUnitType() == ("m" if command == "slrm" else "degree" if command.endswith("openness") else "1")
                 assert b.DataType == gdal.GDT_Float64 and np.isnan(b.GetNoDataValue())
                 assert b.GetColorInterpretation() in (gdal.GCI_GrayIndex, gdal.GCI_Undefined)
                 if bands > 1:
@@ -219,7 +219,7 @@ def relief(root, with_rvt):
             np.testing.assert_array_equal(np.isnan(data), ~valid)
             assert np.isfinite(data[valid]).all()
             if command != "slrm":
-                assert data[valid].min() >= 0 and data[valid].max() <= 1
+                assert data[valid].min() >= 0 and data[valid].max() <= (180 if command.endswith("openness") else 1)
             return data[..., border:-border, border:-border]
 
     def check(name, actual, expected, tolerance, border=1):
@@ -258,6 +258,63 @@ def relief(root, with_rvt):
             single = vis.hillshade(heights, 0.5, 0.5, azimuth, 30)
             check(f"RVT {azimuth}", stack[i], single[1:-1, 1:-1], 1e-6)
         check("RVT SLRM", local, vis.slrm(heights, 20)[20:-20, 20:-20], 4e-5, 20)
+
+        from rvt import blend_func
+        slope_path = root / "vat-slope.tif"
+        run([terrain, "morphometry", "slope", source, slope_path], check=True)
+        with gdal.Open(str(slope_path)) as out:
+            slope = out.ReadAsArray()
+        check("RVT slope", slope[1:-1, 1:-1],
+              vis.slope_aspect(heights, 0.5, 0.5, "degree")["slope"][1:-1, 1:-1], 1e-4)
+        presets = []
+        for name, radius, noise, elevation, max_slope, min_op, min_svf in (
+                ("general", 10, 0, 35, 50, 68, 0.7), ("flat", 20, 3, 15, 15, 85, 0.9)):
+            inner = np.s_[radius:-radius, radius:-radius]
+            args = ("--radius", str(radius / 2), "--noise", str(noise))
+            # RVT rolls the input east, which samples the west. Reflect its preferred bearing.
+            sky = vis.sky_view_factor(heights, 0.5, True, True, True, 16, radius, noise, 45)
+            inverse = vis.sky_view_factor(-heights, 0.5, False, True, False, 16, radius, noise)
+            for command, ref in (("svf", sky["svf"]), ("asvf", sky["asvf"]),
+                                 ("positive-openness", sky["opns"]), ("negative-openness", inverse["opns"])):
+                result = compute(command, *args, border=radius)
+                check(f"RVT {name} {command}", result, ref[inner],
+                      1e-4 if command.endswith("openness") else 1e-6, radius)
+            light = compute("hillshade", "--sun-elevation", str(elevation))[radius-1:1-radius, radius-1:1-radius]
+            check(f"RVT {name} hillshade", light, vis.hillshade(heights, 0.5, 0.5, 315, elevation)[inner], 1e-6, radius)
+            base = (light + 1 - np.clip(slope[inner] / max_slope, 0, 1)) / 2
+            op = np.clip((sky["opns"][inner] - min_op) / (93 - min_op), 0, 1)
+            svf = np.clip((sky["svf"][inner] - min_svf) / (1 - min_svf), 0, 1)
+            # blend_overlay modifies the background. Keep the original for the 50% blend.
+            overlay = blend_func.blend_overlay(op, base.copy())
+            mixed = blend_func.render_images(overlay, base, 50)
+            expected = blend_func.render_images(mixed * svf, mixed, 25)
+            actual = compute("vat", "--preset", name, border=radius)
+            check(f"VAT {name}", actual, expected, 1e-6, radius)
+            presets.append(actual)
+        combined = compute("vat", border=20)
+        check("Combined VAT", combined, (presets[0][10:-10, 10:-10] + presets[1]) / 2, 1e-12, 20)
+
+        # Independent colour calculation on the common valid interior, using NumPy interpolation.
+        red_path = root / "red.tif"
+        run([terrain, "relief", "simple-red-relief", source, red_path], check=True)
+        with gdal.Open(str(red_path)) as out:
+            assert out.GetGeoTransform() == transform and out.GetSpatialRef().IsSame(crs)
+            assert out.RasterCount == 4
+            for i, role in enumerate((gdal.GCI_RedBand, gdal.GCI_GreenBand, gdal.GCI_BlueBand, gdal.GCI_AlphaBand)):
+                b = out.GetRasterBand(i + 1)
+                assert b.DataType == gdal.GDT_Byte and b.GetNoDataValue() is None and b.GetColorInterpretation() == role
+            actual = out.ReadAsArray()
+        expected = np.zeros_like(actual)
+        core = np.s_[40:-40, 40:-40]
+        squares = np.lib.stride_tricks.sliding_window_view(heights, (81, 81))
+        local = heights[core] - squares.mean(axis=(-2, -1), dtype=np.float64)
+        for i, (low, high, steep) in enumerate(((0, 254, 182), (158, 255, 39), (162, 172, 0))):
+            channel = np.interp(local, [-7.79, -1, 8.42], [low, 138, high])
+            adjusted = np.clip((channel / 255 - 0.5) * 1.44 + 0.5 + 40 / 255, 0, 1)
+            expected[i][core] = np.floor(adjusted * np.interp(slope[core], [0, 50], [255, steep]) + 0.5)
+        expected[3][core] = 255
+        np.testing.assert_array_equal(actual, expected)
+        print("Simple Red Relief", actual.size, "identical bytes")
 
 
 with TemporaryDirectory() as directory:

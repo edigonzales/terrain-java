@@ -1,0 +1,118 @@
+[[sky-view]]
+= Sky-view factor and anisotropy
+
+`svf` measures the mean visible sky fraction along sampled directions.
+`asvf` gives more weight to a preferred bearing. A value of 1 means
+that none of the sampled heights rises above the observer's horizontal
+plane. Both outputs use unit `1`. See <<recipe-svf,Compare radii>>
+and <<recipe-asvf,Compare bearings>>.
+
+[cols="1,3",options="header"]
+|===
+|Setting |Effect
+|`--radius` |Required positive distance in metres from the centre. Each direction must reach a different cell from the centre.
+|`--directions` |3 to 65535 evenly spaced bearings clockwise from grid north. Default 16.
+|`--noise` |Levels 0 (default), 1, 2 and 3 start the search at 0, 10, 20 and 40 percent of the radius. Near obstacles may disappear.
+|`--z-factor` |Positive multiplier of height differences, default 1.
+|`--azimuth` |ASVF only. Preferred bearing clockwise from grid north in degrees, 0 inclusive to 360 exclusive. Default 315.
+|`--anisotropy-level` |ASVF only. Level 1 (default) weights a broad sector. Level 2 concentrates weight around the preferred direction.
+|===
+
+Use `Relief.svf(dem, window, radiusMetres)` or `Relief.asvf(dem, window, radiusMetres)`.
+For custom settings append `new Relief.SkyViewOptions(directions, noise, zFactor)`.
+For custom ASVF also append `azimuth, anisotropyLevel`.
+
+Let `h` be the shorter cell side. Round the starting distance to a multiple
+of `h` (ties to even), with a minimum of `h`. Sample every `h/3` through
+the radius, including the endpoint. Round offsets to the nearest column
+and row (ties to even). Within each direction retain each distinct cell
+once, excluding the centre and cell centres beyond the radius. Different
+directions may hit the same cell. A small radius can leave directions
+empty, for example a one-cell radius with diagonal bearings. Increase
+the radius or use four cardinal directions. The search checks its sample
+table before allocating it. The conservative estimate of 48 bytes per
+candidate must fit in half the JVM heap and below 2 GiB.
+
+For each bearing keep the largest elevation angle `θ` from
+`atan2(zFactor × (height − centre), distance)` using actual centre-to-centre
+distance in metres. Average `1 − sin(max(0, θ))` in radians for SVF.
+ASVF uses a weighted mean with `w = m + (1 − m) × cos((bearing − azimuth) / 2)^p`.
+Use radians for the cosine. Level 1 uses `m = 0.4` and `p = 4`,
+level 2 uses `m = 0.1` and `p = 8`. A preferred bearing of 90° weights
+obstacles to the east most strongly.
+
+The horizon and both recipes below require every sampled height. A gap
+outside the sampled cells has no effect. Missing support at the source
+boundary stays missing. None of these commands accepts `--compute-edges`.
+
+[[openness]]
+= Positive and negative openness
+
+`positive-openness` gives 90° minus the mean horizon elevation in degrees,
+including negative angles. An exposed crest can exceed 90°.
+`negative-openness` repeats the calculation on inverted heights and
+makes depressions stand out. Both return angles from 0° to 180°.
+Use the same radius, directions, noise level and vertical exaggeration as
+<<sky-view,SVF>>. In Java use `Relief.positiveOpenness` and
+`Relief.negativeOpenness`. See <<recipe-openness,Separate the crest from the ditch>>.
+
+[[vat]]
+= Visualisation for Archaeological Topography
+
+`vat` returns one numeric intensity from 0 to 1. Choose `--preset general`,
+`flat` or `combined` (default). Only combined accepts `--general-opacity`,
+an integer percentage from 0 to 100, default 50. This is the contribution
+of general. At either endpoint only the selected image needs valid support.
+See <<recipe-vat,Choose a VAT preset>>.
+
+`Relief.vat(dem, window)` uses the default blend. Append a `Relief.VatPreset`
+or an integer percentage to select a preset or change the blend.
+The recipes follow the https://github.com/EarthObservation/RVT_py/tree/57f820d5c1883406e93b60e44fee6cf33ae91972/examples/tiled_processing[RVT examples].
+They use central differences, true heights and 16 bearings. The radius
+scales with the longer cell side `b`. For a 0.5 m grid, use 5 and 10 m
+to reproduce the component images.
+
+[cols="2,2,2,2",options="header"]
+|===
+|Component |General |Flat |Contribution
+|Hillshade |315° / 35° |315° / 15° |Base, 0 to 1
+|Slope |0 to 50° |0 to 15° |Inverted luminosity, 50%
+|Horizon |10 × b, noise 0 |20 × b, noise 3 |For both layers below
+|Positive openness |68 to 93° |85 to 93° |Overlay, 50%
+|SVF |0.7 to 1 |0.9 to 1 |Multiply, 25%
+|===
+
+Linearly map each range to [0, 1], clipping outside it. Take the mean `B`
+of hillshade and inverted slope. With scaled openness `O`, overlay is
+`2 × B × O` for `B ≤ 0.5` and `1 − 2 × (1 − B) × (1 − O)` otherwise.
+Average overlay with the original `B`, then multiply by `0.75 + 0.25 × scaled SVF`.
+The original base stays intact for the 50% blend. RVT-Py 2.2.1 can overwrite
+it during overlay, making that layer fully opaque. The older terrainvis
+renderer also used the opposite slope scale. Expect different intensities.
+
+[[simple-red-relief]]
+= Simple Red Relief
+
+`simple-red-relief` applies Luke Auld-Thomas's
+https://ancientmayasettlement.com/2022/02/12/a-recipe-for-simple-red-relief/[Simple Red Relief recipe].
+It combines central slope in degrees at true height with <<slrm,square SLRM>>
+in metres. `--radius` sets the half-side of the square, default 20 m.
+It must reach at least one neighbour. In Java call
+`Relief.simpleRedRelief(dem, window)` or append the radius in metres.
+See <<recipe-red,Compare two radii>>.
+
+[cols="1,3",options="header"]
+|===
+|Input |Stops with RGB channel values
+|SLRM |−7.79 m → (0,158,162), −1 m → (138,138,138), 8.42 m → (254,255,172)
+|Slope |0° → (255,255,255), 50° → (182,39,0)
+|===
+
+Interpolate each channel linearly and clamp at the endpoints. Apply
+brightness +40 and contrast +20 to each SLRM channel `c` using
+`clamp((c − 127.5) × 1.44 + 167.5, 0, 255)`, following the
+https://github.com/qgis/QGIS/blob/release-3_40/src/core/raster/qgsbrightnesscontrastfilter.cpp#L131-L172[QGIS filter]
+at gamma 1. Multiply by the slope channel divided by 255 and round once
+at the end. Software that rounds each layer first may differ by a byte.
+Read the result as unsigned RGBA in pixel order. Alpha is 255 for valid
+cells and 0 for missing cells. Zero is a valid colour component.

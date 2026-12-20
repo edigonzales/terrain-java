@@ -1,8 +1,11 @@
 package ch.so.agi.terrain.relief;
 
+import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
+import ch.so.agi.terrain.internal.Archaeology;
+import ch.so.agi.terrain.internal.Horizon;
 import ch.so.agi.terrain.internal.Operation;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import java.io.IOException;
@@ -13,12 +16,13 @@ import java.util.Objects;
 import java.util.stream.IntStream;
 
 /**
- * Numeric relief on north-up projected metre grids. A plain source selects band 0.
+ * Relief on north-up projected metre grids. A plain source selects band 0.
  * Supply heights in metres after scale and offset. Keep the source open until return.
- * Windows limit output only. Missing support gives NaN in all bands.
- * Results are caller-owned Float64 values in row-major, pixel-interleaved order.
+ * Windows limit output only. Missing support gives NaN in numeric bands.
+ * Results are caller-owned and pixel-interleaved in row-major order. Numeric results use Float64.
+ * Simple Red Relief uses UInt8 RGBA with transparent black for missing support.
  * Writers create new tiled GeoTIFFs. Invalid settings cause IllegalArgumentException.
- * Azimuths point towards the light, clockwise from grid north in [0, 360) degrees.
+ * Azimuths point towards the light or preferred sky direction, clockwise from grid north in [0, 360) degrees.
  * Intensities range from 0 to 1 and exclude cast shadows.
  * Direction lists accept 1 to 65535 distinct azimuths. A stack must also fit a
  * default Float64 tile (at most 4095 bands before compression).
@@ -536,5 +540,750 @@ public final class Relief {
     public static void writeSlrm(ElevationBand dem, Window window,
             double radiusMetres, Shape shape, Path target) throws IOException {
         Operation.slrm(radiusMetres, shape).write(dem, window, target);
+    }
+
+    /** Default preferred sky direction in degrees clockwise from grid north. */
+    public static final double ASVF_AZIMUTH = 315;
+    /** Broad anisotropic weighting. */
+    public static final int ANISOTROPY_LEVEL = 1;
+    /** Default square SLRM radius in metres for Simple Red Relief. */
+    public static final double RED_RELIEF_RADIUS = 20;
+
+    /**
+     * Horizon search along evenly spaced directions from grid north.
+     * Sample every third of the shorter cell side, keeping distinct cell centres within the radius.
+     * Every direction must contain a sample. Missing samples invalidate the result.
+     * @param directions integer count from 3 to 65535
+     * @param noise start at 0, 10, 20 or 40 percent of the radius for levels 0 through 3,
+     *              rounded to the nearest short cell side (ties to even), at least one step
+     * @param zFactor finite positive multiplier of height differences
+     */
+    public record SkyViewOptions(int directions, int noise, double zFactor) {
+        /** Sixteen directions, no noise reduction, true heights. */
+        public static final SkyViewOptions DEFAULT = new SkyViewOptions(16, 0, 1);
+
+        /** Validate the horizon settings. */
+        public SkyViewOptions {
+            if (directions < 3 || directions > 65535) {
+                throw new IllegalArgumentException("Expected 3 to 65535 horizon directions");
+            }
+            if (noise < 0 || noise > 3) throw new IllegalArgumentException("Noise level must be 0 to 3");
+            Operation.requirePositive(zFactor, "Z factor");
+        }
+    }
+
+    /** VAT uses 16 directions, central differences and light from 315 degrees.
+     * Radius multiples refer to the longer cell side. */
+    public enum VatPreset {
+        /** Sun elevation 35 degrees, radius 10, noise 0. */
+        GENERAL(100),
+        /** Sun elevation 15 degrees, radius 20, noise 3. */
+        FLAT(0),
+        /** Equal shares of general and flat. */
+        COMBINED(50);
+
+        private final int percent;
+
+        VatPreset(int percent) {
+            this.percent = percent;
+        }
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1], default sky settings.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples svf(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return svf(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1], default sky settings.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSvf(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeSvf(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1], default sky settings.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples svf(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return svf(dem, window, radiusMetres, SkyViewOptions.DEFAULT);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1], default sky settings.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSvf(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeSvf(dem, window, radiusMetres, SkyViewOptions.DEFAULT, target);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples svf(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
+        return svf(new ElevationBand(dem, 0), window, radiusMetres, options);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSvf(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        writeSvf(new ElevationBand(dem, 0), window, radiusMetres, options, target);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples svf(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
+        return Horizon.svf(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+                .compute(dem, window);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSvf(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        Horizon.svf(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1], defaults with 315 degrees and level 1.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples asvf(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return asvf(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1], defaults with 315 degrees and level 1.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAsvf(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeAsvf(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1], defaults with 315 degrees and level 1.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples asvf(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return asvf(dem, window, radiusMetres,
+                SkyViewOptions.DEFAULT, ASVF_AZIMUTH, ANISOTROPY_LEVEL);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1], defaults with 315 degrees and level 1.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAsvf(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeAsvf(dem, window, radiusMetres,
+                SkyViewOptions.DEFAULT, ASVF_AZIMUTH, ANISOTROPY_LEVEL, target);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param azimuth preferred bearing in degrees clockwise from north in [0, 360)
+     * @param anisotropyLevel 1 for broad weighting or 2 for stronger concentration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples asvf(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel) throws IOException {
+        return asvf(new ElevationBand(dem, 0), window, radiusMetres, options, azimuth, anisotropyLevel);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param azimuth preferred bearing in degrees clockwise from north in [0, 360)
+     * @param anisotropyLevel 1 for broad weighting or 2 for stronger concentration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAsvf(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel, Path target) throws IOException {
+        writeAsvf(new ElevationBand(dem, 0), window, radiusMetres, options, azimuth, anisotropyLevel, target);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param azimuth preferred bearing in degrees clockwise from north in [0, 360)
+     * @param anisotropyLevel 1 for broad weighting or 2 for stronger concentration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples asvf(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel) throws IOException {
+        return Horizon.asvf(RasterGrid.from(dem.source().metadata()), radiusMetres, options, azimuth, anisotropyLevel)
+                .compute(dem, window);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param azimuth preferred bearing in degrees clockwise from north in [0, 360)
+     * @param anisotropyLevel 1 for broad weighting or 2 for stronger concentration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAsvf(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel, Path target) throws IOException {
+        Horizon.asvf(RasterGrid.from(dem.source().metadata()), radiusMetres, options, azimuth, anisotropyLevel)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation, default sky settings.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples positiveOpenness(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return positiveOpenness(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation, default sky settings.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writePositiveOpenness(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writePositiveOpenness(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation, default sky settings.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples positiveOpenness(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return positiveOpenness(dem, window, radiusMetres, SkyViewOptions.DEFAULT);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation, default sky settings.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writePositiveOpenness(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writePositiveOpenness(dem, window, radiusMetres, SkyViewOptions.DEFAULT, target);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples positiveOpenness(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
+        return positiveOpenness(new ElevationBand(dem, 0), window, radiusMetres, options);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writePositiveOpenness(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        writePositiveOpenness(new ElevationBand(dem, 0), window, radiusMetres, options, target);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples positiveOpenness(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
+        return Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, false)
+                .compute(dem, window);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writePositiveOpenness(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, false)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees, default sky settings.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples negativeOpenness(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return negativeOpenness(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees, default sky settings.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeNegativeOpenness(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeNegativeOpenness(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees, default sky settings.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples negativeOpenness(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return negativeOpenness(dem, window, radiusMetres, SkyViewOptions.DEFAULT);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees, default sky settings.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeNegativeOpenness(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeNegativeOpenness(dem, window, radiusMetres, SkyViewOptions.DEFAULT, target);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples negativeOpenness(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
+        return negativeOpenness(new ElevationBand(dem, 0), window, radiusMetres, options);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeNegativeOpenness(RasterSource dem, Window window,
+            double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        writeNegativeOpenness(new ElevationBand(dem, 0), window, radiusMetres, options, target);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples negativeOpenness(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
+        return Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, true)
+                .compute(dem, window);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeNegativeOpenness(ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, true)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1], equal shares of general and flat.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples vat(RasterSource dem, Window window) throws IOException {
+        return vat(new ElevationBand(dem, 0), window);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1], equal shares of general and flat.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(RasterSource dem, Window window, Path target) throws IOException {
+        writeVat(new ElevationBand(dem, 0), window, target);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1], equal shares of general and flat.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples vat(ElevationBand dem, Window window) throws IOException {
+        return vat(dem, window, VatPreset.COMBINED);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1], equal shares of general and flat.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(ElevationBand dem, Window window, Path target) throws IOException {
+        writeVat(dem, window, VatPreset.COMBINED, target);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param preset lighting, horizon and stretch preset
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples vat(RasterSource dem, Window window,
+            VatPreset preset) throws IOException {
+        return vat(new ElevationBand(dem, 0), window, preset);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param preset lighting, horizon and stretch preset
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(RasterSource dem, Window window,
+            VatPreset preset, Path target) throws IOException {
+        writeVat(new ElevationBand(dem, 0), window, preset, target);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param preset lighting, horizon and stretch preset
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples vat(ElevationBand dem, Window window,
+            VatPreset preset) throws IOException {
+        return vat(dem, window, preset.percent);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param preset lighting, horizon and stretch preset
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(ElevationBand dem, Window window,
+            VatPreset preset, Path target) throws IOException {
+        writeVat(dem, window, preset.percent, target);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param generalOpacityPercent integer share of general from 0 to 100, with flat supplying the rest
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples vat(RasterSource dem, Window window,
+            int generalOpacityPercent) throws IOException {
+        return vat(new ElevationBand(dem, 0), window, generalOpacityPercent);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param generalOpacityPercent integer share of general from 0 to 100, with flat supplying the rest
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(RasterSource dem, Window window,
+            int generalOpacityPercent, Path target) throws IOException {
+        writeVat(new ElevationBand(dem, 0), window, generalOpacityPercent, target);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param generalOpacityPercent integer share of general from 0 to 100, with flat supplying the rest
+     * @return one Float64 value per cell
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples vat(ElevationBand dem, Window window,
+            int generalOpacityPercent) throws IOException {
+        return Archaeology.vat(RasterGrid.from(dem.source().metadata()), generalOpacityPercent)
+                .compute(dem, window);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param generalOpacityPercent integer share of general from 0 to 100, with flat supplying the rest
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(ElevationBand dem, Window window,
+            int generalOpacityPercent, Path target) throws IOException {
+        Archaeology.vat(RasterGrid.from(dem.source().metadata()), generalOpacityPercent)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope, 20 m radius.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @return pixel-interleaved UInt8 RGBA, transparent for missing data
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples simpleRedRelief(RasterSource dem, Window window) throws IOException {
+        return simpleRedRelief(new ElevationBand(dem, 0), window);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope, 20 m radius.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSimpleRedRelief(RasterSource dem, Window window, Path target) throws IOException {
+        writeSimpleRedRelief(new ElevationBand(dem, 0), window, target);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope, 20 m radius.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @return pixel-interleaved UInt8 RGBA, transparent for missing data
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples simpleRedRelief(ElevationBand dem, Window window) throws IOException {
+        return simpleRedRelief(dem, window, RED_RELIEF_RADIUS);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope, 20 m radius.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSimpleRedRelief(ElevationBand dem, Window window, Path target) throws IOException {
+        writeSimpleRedRelief(dem, window, RED_RELIEF_RADIUS, target);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return pixel-interleaved UInt8 RGBA, transparent for missing data
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples simpleRedRelief(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return simpleRedRelief(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope.
+     * @param dem open elevation source, band 0
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSimpleRedRelief(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeSimpleRedRelief(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @return pixel-interleaved UInt8 RGBA, transparent for missing data
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples simpleRedRelief(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return Archaeology.simpleRedRelief(RasterGrid.from(dem.source().metadata()), radiusMetres)
+                .compute(dem, window);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSimpleRedRelief(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        Archaeology.simpleRedRelief(RasterGrid.from(dem.source().metadata()), radiusMetres)
+                .write(dem, window, target);
     }
 }

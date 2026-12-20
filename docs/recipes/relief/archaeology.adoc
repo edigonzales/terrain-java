@@ -1,0 +1,150 @@
+[[recipe-archaeology]]
+=== Horizons and earthworks
+
+Run the example once from the repository root with fresh output paths.
+It reads the same <<recipe-local-terrain,Solothurn crop>> (©swisstopo)
+and creates a rectangular bank with a ditch and a gate to the south.
+The bank rises 4 m above a level surface and the ditch drops 3 m below it.
+The synthetic grid has 145 × 121 cells at 1 m spacing.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/relief-examples examples/relief/Archaeology.java
+java -cp 'build/relief-examples:build/install/terrain/lib/*' Archaeology
+terrain=build/install/terrain/bin/terrain
+dem=examples/fixtures/solothurn.tif
+wall=build/earthwork.tif
+----
+
+The snippets use the open source `dem` and its full `window`, with `dir`
+pointing at `build/`. The CLI writes separate files. All coordinates below
+are zero-based pixel indices. Grey margins outside the maps indicate missing support.
+
+[[recipe-svf]]
+==== How far away is the obstruction?
+
+Compare the <<sky-view,sky-view factor>> at two radii in Solothurn.
+The same 16 directions are sampled at both distances.
+
+[source,java]
+----
+include::../../../examples/relief/Archaeology.java[tag=svf,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief svf "$dem" build/sky5-cli.tif --radius 5
+$terrain relief svf "$dem" build/sky10-cli.tif --radius 10
+----
+
+.A larger search radius reveals more distant obstructions. Both scales span 0 to 1.
+image::relief/sky.png[Sky-view factor in Solothurn at five and ten metres,width=100%]
+
+At (171, 204) the factor drops from 0.974313 to 0.674885. At (145, 121)
+it stays at 0.653372. The additional samples there leave the horizon unchanged.
+
+[[recipe-asvf]]
+==== Which side of the bank blocks the sky?
+
+Use the synthetic earthwork for both <<sky-view,anisotropic sky-view>>
+images. Give the east and west bearings stronger weights in turn.
+
+[source,java]
+----
+include::../../../examples/relief/Archaeology.java[tag=asvf,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief asvf "$wall" build/east-cli.tif --radius 12 --azimuth 90 --anisotropy-level 2
+$terrain relief asvf "$wall" build/west-cli.tif --radius 12 --azimuth 270 --anisotropy-level 2
+----
+
+.The darker side switches when the preferred bearing turns through 180°.
+image::relief/asvf.png[Sky obstruction on opposite sides of the bank with a twelve metre radius,width=100%]
+
+At (103, 60) the crest lies to the east. The east-weighted factor is
+0.465772 and the west-weighted factor is 0.918197. At (109, 60) the two values swap.
+
+[[recipe-openness]]
+==== Separate the crest from the ditch
+
+Compare <<openness,positive and negative openness>> for the same earthwork.
+A horizontal plane gives 90° in both images.
+
+[source,java]
+----
+include::../../../examples/relief/Archaeology.java[tag=openness,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief positive-openness "$wall" build/positive-cli.tif --radius 12
+$terrain relief negative-openness "$wall" build/negative-cli.tif --radius 12
+----
+
+.The shared scale has a neutral midpoint at 90°. Warm colours mark larger angles.
+image::relief/openness.png[Positive openness highlights the crest and negative openness highlights the ditch,width=100%]
+
+The crest at (106, 60) gives 103.142° positive and 55.493° negative.
+The ditch at (114, 60) gives 55.493° positive and 101.259° negative.
+
+[[recipe-vat]]
+==== Choose a VAT preset
+
+Start with the default <<vat,combined VAT>> in Solothurn. Compare the
+two contributing images and inspect the components of `general`.
+Reuse `sky5.tif` from <<recipe-svf,the first example>>.
+
+[source,java]
+----
+include::../../../examples/relief/Archaeology.java[tag=vat,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief vat "$dem" build/combined-cli.tif
+$terrain relief vat "$dem" build/general-cli.tif --preset general
+$terrain relief vat "$dem" build/flat-cli.tif --preset flat
+$terrain morphometry slope "$dem" build/inclination-cli.tif
+$terrain relief hillshade "$dem" build/light-cli.tif
+$terrain relief positive-openness "$dem" build/open5-cli.tif --radius 5
+----
+
+.Combined VAT averages the two images to its right. Black is a valid intensity of zero.
+image::relief/vat.png[Combined VAT and the general and flat terrain presets on a common scale,width=100%]
+
+.The four general inputs shown over their preset ranges before slope inversion.
+image::relief/components.png[Hillshade and slope above positive openness and sky-view factor,width=100%]
+
+At (145, 121) the slope is 51.72°, hillshade 0.111236, positive openness
+83.142° and SVF 0.653372. The slope exceeds both presets' upper thresholds.
+The general value is 0.046122 and flat gives zero. Their mean is 0.023061.
+Across the common interior, 4,088 cells reach black in `flat`, compared
+with 987 in `general`. For this steep site the general preset retains
+more detail in the shadows.
+
+[[recipe-red]]
+==== Change the scale of Simple Red Relief
+
+Compare the <<simple-red-relief,colour rendering>> at 20 and 12 m.
+Use the common interior of the Solothurn crop. The larger radius
+requires 40 cells of input on each side.
+
+[source,java]
+----
+include::../../../examples/relief/Archaeology.java[tag=red,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief simple-red-relief "$dem" build/red20-cli.tif --window 40,40,210,162
+$terrain relief simple-red-relief "$dem" build/red12-cli.tif --window 40,40,210,162 --radius 12
+----
+
+.The same slopes in red, with local height measured over two different neighbourhoods.
+image::relief/red.png[Unstretched RGB results for two square local relief radii,width=100%]
+
+At output (105, 81), source (145, 121), the RGBA bytes are (164, 35, 0, 255)
+at 20 m and (154, 33, 0, 255) at 12 m. The green and red channels change
+as the local mean changes. The blue channel stays zero on this steep slope.

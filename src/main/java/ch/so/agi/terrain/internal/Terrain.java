@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
@@ -25,6 +26,7 @@ final class Terrain {
     private final Operation op;
     private final int padX;
     private final int padY;
+    private final Operation.Padding margin;
     private final RasterSource dem;
     private final RasterMetadata metadata;
     private final RasterGrid grid;
@@ -45,6 +47,7 @@ final class Terrain {
         padX = padding(op.radius, grid.reference().stepX());
         padY = padding(op.radius, -grid.reference().stepY());
         if (padX == 0 && padY == 0) throw new IllegalArgumentException("Radius includes no neighbour");
+        margin = op.padding == null ? new Operation.Padding(padX, padY, padX, padY) : op.padding;
         var band = metadata.bands().get(bandIndex);
         // TIFF can declare RGB and alpha even when per-band colour roles are absent.
         if (metadata.photometricInterpretation() == 2 && bandIndex < 3
@@ -85,7 +88,7 @@ final class Terrain {
     }
 
     // Zero is reserved for the fixed neighbourhood. Check the boundary in source units.
-    private static int padding(double radius, double step) {
+    static int padding(double radius, double step) {
         if (radius == 0) return 1;
         int cells = (int) (radius / step);
         if (cells * step > radius) return cells - 1;
@@ -110,6 +113,11 @@ final class Terrain {
         var output = RasterGrid.of(window.width(), window.height(),
                 grid.edgeX(window.column()), grid.edgeY(window.row()),
                 grid.reference().stepX(), grid.reference().stepY(), keys);
+        if (op.type == SampleType.UInt8) {
+            return new RasterMetadata(output.width(), output.height(), op.type, 2,
+                    RasterMetadata.Alpha.UNASSOCIATED, keys, metadata.rasterType(), Optional.of(output.reference()),
+                    OptionalDouble.empty(), op.bands);
+        }
         return RasterMetadata.numeric(output, SampleType.Float64, OptionalDouble.of(Double.NaN), op.bands);
     }
 
@@ -117,20 +125,19 @@ final class Terrain {
         int bands = op.bands.size();
         long pixels = (long) window.width() * window.height();
         if (pixels > (Integer.MAX_VALUE - 8) / bands) throw new IllegalArgumentException("Output window too large");
-        var result = new RasterSamples(SampleType.Float64, Math.multiplyExact((int) pixels, bands));
-        double[] out = result.doubles();
-        Arrays.fill(out, Double.NaN);
+        var result = new RasterSamples(op.type, Math.multiplyExact((int) pixels, bands));
+        if (op.type == SampleType.Float64) Arrays.fill(result.doubles(), Double.NaN);
         boolean extend = op.edges == Edges.EXTRAPOLATE;
         if (extend && (grid.width() < 2 || grid.height() < 2)) return result;
-        int x0 = extend ? window.column() : Math.max(window.column(), padX);
-        int y0 = extend ? window.row() : Math.max(window.row(), padY);
-        int x1 = extend ? window.right() : Math.min(window.right(), grid.width() - padX);
-        int y1 = extend ? window.bottom() : Math.min(window.bottom(), grid.height() - padY);
+        int x0 = extend ? window.column() : Math.max(window.column(), margin.left());
+        int y0 = extend ? window.row() : Math.max(window.row(), margin.top());
+        int x1 = extend ? window.right() : Math.min(window.right(), grid.width() - margin.right());
+        int y1 = extend ? window.bottom() : Math.min(window.bottom(), grid.height() - margin.bottom());
         if (x1 <= x0 || y1 <= y0) return result;
-        int left = Math.max(0, x0 - padX);
-        int top = Math.max(0, y0 - padY);
-        int right = x1 == grid.width() ? x1 : x1 + padX;
-        int bottom = y1 == grid.height() ? y1 : y1 + padY;
+        int left = Math.max(0, x0 - margin.left());
+        int top = Math.max(0, y0 - margin.top());
+        int right = x1 == grid.width() ? x1 : x1 + margin.right();
+        int bottom = y1 == grid.height() ? y1 : y1 + margin.bottom();
         var tile = new Tile(left, top, right - left, bottom - top);
         for (int y = y0; y < y1; y++) {
             int index = ((y - window.row()) * window.width() + x0 - window.column()) * bands;
@@ -138,7 +145,7 @@ final class Terrain {
                 tile.x = x - left;
                 tile.y = y - top;
                 double centre = tile.at(0, 0);
-                if (!Double.isNaN(centre)) op.cell.compute(tile, centre, out, index);
+                if (!Double.isNaN(centre)) op.cell.compute(tile, centre, result, index);
             }
         }
         return result;

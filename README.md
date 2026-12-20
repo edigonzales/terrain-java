@@ -2,8 +2,8 @@
 
 Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
 Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
-Für Reliefdarstellungen stehen Schummerungen aus einer oder mehreren
-Richtungen und das lokale Reliefmodell (SLRM) zur Verfügung.
+Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
+Sky-View Factor, Openness, VAT und Simple Red Relief.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
@@ -138,10 +138,11 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 - Höhen nach Anwendung von Band-Scale und -Offset müssen in Metern vorliegen.
   Fehlt die Bandeinheit, nehmen API und CLI Meter an. Die CLI meldet dies
   auf stderr. NoData und interne Masken gelten vor der Skalierung.
-- Fehlende benötigte Nachbarn ergeben NaN. Bei Neigung, Exposition,
+- Fehlende benötigte Nachbarn ergeben bei numerischen Ergebnissen NaN. Bei Neigung, Exposition,
   Normalen und allen drei Schummerungen setzt `--compute-edges` das
   Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
-- Die Ausgabe enthält Float64-Werte mit NaN als NoData. Das horizontale
+- Numerische Ausgaben enthalten Float64-Werte mit NaN als NoData.
+  Simple Red Relief liefert UInt8-RGBA mit transparenten Lücken. Das horizontale
   CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
 
 ## Verfahren und Optionen
@@ -178,5 +179,28 @@ SLRM zieht das lokale Mittel einschliesslich der Mitte von der Höhe ab.
 `--radius` in Metern ist erforderlich, `--shape` ist standardmässig
 `square`. Die [Reliefrezepte](docs/recipes/relief/relief.adoc) zeigen
 alle vier Verfahren mit Java und CLI.
+
+### Horizont und archäologische Reliefdarstellungen
+
+```sh
+terrain relief svf dem.tif sky.tif --radius 5
+terrain relief asvf dem.tif east.tif --radius 12 --azimuth 90 --anisotropy-level 2
+terrain relief positive-openness dem.tif positive.tif --radius 10
+terrain relief negative-openness dem.tif negative.tif --radius 10
+terrain relief vat dem.tif vat.tif --preset combined --general-opacity 50
+terrain relief simple-red-relief dem.tif red.tif --radius 20
+```
+
+Die vier Horizontverfahren benötigen einen Radius in Metern. Sie verwenden
+standardmässig 16 Richtungen, Rauschstufe 0 und Überhöhung 1. SVF und ASVF
+liefern Werte von 0 bis 1, Openness Winkel in Grad. Alle benötigten Zellen
+müssen gültig sein. `--compute-edges` ist hier und bei den beiden Rezepten
+ausgeschlossen.
+
+VAT mischt standardmässig `general` und `flat` zu gleichen Teilen.
+Simple Red Relief kombiniert Neigung und SLRM mit 20 m Radius.
+Die [Referenz](docs/relief/archaeology.adoc) beschreibt alle Parameter
+und festen Werte. Die [Beispiele](docs/recipes/relief/archaeology.adoc)
+zeigen die Ergebnisse am synthetischen Wall und in Solothurn.
 
 Der [Etappenplan](docs/roadmap.md) beschreibt den weiteren Ausbau.

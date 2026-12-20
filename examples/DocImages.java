@@ -19,6 +19,7 @@ public final class DocImages {
     private static final int WIDTH = 580, HEIGHT = 484, TOP = 70;
     private static final Set<String> generated = new HashSet<>();
 
+    private static final int[] GREY = {0x000000, 0xffffff};
     private static final int[] SIGNED = {0x135878, 0x54a7bc, 0xf5f3e9, 0xe49253, 0x892d40};
     private static final int[] COMPASS = {0x433880, 0x008b9f, 0xe9cb58, 0xcd524d, 0x433880};
 
@@ -51,6 +52,21 @@ public final class DocImages {
                     new Panel("weighted", "East 25% · West 75%", 0, 1));
             figure(dir, "relief/slrm", 2, new Panel("local5", "SLRM · 5 m radius (m)", -2, 2),
                     new Panel("local10", "SLRM · 10 m radius (m)", -2, 2));
+
+            Archaeology.run(dir);
+            figure(dir, "relief/sky", 2, new Panel("sky5", "SVF · 5 m", 0, 1),
+                    new Panel("sky10", "SVF · 10 m", 0, 1));
+            figure(dir, "relief/asvf", 4, new Panel("east", "ASVF · east", 0, 1),
+                    new Panel("west", "ASVF · west", 0, 1));
+            figure(dir, "relief/openness", 4, new Panel("positive", "Positive openness (°)", 50, 130, 0, SIGNED),
+                    new Panel("negative", "Negative openness (°)", 50, 130, 0, SIGNED));
+            figure(dir, "relief/vat", 2, new Panel("combined", "Combined", 0, 1, 0, GREY),
+                    new Panel("general", "General", 0, 1, 0, GREY), new Panel("flat", "Flat", 0, 1, 0, GREY));
+            figure(dir, "relief/components", 2, new Panel("light", "Hillshade", 0, 1, 0, GREY),
+                    new Panel("inclination", "Slope (°)", 0, 50), new Panel("open5", "Positive openness (°)", 68, 93),
+                    new Panel("sky5", "SVF", 0.7, 1));
+            figure(dir, "relief/red", 2, new Panel("red20", "Simple Red Relief · 20 m", 0, 1),
+                    new Panel("red12", "Simple Red Relief · 12 m", 0, 1));
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);
@@ -76,17 +92,24 @@ public final class DocImages {
         }
     }
 
-    private static void figure(Path dir, String name, int scale, Panel left, Panel right) throws IOException {
+    private static void figure(Path dir, String name, int scale, Panel... panels) throws IOException {
         boolean markHill = name.equals("morphometry/slope");
-        var image = new BufferedImage(1256, 684, BufferedImage.TYPE_INT_RGB);
+        int columns = panels.length == 3 ? 3 : 2;
+        var image = new BufferedImage(32 + 612 * columns, panels.length == 4 ? 1344 : 684, BufferedImage.TYPE_INT_RGB);
         var g = image.createGraphics();
         try {
             g.setColor(Color.WHITE);
             g.fillRect(0, 0, image.getWidth(), image.getHeight());
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            panel(dir, scale, g, 32, left, markHill);
-            panel(dir, scale, g, 644, right, markHill);
-            if (!markHill && !name.equals("relief/hillshade")) label(g, "©swisstopo", 1120, 673, 18, false);
+            for (int i = 0; i < panels.length; i++) {
+                int row = i / columns;
+                g.translate(0, row * 660);
+                panel(dir, scale, g, 32 + i % columns * 612, panels[i], markHill);
+                g.translate(0, -row * 660);
+            }
+            boolean synthetic = markHill || name.equals("relief/hillshade") || name.equals("relief/asvf")
+                    || name.equals("relief/openness");
+            if (!synthetic) label(g, "©swisstopo", image.getWidth() - 136, image.getHeight() - 11, 18, false);
         } finally {
             g.dispose();
         }
@@ -103,6 +126,22 @@ public final class DocImages {
         int columns = WIDTH / scale;
         double[] values;
         try (var reader = RasterReader.open(dir.resolve(panel.file + ".tif"))) {
+            if (reader.metadata().photometricInterpretation() == 2) {
+                int w = reader.metadata().width(), h = reader.metadata().height();
+                var data = reader.readBands(0, 0, w, h);
+                label(g, panel.title, left, 45, 32, true);
+                var rgb = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+                for (int i = 0; i < w * h; i++) {
+                    int j = 4 * i;
+                    int pixel = data.value(j + 3) == 0 ? NODATA.getRGB()
+                            : (int) data.value(j) << 16 | (int) data.value(j + 1) << 8 | (int) data.value(j + 2);
+                    rgb.setRGB(i % w, i / w, pixel);
+                }
+                g.drawImage(rgb, left, TOP, WIDTH, h * WIDTH / w, null);
+                label(g, "Red indicates steep slopes.", left, 576, 24, true);
+                label(g, "Cyan lows and pale highs show local relief.", left, 616, 24, false);
+                return;
+            }
             values = reader.readBand(panel.band, 0, 0, columns, HEIGHT / scale).doubles();
         }
         label(g, panel.title, left, 45, 32, true);
@@ -124,7 +163,8 @@ public final class DocImages {
         }
         for (int i = 0; i <= 4; i++) {
             double value = panel.min + i * range / 4;
-            String tick = value == (int) value ? Integer.toString((int) value) : Double.toString(value);
+            String tick = java.math.BigDecimal.valueOf(value).setScale(3, java.math.RoundingMode.HALF_UP)
+                    .stripTrailingZeros().toPlainString();
             g.setFont(new Font("SansSerif", Font.PLAIN, 24));
             int width = g.getFontMetrics().stringWidth(tick);
             int x = Math.clamp(i * WIDTH / 4 - width / 2, 0, WIDTH - width);

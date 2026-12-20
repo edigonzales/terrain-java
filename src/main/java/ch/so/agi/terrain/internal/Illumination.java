@@ -10,7 +10,7 @@ import java.util.List;
 
 /** Fixed light vectors shared by all pixels and tiles of one shading request. */
 record Illumination(List<BandMetadata> output, Sun[] lights, double[] weights, double total) {
-    private record Sun(double east, double north, double up) {
+    record Sun(double east, double north, double up) {
         static Sun at(double azimuth, double elevation) {
             if (!(azimuth >= 0 && azimuth < 360)) {
                 throw new IllegalArgumentException("Sun azimuth must be in [0, 360)");

@@ -3,6 +3,7 @@ package ch.so.agi.terrain.internal;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterMetadata.BandMetadata;
 import ch.so.agi.raster.RasterSamples;
+import ch.so.agi.raster.SampleType;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
 import java.io.IOException;
@@ -19,8 +20,18 @@ public final class Operation {
     final Edges edges;
     final double radius;
     final Cell cell;
+    final SampleType type;
+    final Padding padding;
+
+    record Padding(int left, int top, int right, int bottom) {}
 
     private Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell) {
+        this(bands, edges, radius, null, SampleType.Float64, cell);
+    }
+
+    Operation(List<BandMetadata> bands, Edges edges, double radius, Padding padding, SampleType type, Cell cell) {
+        this.padding = padding;
+        this.type = type;
         this.bands = bands;
         this.edges = edges;
         this.radius = radius;
@@ -43,8 +54,8 @@ public final class Operation {
 
     @FunctionalInterface
     interface Cell {
-        // The output is already NaN. Only write complete results.
-        void compute(Terrain.Tile tile, double centre, double[] out, int index);
+        // The output starts as NaN or transparent black. Only write complete results.
+        void compute(Terrain.Tile tile, double centre, RasterSamples out, int index);
     }
 
     static List<BandMetadata> bands(String unit, String... names) {
@@ -55,6 +66,24 @@ public final class Operation {
     static double finite(double value) {
         if (!Double.isFinite(value)) throw new IllegalArgumentException("Terrain calculation overflow");
         return value;
+    }
+
+    record Gradient(double east, double north) {
+        static Gradient central(double e, double w, double n, double s, double dx, double dy) {
+            return new Gradient((e - w) / (2 * dx), (n - s) / (2 * dy));
+        }
+
+        static Gradient at(Terrain.Tile tile) {
+            return central(tile.at(1, 0), tile.at(-1, 0), tile.at(0, -1), tile.at(0, 1), tile.dx, tile.dy);
+        }
+
+        double magnitude() {
+            return Math.hypot(east, north);
+        }
+    }
+
+    static double slopeDegrees(double rise) {
+        return Math.toDegrees(Math.atan(finite(rise)));
     }
 
     private enum Derivative { SLOPE, ASPECT, NORMALS, PROFILE, PLAN }
@@ -116,7 +145,8 @@ public final class Operation {
         };
         boolean horn = options.method() == GradientMethod.HORN;
         boolean diagonals = horn || kind == Derivative.PROFILE || kind == Derivative.PLAN;
-        return new Operation(bands, options.edges(), 0, (tile, c, out, i) -> {
+        return new Operation(bands, options.edges(), 0, (tile, c, result, i) -> {
+            double[] out = result.doubles();
             double e = tile.at(1, 0), w = tile.at(-1, 0), n = tile.at(0, -1), s = tile.at(0, 1);
             if (Double.isNaN(e) || Double.isNaN(w) || Double.isNaN(n) || Double.isNaN(s)) return;
             double ne = 0, nw = 0, se = 0, sw = 0;
@@ -128,15 +158,18 @@ public final class Operation {
                 if (Double.isNaN(ne) || Double.isNaN(nw) || Double.isNaN(se) || Double.isNaN(sw)) return;
             }
             double dx = tile.dx, dy = tile.dy;
-            double p = horn ? ((ne - nw) + 2 * (e - w) + (se - sw)) / (8 * dx) : (e - w) / (2 * dx);
-            double q = horn ? ((nw - sw) + 2 * (n - s) + (ne - se)) / (8 * dy) : (n - s) / (2 * dy);
-            double g = finite(Math.hypot(p, q));
+            var gradient = horn
+                    ? new Gradient(((ne - nw) + 2 * (e - w) + (se - sw)) / (8 * dx),
+                                   ((nw - sw) + 2 * (n - s) + (ne - se)) / (8 * dy))
+                    : Gradient.central(e, w, n, s, dx, dy);
+            double p = gradient.east(), q = gradient.north();
+            double g = finite(gradient.magnitude());
             double f = options.zFactor();
             switch (kind) {
                 case SLOPE -> {
-                    double rise = finite(f * g);
+                    double rise = f * g;
                     out[i] = options.unit() == SlopeUnit.DEGREE
-                            ? Math.toDegrees(Math.atan(rise)) : finite(100 * rise);
+                            ? slopeDegrees(rise) : finite(100 * rise);
                 }
                 case ASPECT -> {
                     if (g == 0) return;
@@ -175,7 +208,8 @@ public final class Operation {
 
     public static Operation tri(TriMethod method) {
         Objects.requireNonNull(method);
-        return new Operation(bands("m", "tri"), Edges.STRICT, 0, (tile, centre, out, i) -> {
+        return new Operation(bands("m", "tri"), Edges.STRICT, 0, (tile, centre, result, i) -> {
+            double[] out = result.doubles();
             double sum = 0;
             for (int y = -1; y <= 1; y++) {
                 for (int x = -1; x <= 1; x++) {
@@ -189,7 +223,8 @@ public final class Operation {
     }
 
     public static Operation roughness() {
-        return new Operation(bands("m", "roughness"), Edges.STRICT, 0, (tile, centre, out, i) -> {
+        return new Operation(bands("m", "roughness"), Edges.STRICT, 0, (tile, centre, result, i) -> {
+            double[] out = result.doubles();
             double max = 0;
             for (int y = -1; y <= 1; y++) {
                 for (int x = -1; x <= 1; x++) {
@@ -218,21 +253,24 @@ public final class Operation {
 
     private static Operation meanDifference(double radius, Shape shape, boolean includeCentre) {
         var bands = bands("m", includeCentre ? "slrm" : "tpi");
-        return new Operation(bands, Edges.STRICT, radius, (tile, centre, out, i) -> {
-            double sum = 0;
-            // The centre contributes zero to the sum and counts only for SLRM.
-            int count = includeCentre ? 1 : 0;
-            for (int y = -tile.ry; y <= tile.ry; y++) {
-                for (int x = -tile.rx; x <= tile.rx; x++) {
-                    if (x == 0 && y == 0) continue;
-                    if (shape == Shape.CIRCLE && Math.hypot(x * tile.dx, y * tile.dy) > radius) continue;
-                    double z = tile.at(x, y);
-                    if (Double.isNaN(z)) return;
-                    sum += centre - z;
-                    count++;
-                }
+        return new Operation(bands, Edges.STRICT, radius, (tile, centre, result, i) ->
+                result.doubles()[i] = difference(tile, centre, radius, shape, includeCentre));
+    }
+
+    static double difference(Terrain.Tile tile, double centre, double radius, Shape shape, boolean includeCentre) {
+        double sum = 0;
+        // The centre contributes zero to the sum and counts only for SLRM.
+        int count = includeCentre ? 1 : 0;
+        for (int y = -tile.ry; y <= tile.ry; y++) {
+            for (int x = -tile.rx; x <= tile.rx; x++) {
+                if (x == 0 && y == 0) continue;
+                if (shape == Shape.CIRCLE && Math.hypot(x * tile.dx, y * tile.dy) > radius) continue;
+                double z = tile.at(x, y);
+                if (Double.isNaN(z)) return Double.NaN;
+                sum += centre - z;
+                count++;
             }
-            out[i] = finite(sum / count);
-        });
+        }
+        return finite(sum / count);
     }
 }

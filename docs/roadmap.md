@@ -1,9 +1,9 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1 und T2.1 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1, T2.1 und T2.2 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen acht morphometrische und vier Reliefverfahren.
-Nächste Etappe ist [T2.2](#t22--archäologische-reliefdarstellungen).
+umfassen acht morphometrische und zehn Reliefverfahren.
+Nächste Etappe ist [T2.3](#t23--ambient-occlusion).
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -40,7 +40,7 @@ für zusätzliche Klassen oder Module.
 | [T0](#t0--vom-höhenmodell-zur-hangneigung) | Java-Bibliothek, CLI und Hangneigung vom DEM bis zum GeoTIFF | B0 |
 | [T1](#t1--grundlegende-geländeanalyse) | Wählbare Gradienten, Exposition, Normalen, Krümmung, TRI, TPI mit Radius und Rauheit | T0 |
 | [T2.1](#t21--schummerung-und-lokales-relief) | Einzelschummerung, Richtungsstapel, gewichtetes Mittel und lokales Relief | T1 |
-| [T2.2](#t22--archäologische-reliefdarstellungen) | Sky-View Factor, Openness, VAT und Simple Red Relief | T2.1 |
+| [T2.2](#t22--archäologische-reliefdarstellungen) | SVF, ASVF, positive und negative Openness, VAT und Simple Red Relief | T2.1 |
 | [T2.3](#t23--ambient-occlusion) | Ambient Occlusion mit Raytracing und Horizontnäherung | T0 |
 | [T2.4](#t24--weitere-reliefverfahren) | Himmelsbeleuchtung, lokale Dominanz und Mehrskalenrelief | T2.1, T2.2 |
 | [T2.5](#t25--raster-integration-grosse-daten-und-distribution) | Grosse Daten, parallele Berechnung, COG und Migrationsabnahme | T0–T2.4 |
@@ -104,8 +104,8 @@ vom Vorgänger sind mit Ursache und Auswirkung zu dokumentieren.
 ### CLI und Migration
 
 Ein Aufruf hat die Form `terrain <Fachgebiet> <Verfahren> <Eingaben> <Ziel>`.
-Hangneigung, Schummerungen und SLRM sind verfügbar. VAT und Ambient
-Occlusion sind für T2.2 und T2.3 geplant.
+Hangneigung, Schummerungen, SLRM, Horizontgrössen, VAT und Simple Red Relief
+sind verfügbar. Ambient Occlusion ist für T2.3 geplant.
 
 | Bisher | Aufruf in Terrain Java |
 |---|---|
@@ -113,6 +113,7 @@ Occlusion sind für T2.2 und T2.3 geplant.
 | `rvt hillshade` | `terrain relief hillshade dem.tif hillshade.tif` |
 | `rvt multi-hillshade --directions 4` | `terrain relief multi-hillshade dem.tif four.tif --directions 4` |
 | `rvt slrm --radius-cells 20` bei 0,5 m Zellweite | `terrain relief slrm dem.tif local.tif --radius 10` |
+| `rvt svf --svf-radius-px 10` bei 0,5 m Zellweite | `terrain relief svf dem.tif sky.tif --radius 5` |
 | `rvt vat --terrain combined` | `terrain relief vat dem.tif vat.tif --preset combined` |
 | `occlusion exact` | `terrain relief ambient-occlusion dsm.tif ao.tif --method raytracing` |
 | `occlusion horizon` | `terrain relief ambient-occlusion dsm.tif ao.tif --method horizon` |
@@ -122,7 +123,7 @@ Occlusion sind für T2.2 und T2.3 geplant.
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T2.2 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T2.3 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -969,38 +970,299 @@ README, Javadoc, Hilfe, Handbuch, Etappenprotokoll und Roadmap abgleichen.
 
 ## T2.2 – Archäologische Reliefdarstellungen
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**[Umgesetzt und geprüft](implementation-log.md#t22--archäologische-reliefdarstellungen).**
+Vier Messgrössen beschreiben den
+Horizont einer Zelle. Zwei feste Rezepte machen feines Relief sichtbar.
+Alle sechs Verfahren liegen unter `Relief` und `terrain relief`. Für eigene
+Kombinationen bleiben Neigung, Schummerung, SLRM und die vier Messgrössen
+einzeln abrufbar. Ambient Occlusion folgt in T2.3, das Horizontprofil in T4.
+
+### 1. Bestand und fachliche Entscheidungen
+
+Geprüft an [terrainvis 1869a98](https://github.com/edigonzales/terrainvis/tree/1869a9892fa5512038cd0e3e4a2706c2f4a09359).
+`RvtCommands` setzt die Vorgaben in `RvtParameters`. `RvtDefaults`
+bestimmt Puffer und Presets. `RvtRenderer.renderTile` ruft
+`computeSkyView` bzw. `vatSingle` auf. Für den Vergleich die Float32-Werte
+vor `normalizeForByte` verwenden.
+
+| Bisher | Entscheidung für T2.2 |
+|---|---|
+| `--svf-radius-px 10`, `--svf-directions 16`, `--svf-noise 0` | Radius der Einzelverfahren in Metern angeben. 10 Pixel entsprechen bei 0,5 m Zellweite 5 m, bei 2 m Zellweite 20 m. Richtungszahl und Rauschstufe beibehalten. |
+| `--asvf-direction 315`, `--asvf-level 1` auch bei anderen Verfahren möglich | Nur ASVF akzeptiert beide Werte. Nord als 0° angeben. |
+| `-e` bleibt bei `computeSkyView` wirkungslos, verändert bei VAT nur Neigung und Schummerung | Überhöhung bei den vier Einzelverfahren auf die Höhendifferenz anwenden. Beide Rezepte verwenden durchgehend Faktor 1. |
+| Ganze Pixelschritte, Distanz zum Sollpunkt, Steigung −1000 bei fehlenden Proben | Feinere Abtastung wie in RVT-Py, Abstand zum getroffenen Zellzentrum, vollständige Stützung. Die [isolierte Zelle](#messungen-am-alten-rechenkern) ergibt NoData. |
+| `vat --terrain combined --general-opacity 50` | `--preset combined` und Anteil in Prozent. Steile Hänge wie in RVT-Py dunkler darstellen. Die deklarierte Deckkraft der Openness von 50 % einhalten. |
+
+### 2. Öffentliche Parameter
+
+`terrain relief <Verfahren> <DEM> <Ziel> [Optionen]` übernimmt Band und
+Ausschnitt wie in [T1](#bandwahl-und-randregeln), abgeglichen mit
+`RasterCli` in `raster-java@fa94f99`. Alle Zahlen müssen endlich sein.
+
+| Verfahren | Java / CLI | Bedeutung und gültige Werte | Vorgabe |
+|---|---|---|---|
+| Alle sechs | `ElevationBand` / `--band` | Höhenband ab 0 | 0 |
+| Alle sechs | `Window` / `--window` oder `--bounds` | `col,row,width,height` in Pixeln oder `west,south,east,north` in Quellkoordinaten. Nur Ausgabe begrenzen. | Java verlangt ein Fenster, CLI ganze Quelle |
+| `svf`, `asvf`, `positive-openness`, `negative-openness` | `radiusMetres` / `--radius` | Suchradius R in m > 0. Jede Richtung muss mindestens ein Zellzentrum erreichen. | Pflicht |
+| Dieselben vier | `directions` / `--directions` | Ganzzahl 3…65 535. Gleichmässig ab Nord verteilen. Mindestens drei Richtungen, damit die Stichprobe über eine Achse hinausgeht. | 16 |
+| Dieselben vier | `noise` / `--noise` | Stufen 0, 1, 2, 3 verschieben den Suchbeginn auf 0, 10, 20, 40 % des Radius, gerundet wie unten | 0 |
+| Dieselben vier | `zFactor` / `--z-factor` | Dimensionslose Überhöhung > 0 | 1 |
+| `asvf` | `azimuth` / `--azimuth` | Am stärksten gewichtete Blickrichtung, [0°, 360°), im Uhrzeigersinn ab Gitternord | 315° |
+| `asvf` | `anisotropyLevel` / `--anisotropy-level` | 1 für breite, 2 für stärkere Bündelung | 1 |
+| `vat` | `preset` / `--preset` | `general`, `flat` oder `combined` | `combined` |
+| `vat` | `generalOpacityPercent` / `--general-opacity` | Ganzzahlig 0…100 %, nur bei wirksamem `combined` | 50 % |
+| `simple-red-relief` | `radiusMetres` / `--radius` | Halbe Seitenlänge des SLRM-Quadrats in m > 0, mindestens ein Nachbar. Bestimmt den Massstab der herausgehobenen Strukturen. | 20 m |
+
+`--compute-edges` für alle sechs ablehnen. Eine lineare Fortsetzung der
+ersten Ableitung liefert keinen beobachteten Horizont und kein vollständiges
+SLRM. Auch fremde, doppelte und alte Optionen ablehnen. Bei VAT sind Methode,
+Radius, Licht und Streckung Bestandteil des gewählten Rezepts.
+
+### 3. Java und CLI
+
+[Relief](../src/main/java/ch/so/agi/terrain/relief/Relief.java) um `svf`,
+`asvf`, `positiveOpenness`, `negativeOpenness`, `vat` und `simpleRedRelief`
+mit zugehörigen `write…`-Methoden erweitern. Wie in T2.1 wahlweise
+`RasterSource` für Band 0 oder `ElevationBand` übergeben, dann `Window`,
+Verfahrensparameter und beim Schreiben zuletzt `Path`. Die Quelle bleibt
+beim Aufrufer. Im Speicher liefert jede Methode direkt `RasterSamples`.
+
+`SkyViewOptions(directions, noise, zFactor)` fasst die gemeinsamen
+Wahlparameter zusammen. Der Pflichtwert Radius bleibt sichtbar. Nur ASVF
+ergänzt Azimut und Stufe. `VatPreset` benennt die drei Varianten. Ein zusätzlicher
+Aufruf `vat(dem, window, generalOpacityPercent)` wählt implizit
+`COMBINED`. So kann Java keinen Anteil mit `FLAT` oder `GENERAL` verbinden.
+Vorgaben und Prüfungen zentral in Java halten.
+
+```java
+Relief.svf(dem, window, 5);
+Relief.vat(dem, window);
+Relief.simpleRedRelief(dem, window);
+
+var band = new ElevationBand(dem, 1);
+var options = new Relief.SkyViewOptions(32, 1, 1.5);
+Relief.asvf(band, window, 10, options, 90, 2);
+Relief.vat(band, window, Relief.VatPreset.FLAT);
+Relief.writeVat(band, window, 30, target);
+```
+
+```sh
+terrain relief svf dem.tif sky.tif --radius 5
+terrain relief asvf dem.tif east.tif --band 1 --radius 10 --directions 32 --noise 1 --z-factor 1.5 --azimuth 90 --anisotropy-level 2
+terrain relief vat dem.tif vat.tif
+terrain relief vat dem.tif mix.tif --band 1 --preset combined --general-opacity 30
+terrain relief simple-red-relief dem.tif red.tif --radius 12
+```
+
+### 4. Ein Horizont für vier Messgrössen
+
+1. Für Zellbreite `dx` und Zellhöhe `dy` in Metern sei `h = min(dx, dy)`.
+   Nutze `Relief.evenAzimuths(n)`. Ab `max(1, rint(R × Anteil / h)) × h`
+   in Schritten von `h / 3` bis R abtasten, R selbst einschliessen.
+   `rint` rundet halbe Werte zur geraden Ganzzahl. Die Rauschstufe
+   bestimmt den ersten Abtastpunkt. Sie glättet keine Höhen.
+2. Für Azimut `a` und Entfernung `t` die Offsets
+   `(rint(t sin(a) / dx), rint(−t cos(a) / dy))` bilden. Je Richtung
+   jedes Zentrum einmal verwenden. Nur tatsächliche Abstände
+   `0 < d = hypot(Δcol × dx, Δrow × dy) ≤ R` zulassen. RVT-Py kann durch
+   Runden weiter reichen, etwa auf der Diagonale bei R = 1 Zelle.
+   Bleibt eine Richtung geometrisch leer, Radius und Zellweiten im Fehler
+   nennen. Ein kleines Ausgabefenster ist weiterhin zulässig. Vor der
+   Allokation wird die maximale Probenzahl mit 48 Byte je Probe gegen
+   den kleineren Wert aus halbem JVM-Heap und knapp 2 GiB geprüft.
+3. Für jede Richtung den grössten Winkel
+   `θ = max atan2(zFactor × (Nachbar − Mitte), d)` bestimmen. Für negative
+   Openness das Vorzeichen der Höhendifferenz wechseln. Negative Winkel
+   bis zur Berechnung der jeweiligen Grösse erhalten.
+4. Fehlt die Mitte oder auch nur eine benötigte Probe am echten Quellrand
+   oder in einer Datenlücke, bleibt die Zelle ungültig. Ein Loch abseits
+   der Strahlen bleibt ohne Wirkung. Niemals fehlende Richtungen als
+   freien Himmel zählen oder die Gewichte auf übrige Richtungen umlegen.
+
+| Ausgabe | Auswertung über alle Richtungen | Einheit und Bereich |
 |---|---|---|
-| SVF und Openness | Radius in m, Anzahl Richtungen, Rauschstufe 0–3 | Radius erforderlich, 16 Richtungen, Stufe 0. Altfall 10 Pixel bei bekannter Auflösung prüfen. |
-| ASVF | Zusätzlich Vorzugsrichtung [0°, 360°) und Anisotropiestufe 1 oder 2 | 315° und Stufe 1 |
-| VAT | `--preset general`, `flat` oder `combined`, Anteil `general` in Prozent | `combined`, 50 %. Anteil 0–100 nur für `combined`. |
-| Simple Red Relief | Einzelkomponenten separat berechenbar | Rezept und feste Werte vor Übernahme belegen. |
+| `svf` | Mittel von `s = 1 − sin(max(θ, 0))` | `1`, 0…1 |
+| `asvf` | `Σ(w × s) / Σw` mit `w = m + (1−m) × cos((a−azimuth)/2)^p`. Stufe 1 verwendet `m = 0.4, p = 4`, Stufe 2 `m = 0.1, p = 8`. | `1`, 0…1 |
+| `positive-openness` | `90° − degrees(mean(θ))` | Grad, 0…180° |
+| `negative-openness` | Positive Openness der invertierten Fläche | Grad, 0…180° |
 
-Für VAT die wirksamen Werte beider Presets tabellarisch ausweisen,
-einschliesslich Einheiten und Zwischenstufen. Eigene Kombinationen über
-die Einzelverfahren ermöglichen. Geänderte Vorgaben gegenüber terrainvis
-an denselben Eingaben mit RVT-Py vergleichen.
+Trigonometrie intern in Radiant. Die vier Messgrössen und VAT liefern
+je ein Float64-Band mit NaN für NoData. Die Openness-Werte bleiben auch
+oberhalb von 90° erhalten.
 
-1. `svf`, `asvf`, `positive-openness` und `negative-openness` aus den
-   Richtungswinkeln ableiten. Richtungszahl, Distanz, Rauschfilter und
-   anisotrope Gewichtung angeben. Negative Openness am invertierten
-   Höhenmodell prüfen. Ohne verwertbare Richtung ist das Ergebnis NoData.
-   Bei teilweise fehlenden Richtungen die verwendete Regel ausweisen.
-2. VAT aus Neigung, Hillshade, SVF und positiver Openness zusammensetzen.
-   Für `general` und `flat` zuerst Azimute, Sonnenhöhen, Radien, Streckungen,
-   Reihenfolge und Deckkraft aus `RvtDefaults` und `vatSingle` gegen RVT-Py
-   prüfen. `combined` mischt beide Resultate mit einstellbarem Gewicht.
-   CVAT und `combined` erst nach Prüfung des Rezepts gleichsetzen.
-3. Simple Red Relief als eigenes, nachvollziehbares Rezept liefern.
-   Komponenten, Wertebereiche und Farbumsetzung mit einer benannten
-   Referenz festlegen. Keine allgemeine Stil-Engine für ein einzelnes Rezept.
+### 5. VAT Schritt für Schritt
 
-**Abnahme.** Auf der ungestörten Ebene im Inneren gelten SVF 1 und
-Openness 90°. Prüfe Graben, Wall, invertierte Fläche und isolierte Zelle.
-Vergleiche die vier VAT-Komponenten und beide Presets getrennt. 0 %, 50 %
-und 100 % Anteil `general` ergeben `flat`, das Mittel und `general`.
-Prüfe das Endbild zusätzlich an einem festen swissALTI3D-Ausschnitt.
-Dokumentiere numerische Unterschiede zu RVT-Py und sichtbare Artefakte.
+Die [RVT-Beispiele](https://github.com/EarthObservation/RVT_py/tree/57f820d5c1883406e93b60e44fee6cf33ae91972/examples/tiled_processing)
+legen in `default_1.json`, `default_2.json` und `tiled_multiprocess.py`
+die Lichtwinkel, Radien, Rauschstufen und Streckungen fest. Diese Werte
+stimmen mit `RvtDefaults.vatPreset` überein.
+Für die beiden rasterbezogenen Presets entspricht ein Schritt bei
+quadratischen Zellen der Zellweite, bei rechteckigen Zellen wählen wir
+die längere Seite `b = max(dx, dy)`. Damit reicht die Suche auf beiden
+Achsen mindestens gleich viele Zellen weit wie im quadratischen Fall.
+Die effektiven Meterwerte im Handbuch zeigen.
+
+| Komponente in Rechenreihenfolge | `general` | `flat` | Verarbeitung |
+|---|---|---|---|
+| Gradient | Zevenbergen–Thorne | Zevenbergen–Thorne | T1, Meter, Faktor 1 |
+| Hillshade H | 315° Azimut, 35° Höhe | 315° Azimut, 15° Höhe | T2.1, 0…1, Basis 100 % |
+| Neigung S | 0…50° | 0…15° | Invertierte Helligkeit, 50 % |
+| Horizont für O und V | 16 Richtungen, R = 10 × b, Stufe 0 | 16 Richtungen, R = 20 × b, Stufe 3 | Auf dem Solothurner Raster 5 bzw. 10 m |
+| Positive Openness O | 68…93° | 85…93° | Overlay, 50 % |
+| SVF V | 0,7…1 | 0,9…1 | Multiplikation, 25 % |
+
+Jede angegebene Spanne linear auf 0…1 abbilden und begrenzen. Die
+Neigung danach invertieren. Keine vom Bildausschnitt abhängige Streckung.
+
+1. `B = (H + S) / 2` mit der bereits invertierten Neigung.
+2. Für `B ≤ 0.5` gilt `L = 2 × B × O`, sonst `L = 1 − 2 × (1−B) × (1−O)`.
+   Den bisherigen Wert für `C = (B + L) / 2` erhalten.
+3. `VAT = C × (0.75 + 0.25 × V)`, dimensionslos von 0 bis 1.
+4. Bei `combined` erst die fertigen Bilder mit `a = generalOpacityPercent / 100.0`
+   mischen. `a × general + (1−a) × flat` braucht beide gültigen Werte.
+   Bei 0 bzw. 100 % nur `flat` bzw. `general` berechnen, einschliesslich
+   Puffer und Gültigkeit. Kein zusätzlicher Name `cvat`, solange die
+   Gleichheit mit dem Referenzergebnis nicht belegt ist.
+
+### 6. Simple Red Relief
+
+Grundlage ist Luke Auld-Thomas,
+[A Recipe for Simple Red Relief](https://ancientmayasettlement.com/2022/02/12/a-recipe-for-simple-red-relief/).
+Quellenhinweis auch im Handbuch. SLRM aus T2.1 und Neigung aus T1
+getrennt prüfen. Das hier verwendete Rezept kommt ohne Openness aus.
+
+| Eingabe | Stützstellen mit Rot, Grün, Blau auf der Skala 0…255 |
+|---|---|
+| SLRM in Metern, Quadrat mit Zentrum | −7,79 → (0,158,162), −1 → (138,138,138), +8,42 → (254,255,172) |
+| Neigung in Grad, Zevenbergen–Thorne, Faktor 1 | 0 → (255,255,255), 50 → (182,39,0) |
+
+Zwischen den Stützstellen jeden Kanal linear interpolieren, ausserhalb
+den Endwert nehmen. Für SLRM Helligkeit +40 und Kontrast +20 bei Gamma 1
+nach dem [QGIS-Filter](https://github.com/qgis/QGIS/blob/release-3_40/src/core/raster/qgsbrightnesscontrastfilter.cpp#L131-L172)
+anwenden. Für Kanalwert `c` ergibt das
+`u = clamp((c − 127.5) × 1.44 + 127.5 + 40, 0, 255)`.
+Mit entsprechendem Neigungskanal `v` multiplizieren. Terrain Java rundet
+erst am Ende mit `round(u × v / 255)`. Abweichungen durch frühere
+Ganzzahlrundung in Bildprogrammen separat ausweisen.
+
+In Java und GeoTIFF vier UInt8-Kanäle in der Reihenfolge R, G, B, A.
+Gültige Zellen haben Alpha 255, fehlende Komponenten ergeben (0,0,0,0).
+`RasterWriter` mit Photometric RGB und `Alpha.UNASSOCIATED` verwenden.
+Kein numerischer NoData-Wert, damit ein gültiger Nullkanal erhalten bleibt.
+Die Farbumsetzung bleibt auf dieses Rezept beschränkt.
+
+### 7. Voruntersuchung und Referenzvergleich
+
+Gemessen vor der Implementierung am [Solothurner DEM](../examples/fixtures/README.md)
+mit 290 × 242 Zellen, 0,5 m, EPSG:2056. Verglichen wurden der alte
+Java-Kern und [RVT-Py 2.2.1](https://pypi.org/project/rvt-py/2.2.1/)
+mit den oben verlinkten VAT-Ebenen. Werte an Spalte 145, Zeile 121,
+Indizes ab 0. Die letzte Spalte zeigt das Maximum der Absolutdifferenz
+über die 50 500 Zellen nach Ausschluss von 20 Randzellen auf jeder Seite.
+
+| Grösse | terrainvis | RVT-Py | Max. Differenz |
+|---|---|---|---|
+| SVF, 10 Zellen, Stufe 0 | 0,662077 | 0,653372 | 0,098004 |
+| Positive Openness, gleiches Fenster | 83,548584° | 83,142144° | 8,038205° |
+| Negative Openness, gleiches Fenster | 78,776830° | 78,845847° | 7,343196° |
+| VAT `general` | 0,457356 | 0,050530 | 0,750000 |
+| VAT `flat` | 0,241837 | 0 | 0,799806 |
+| VAT 50 % | 0,349596 | 0,025265 | 0,750000 |
+
+Diese Zahlen dienen der Fehlersuche. Die [Abnahme](implementation-log.md#t22--archäologische-reliefdarstellungen)
+trennt drei Unterschiede.
+
+- **ASVF.** Bei vier Richtungen und einem um 1 m erhöhten Ostnachbarn
+  in 1 m Abstand liefert RVT-Py für 90° den Wert 0,886863, für 270°
+  den Wert 0,717157. `numpy.roll` spiegelt hier die Ost-West-Richtung.
+  Für den Vergleich mit Terrain Java in RVT-Py `(360 − azimuth) mod 360`
+  verwenden. Den ungespiegelten Fall als Gegenprobe erhalten.
+- **Neigung.** `terrainvis` mischt die ansteigende lineare Skala.
+  `rvt.blend_func.normalize_image` invertiert die Neigung. Am Prüfpunkt
+  beträgt sie 51,7176°, also nach Begrenzung in beiden Presets 1 vor
+  und 0 nach der Inversion.
+- **Deckkraft.** `blend_overlay` verändert in RVT-Py 2.2.1 das
+  Hintergrundarray vor dem Mischen. Mit denselben vier Eingangsebenen
+  weicht die unabhängige Rechnung mit 100 % Overlay um höchstens
+  1,5 × 10⁻⁷ ab, mit den deklarierten 50 % um bis zu 0,24955.
+  Für die Sollwerte 50 % auf einer Kopie nachrechnen. Den unveränderten
+  Referenzlauf daneben protokollieren.
+
+### 8. Reihenfolge und Abnahme
+
+1. **Horizont und erste Ausgabe.** Zuerst `svf` von [Relief](../src/main/java/ch/so/agi/terrain/relief/Relief.java)
+   über [Operation](../src/main/java/ch/so/agi/terrain/internal/Operation.java)
+   und [Terrain](../src/main/java/ch/so/agi/terrain/internal/Terrain.java)
+   bis zur CLI durchziehen. Offsets und Abstände einmal je Grid und
+   Parametersatz bestimmen. Speicherbedarf und Indexprodukte vor der
+   Allokation prüfen. Die maximalen tatsächlichen Offsets je Seite für
+   Puffer und Randprüfung verwenden, auch bei ungerader Richtungszahl.
+2. **Übrige Messgrössen.** ASVF und beide Openness-Varianten aus
+   derselben Abtastung ableiten. Keine Strahlenlisten pro Ausgabezelle
+   und keine Zwischenraster für alle Richtungen anlegen.
+3. **VAT.** Bestehende Gradienten- und Lichtrechnung gemeinsam verwenden.
+   Je Preset SVF und positive Openness in einem Durchgang bestimmen.
+   Die grösste benötigte Reichweite der beteiligten Komponenten genügt.
+   Die beiden Rezepte jeweils mit ihrem eigenen Suchbeginn auswerten.
+4. **Simple Red Relief.** SLRM und Neigung aus demselben gepufferten
+   Fenster berechnen. SLRM behält seinen eigenen Radius, auch wenn der
+   Gradient auf einer Achse einen grösseren Puffer braucht. Erst bei der
+   Ausgabe in RGBA umsetzen. Den numerischen Schreibpfad unverändert testen.
+5. **Vergleich und Dokumentation.** Den [Referenzlauf](../src/test/reference/verify.py)
+   unter `--relief` erweitern. Externe Programme bleiben optional.
+   Die [gemeinsame Abnahme](#gemeinsame-abnahme) gilt für jeden Schritt.
+
+**Unabhängige JUnit-Fälle.** Für die folgenden kleinen Sollfälle höchstens
+10⁻¹² absolut in der Ausgabeeinheit für Float64-Rundung zulassen.
+Mit ungerundeten Sollwerten rechnen. Tabellenwerte dienen der Orientierung.
+Masken, Bandfolge und Bytes exakt prüfen.
+
+| Eingabe | Erwartung im vollständig gestützten Inneren |
+|---|---|
+| Horizontale Ebene | SVF und ASVF 1, beide Openness 90°. VAT `general` 0,867808695269, `flat` 0,675733332232. Simple Red Relief (200,201,188,255). |
+| 1-m-Grid, vier Richtungen, R = 1 m, nur Ostnachbar um 1 m höher | SVF `1 − √2 / 8`, positive Openness 78,75°, negative 101,25°. ASVF Stufe 1 bei 90° `1 − √2 / 5`, bei 270° `1 − 2√2 / 25`. |
+| Wall, Graben, invertiertes DEM | Positive und negative Openness tauschen beim Invertieren. Bei grösserem Radius kann hinter dem Graben wieder die Ebene sichtbar sein. |
+| Hindernis nah und fern, rechteckige Zellen | Abstand in Metern, Radius direkt unter, auf und über dem Zellzentrum. Wirkung aller vier Rauschstufen, beider Anisotropiestufen, von Richtungszahl und Überhöhung isolieren. |
+| Fehlende Mitte, isolierte Zelle, Lücke auf oder neben einem Strahl | NaN bzw. Alpha 0 genau bei fehlender Stützung. Auch die alte 9×9-VAT-Probe ist für die festen Radien zu klein. |
+| VAT aus einzeln berechneten Komponenten | Streckungsgrenzen, beide Overlay-Zweige, beide Presets sowie 0, 30, 50 und 100 % prüfen. Wo nur `general` gültig ist, bleibt 100 % gültig. |
+| SLRM und Neigung an den Farbstopps und dazwischen | Endwerte, Begrenzung, Rundung und Alpha prüfen. Bei −1 m und 0° ergibt sich (183,183,183,255). |
+
+Für alle sechs Verfahren Band 0 und 1 mit verschiedenen Masken,
+Scale und Offset prüfen. NoData am Rohwert erkennen. Gesamtbild,
+Einzelzelle, `--bounds` und `--window` über einer Naht mit Wall und
+Datenlücke vergleichen. PixelIsPoint, Zellzentren und horizontalen CRS
+beim Wiederöffnen prüfen. Unzulässige Kombinationen, nicht endliche Werte,
+zu kleine Radien und Überläufe müssen vor dem Schreiben scheitern.
+
+Auf dem Solothurner Raster zuerst die tatsächlich getroffenen Zellen
+vergleichen. Bei gleicher Stützung und Konvention für Float32-Referenzen
+10⁻⁶ für Faktoren und Licht, 10⁻⁴ Grad für Winkel vorsehen. Für VAT die
+Mischung aus identischen Eingangswerten separat auf 10⁻⁶ prüfen.
+Abweichende Abtastung, Randspiegelung und die obigen Rezeptunterschiede
+gesondert mit Anzahl, Maximum und Position ausweisen. Die Bilder zusätzlich
+auf Nähte, Richtungsartefakte und zugelaufene Flächen prüfen.
+
+### 9. Handbuch und Bilder
+
+Die englische Reliefreferenz und die Rezepte unter `docs/recipes/relief/`
+gegenseitig verlinken. Je Zeile ein ausführbares Beispiel unter
+`examples/relief/` mit gleichwertigem CLI-Aufruf und prüfbarem Zellwert.
+
+| Gruppe | Rezept und Abbildung |
+|---|---|
+| Horizont | SVF in Solothurn bei 5 und 10 m auf derselben Skala 0…1. |
+| Horizont | ASVF am synthetischen Wall mit Vorzugsrichtung Ost und West. |
+| Horizont | Positive und negative Openness am selben Wall und Graben mit gemeinsamer Gradskala um 90°. |
+| Archäologische Darstellungen | VAT auf derselben Fläche als `combined`, `general` und `flat`. Die vier Einzelkomponenten eines Presets daneben zeigen. |
+| Archäologische Darstellungen | Simple Red Relief aus Neigung und SLRM in Solothurn. 20 m und 12 m auf demselben gültigen Ausschnitt vergleichen. |
+
+[DocImages](../examples/DocImages.java) erzeugt alle Abbildungen aus den
+tatsächlichen Ergebnissen unter `docs/images/relief/`. Legenden, Einheiten,
+Alt-Texte und Herkunft ergänzen. `./gradlew clean check installDist javadoc docImages`
+ausführen, alle Bilddateien nach erneutem `./gradlew docImages --rerun-tasks`
+per SHA-256 vergleichen. Java- und CLI-Beispiele ausführen, das
+[Thoth-Biblios-Handbuch](../README.md#handbuch) lokal prüfen und README,
+Hilfe, Javadoc, Roadmap und [Etappenprotokoll](implementation-log.md) nachführen.
 
 ## T2.3 – Ambient Occlusion
 

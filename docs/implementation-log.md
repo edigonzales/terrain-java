@@ -303,3 +303,95 @@ sowie +0,739549 m für SLRM mit 10 m Radius. Die elf Abbildungen waren
 im zweiten Lauf bytegleich. Der [lokale Handbuchbau](../README.md#handbuch)
 mit Thoth Biblios `8412bec` enthielt alle elf Bilder, die Java-Beispiele,
 Anker, Navigation und Suchindex.
+
+## T2.2 – Archäologische Reliefdarstellungen
+
+20. Dezember 2026, Arbeitsbaum auf `b42fe77`, macOS ARM64, Gradle 9.9.3,
+Temurin 25.0.5, Java-Release 21. Die Snapshot-JARs von Raster und CRS
+stimmen per SHA-256 mit den in T0 geprüften Dateien überein.
+[Umfang und Abnahmekriterien](roadmap.md#t22--archäologische-reliefdarstellungen).
+
+```sh
+./gradlew --offline clean check installDist javadoc javadocJar docImages
+shasum -a 256 docs/images/*/*.png > build/images.sha256
+./gradlew --offline docImages --rerun-tasks
+shasum -a 256 -c build/images.sha256
+python3 src/test/reference/verify.py --relief
+```
+
+83 JUnit-Tests erfolgreich, davon 16 neu. Geprüft sind unter anderem
+ein einzelnes Hindernis im Osten, invertierte Höhen, die vier Rauschstufen,
+Halbwerte bei der Rundung, ungleiche Zellseiten, einseitiger Puffer bei
+ungerader Richtungszahl, fehlende Höhe und interne Maske, Skalierung,
+Fenster über der 256er-Naht, die VAT-Endpunkte, Farbstopps und Alpha.
+Bei 100 % `general` genügt der kleinere Puffer. Schon bei 99 % muss auch
+`flat` gültig sein. Ein vorhandenes Ziel blieb unverändert.
+
+### Vergleich in Solothurn
+
+Der [Referenzlauf](../src/test/reference/verify.py) verwendet GDAL 3.13.3,
+NumPy und RVT-Py 2.2.1 auf dem [swissALTI3D-Ausschnitt](../examples/fixtures/README.md)
+von ©swisstopo. Die Spalten nennen das Maximum des absoluten Fehlers und
+die Quellposition (Spalte, Zeile). Die 10 bzw. 20 Randzellen pro Seite
+blieben beim numerischen Vergleich ausgeschlossen. Die Gültigkeit der
+Terrain-Ausgaben wurde über das ganze Raster geprüft.
+
+| Vergleich | `general`, 59 940 Zellen | `flat`, 50 500 Zellen |
+|---|---|---|
+| SVF | 6,66 × 10⁻¹⁶ (246, 21) | 5,55 × 10⁻¹⁶ (76, 148) |
+| ASVF, Stufe 1 | 5,55 × 10⁻¹⁶ (50, 14) | 6,66 × 10⁻¹⁶ (23, 217) |
+| Positive Openness | 3,55 × 10⁻¹⁴° (157, 201) | 2,84 × 10⁻¹⁴° (178, 137) |
+| Negative Openness | 2,84 × 10⁻¹⁴° (151, 57) | 2,84 × 10⁻¹⁴° (126, 30) |
+| Hillshade | 8,83 × 10⁻⁸ (84, 130) | 8,30 × 10⁻⁸ (121, 188) |
+| VAT mit 50 % Overlay | 5,55 × 10⁻¹⁶ (54, 10) | 1,67 × 10⁻¹⁵ (254, 88) |
+
+Keine Toleranzüberschreitungen. Die Neigung wich in 69 120 Zellen
+höchstens um 1,18 × 10⁻⁵° bei (163, 94) ab. Die Richtungen für ASVF
+waren 315° in Terrain und 45° in RVT-Py wegen dessen gespiegelter
+Ost-West-Achse. Die [Voruntersuchung](roadmap.md#7-voruntersuchung-und-referenzvergleich)
+enthält die Gegenprobe und den unveränderten VAT-Lauf. Für die obige
+Mischprobe wurden die geprüfte Neigung und Schummerung aus Terrain
+mit den beiden RVT-Horizontgrössen kombiniert. Eine Kopie des Hintergrunds
+erhält die vorgesehenen 50 % Overlay beim Aufruf von `blend_overlay`.
+`combined` entsprach dem Mittel der beiden Einzelbilder in allen 50 500
+Zellen exakt. Bei (145, 121) ergibt das 0,023061 gegenüber 0,025265 beim
+unveränderten RVT-Lauf und 0,349596 beim Vorgänger.
+
+Simple Red Relief stimmte bei 20 m Radius in allen 280 720 Bytes mit der
+separaten NumPy-Interpolation aus Neigung und direktem 81 × 81-Mittel
+überein. GDAL bestätigte die vier Farbrollen, das Grid und die fehlende
+numerische NoData-Deklaration. Der Vergleich prüft das dokumentierte
+Rezept mit einmaliger Rundung, keine Bildschirmdarstellung aus QGIS.
+
+### Abweichungen zum Vorgänger
+
+`terrainvis@1869a98` wie bei T2.1 über `RvtRenderer.renderTile` vor der
+Byte-Umsetzung ausgewertet. Im gemeinsamen Innenfenster mit 50 500 Zellen
+wurde jeweils das gleiche Höhenband verwendet. Die Tabelle nennt je Fall
+die Anzahl der Differenzen über 10⁻⁶ bzw. 10⁻⁴° und das Maximum mit Position.
+
+| Verfahren | 10 Zellen, Stufe 0 | 20 Zellen, Stufe 3 |
+|---|---|---|
+| SVF | 50 336, 0,098004 (138, 20) | 50 078, 0,018371 (152, 60) |
+| ASVF, 315° | 50 335, 0,088338 (140, 22) | 50 091, 0,016617 (150, 25) |
+| Positive Openness | 50 441, 8,038205° (138, 20) | 50 328, 1,199759° (152, 60) |
+| Negative Openness | 50 454, 7,343196° (169, 192) | 50 285, 1,495338° (162, 89) |
+
+Die alte Abtastung verwendete ganze Schritte und die nominale Strahllänge.
+Terrain prüft Drittelschritte und verwendet die tatsächlichen Abstände
+zu den Zellzentren. Bei VAT dreht sich zusätzlich die Neigungsskala um.
+Für jedes der drei VAT-Bilder änderten sich alle 50 500 Werte um mehr
+als 10⁻⁶, maximal um 0,75 bei (143, 33). Die frühere 9 × 9-Probe hat
+für keines der beiden Presets vollständige Stützung.
+
+### Beispiele und Handbuch
+
+Alle 14 Java- und CLI-Dateipaare der [fünf neuen Rezepte](recipes/relief/archaeology.adoc)
+lieferten unter Temurin 21.0.10 identische Werte und Geotransformationen.
+Die sechs neuen Abbildungen zeigen keine Kachelnähte. Die steilen Flanken
+erreichen bei `flat` in 4 088 Zellen Schwarz, bei `general` und `combined`
+in je 987 Zellen. Am synthetischen Erdwall wechselt die betonte Seite
+mit der ASVF-Richtung. Alle 17 PNGs waren bei der Wiederholung bytegleich.
+Das [lokale Handbuch](../README.md#handbuch) wurde mit Thoth Biblios
+`8412bec` aus dem Arbeitsbaum gebaut und auf Bilder, Navigation, Anker,
+Java-Ausschnitte und Suchindex geprüft.
