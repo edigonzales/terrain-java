@@ -7,10 +7,13 @@ ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
 ## Handbuch
 
-Das englische [Handbuch](docs/master.adoc) enthält die [Fachreferenz](docs/morphometry/derivatives.adoc)
+Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die [Fachreferenz](docs/morphometry/derivatives.adoc)
 und [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) und einen
 [swissALTI3D-Ausschnitt](docs/recipes/morphometry/local-terrain.adoc) aus Solothurn (©swisstopo).
+
+Der [Pages-Workflow](.github/workflows/pages.yml) baut das Handbuch bei Änderungen
+an Dokumentation, Beispielen oder Workflow und veröffentlicht es auf `main`.
 
 Alle Abbildungen aus dem Projektverzeichnis neu erzeugen (JDK 25) mit
 
