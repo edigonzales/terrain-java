@@ -30,6 +30,10 @@ test {
     useJUnitPlatform()
 }
 
+javadoc {
+    exclude 'ch/so/agi/terrain/internal/**'
+}
+
 application {
     applicationName = 'terrain'
     mainClass = 'ch.so.agi.terrain.cli.TerrainCli'

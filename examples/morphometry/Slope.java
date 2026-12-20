@@ -26,7 +26,7 @@ public class Slope {
         // end::slope[]
     }
 
-    private static void createHill(Path path) throws IOException {
+    static void createHill(Path path) throws IOException {
         var grid = RasterGrid.of(145, 121, 2600000, 1200000, 2, -2,
                 GeoKeys.projected(2056, OptionalInt.empty()));
         var band = new RasterMetadata.BandMetadata(Optional.of("height"), OptionalDouble.empty(),

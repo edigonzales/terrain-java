@@ -1,7 +1,12 @@
-package ch.so.agi.terrain.morphometry;
+package ch.so.agi.terrain.internal;
 
+import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterMetadata.BandMetadata;
+import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
+import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -9,14 +14,40 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 
 /** Output bands, neighbourhood and calculation for one requested terrain quantity. */
-record Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell) {
+public final class Operation {
+    final List<BandMetadata> bands;
+    final Edges edges;
+    final double radius;
+    final Cell cell;
+
+    private Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell) {
+        this.bands = bands;
+        this.edges = edges;
+        this.radius = radius;
+        this.cell = cell;
+    }
+
+    public RasterSamples compute(ElevationBand dem, Window window) throws IOException {
+        return new Terrain(dem, window, this).compute(window);
+    }
+
+    public void write(ElevationBand dem, Window window, Path target) throws IOException {
+        new Terrain(dem, window, this).write(target);
+    }
+
+    public static void requirePositive(double value, String name) {
+        if (!(value > 0 && Double.isFinite(value))) {
+            throw new IllegalArgumentException(name + " must be positive and finite");
+        }
+    }
+
     @FunctionalInterface
     interface Cell {
         // The output is already NaN. Only write complete results.
         void compute(Terrain.Tile tile, double centre, double[] out, int index);
     }
 
-    private static List<BandMetadata> bands(String unit, String... names) {
+    static List<BandMetadata> bands(String unit, String... names) {
         return Arrays.stream(names).map(name -> new BandMetadata(Optional.of(name),
                 OptionalDouble.empty(), OptionalDouble.empty(), Optional.of(unit), Optional.empty())).toList();
     }
@@ -28,31 +59,58 @@ record Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell
 
     private enum Derivative { SLOPE, ASPECT, NORMALS, PROFILE, PLAN }
 
-    static Operation slope(SlopeOptions options) {
+    public static Operation slope(SlopeOptions options) {
         return derivative(Derivative.SLOPE, options);
     }
 
-    static Operation aspect(GradientMethod method, Edges edges) {
+    public static Operation aspect(GradientMethod method, Edges edges) {
         return derivative(Derivative.ASPECT, new SlopeOptions(method, SlopeUnit.DEGREE, 1, edges));
     }
 
-    static Operation normals(GradientMethod method, double zFactor, Edges edges) {
+    public static Operation normals(GradientMethod method, double zFactor, Edges edges) {
         return derivative(Derivative.NORMALS, new SlopeOptions(method, SlopeUnit.DEGREE, zFactor, edges));
     }
 
-    static Operation profileCurvature() {
+    public static Operation profileCurvature() {
         return derivative(Derivative.PROFILE, SlopeOptions.DEFAULT);
     }
 
-    static Operation planCurvature() {
+    public static Operation planCurvature() {
         return derivative(Derivative.PLAN, SlopeOptions.DEFAULT);
     }
 
+    public static void checkDirectionCount(int count) {
+        if (count < 1 || count > 65535) {
+            throw new IllegalArgumentException("Expected 1 to 65535 directions");
+        }
+    }
+
+    public static Operation hillshade(double azimuth, HillshadeOptions options) {
+        return shading(Illumination.single(azimuth, options.sunElevation()), options);
+    }
+
+    public static Operation multiHillshade(List<Double> azimuths, HillshadeOptions options) {
+        return shading(Illumination.stack(azimuths, options.sunElevation()), options);
+    }
+
+    public static Operation meanHillshade(List<Double> azimuths, List<Double> weights, HillshadeOptions options) {
+        return shading(Illumination.mean(azimuths, weights, options.sunElevation()), options);
+    }
+
+    private static Operation shading(Illumination light, HillshadeOptions options) {
+        var gradient = new SlopeOptions(options.method(), SlopeUnit.DEGREE, options.zFactor(), options.edges());
+        return derivative(Derivative.NORMALS, gradient, light);
+    }
+
     private static Operation derivative(Derivative kind, SlopeOptions options) {
+        return derivative(kind, options, null);
+    }
+
+    private static Operation derivative(Derivative kind, SlopeOptions options, Illumination light) {
         var bands = switch (kind) {
             case SLOPE -> bands(options.unit() == SlopeUnit.DEGREE ? "degree" : "percent", "slope");
             case ASPECT -> bands("degree", "aspect");
-            case NORMALS -> bands("1", "normal_east", "normal_north", "normal_up");
+            case NORMALS -> light != null ? light.output() : bands("1", "normal_east", "normal_north", "normal_up");
             case PROFILE -> bands("1/m", "profile_curvature");
             case PLAN -> bands("1/m", "plan_curvature");
         };
@@ -88,9 +146,14 @@ record Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell
                 }
                 case NORMALS -> {
                     double length = Math.hypot(1, finite(f * g));
-                    out[i] = -p * f / length;
-                    out[i + 1] = -q * f / length;
-                    out[i + 2] = 1 / length;
+                    double east = -p * f / length, north = -q * f / length, up = 1 / length;
+                    if (light == null) {
+                        out[i] = east;
+                        out[i + 1] = north;
+                        out[i + 2] = up;
+                    } else {
+                        light.shade(east, north, up, out, i);
+                    }
                 }
                 case PROFILE, PLAN -> {
                     if (g == 0) return;
@@ -110,7 +173,7 @@ record Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell
         });
     }
 
-    static Operation tri(TriMethod method) {
+    public static Operation tri(TriMethod method) {
         Objects.requireNonNull(method);
         return new Operation(bands("m", "tri"), Edges.STRICT, 0, (tile, centre, out, i) -> {
             double sum = 0;
@@ -125,7 +188,7 @@ record Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell
         });
     }
 
-    static Operation roughness() {
+    public static Operation roughness() {
         return new Operation(bands("m", "roughness"), Edges.STRICT, 0, (tile, centre, out, i) -> {
             double max = 0;
             for (int y = -1; y <= 1; y++) {
@@ -139,19 +202,26 @@ record Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell
         });
     }
 
-    static Operation tpi() {
-        return meanDifference(0, Shape.SQUARE);
+    public static Operation tpi() {
+        return meanDifference(0, Shape.SQUARE, false);
     }
 
-    static Operation tpi(double radius, Shape shape) {
-        Morphometry.requirePositive(radius, "Radius");
-        return meanDifference(radius, Objects.requireNonNull(shape));
+    public static Operation tpi(double radius, Shape shape) {
+        requirePositive(radius, "Radius");
+        return meanDifference(radius, Objects.requireNonNull(shape), false);
     }
 
-    private static Operation meanDifference(double radius, Shape shape) {
-        return new Operation(bands("m", "tpi"), Edges.STRICT, radius, (tile, centre, out, i) -> {
+    public static Operation slrm(double radius, Shape shape) {
+        requirePositive(radius, "Radius");
+        return meanDifference(radius, Objects.requireNonNull(shape), true);
+    }
+
+    private static Operation meanDifference(double radius, Shape shape, boolean includeCentre) {
+        var bands = bands("m", includeCentre ? "slrm" : "tpi");
+        return new Operation(bands, Edges.STRICT, radius, (tile, centre, out, i) -> {
             double sum = 0;
-            int count = 0;
+            // The centre contributes zero to the sum and counts only for SLRM.
+            int count = includeCentre ? 1 : 0;
             for (int y = -tile.ry; y <= tile.ry; y++) {
                 for (int x = -tile.rx; x <= tile.rx; x++) {
                     if (x == 0 && y == 0) continue;

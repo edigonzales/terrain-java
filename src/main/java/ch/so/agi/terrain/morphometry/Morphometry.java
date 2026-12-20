@@ -3,6 +3,7 @@ package ch.so.agi.terrain.morphometry;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
+import ch.so.agi.terrain.internal.Operation;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -111,13 +112,7 @@ public final class Morphometry {
             Objects.requireNonNull(method);
             Objects.requireNonNull(unit);
             Objects.requireNonNull(edges);
-            requirePositive(zFactor, "Z factor");
-        }
-    }
-
-    static void requirePositive(double value, String name) {
-        if (!(value > 0 && Double.isFinite(value))) {
-            throw new IllegalArgumentException(name + " must be positive and finite");
+            Operation.requirePositive(zFactor, "Z factor");
         }
     }
 
@@ -249,7 +244,7 @@ public final class Morphometry {
      * @throws IOException if reading fails
      */
     public static RasterSamples slope(ElevationBand dem, Window window, SlopeOptions options) throws IOException {
-        return new Terrain(dem, window, Operation.slope(options)).compute(window);
+        return Operation.slope(options).compute(dem, window);
     }
 
     /**
@@ -262,7 +257,7 @@ public final class Morphometry {
      */
     public static void writeSlope(ElevationBand dem, Window window,
             SlopeOptions options, Path target) throws IOException {
-        new Terrain(dem, window, Operation.slope(options)).write(target);
+        Operation.slope(options).write(dem, window, target);
     }
 
     /**
@@ -398,7 +393,7 @@ public final class Morphometry {
      */
     public static RasterSamples aspect(ElevationBand dem, Window window,
             GradientMethod method, Edges edges) throws IOException {
-        return new Terrain(dem, window, Operation.aspect(method, edges)).compute(window);
+        return Operation.aspect(method, edges).compute(dem, window);
     }
 
     /**
@@ -412,7 +407,7 @@ public final class Morphometry {
      */
     public static void writeAspect(ElevationBand dem, Window window,
             GradientMethod method, Edges edges, Path target) throws IOException {
-        new Terrain(dem, window, Operation.aspect(method, edges)).write(target);
+        Operation.aspect(method, edges).write(dem, window, target);
     }
 
     /**
@@ -551,7 +546,7 @@ public final class Morphometry {
      */
     public static RasterSamples normals(ElevationBand dem, Window window,
             GradientMethod method, double zFactor, Edges edges) throws IOException {
-        return new Terrain(dem, window, Operation.normals(method, zFactor, edges)).compute(window);
+        return Operation.normals(method, zFactor, edges).compute(dem, window);
     }
 
     /**
@@ -566,7 +561,7 @@ public final class Morphometry {
      */
     public static void writeNormals(ElevationBand dem, Window window,
             GradientMethod method, double zFactor, Edges edges, Path target) throws IOException {
-        new Terrain(dem, window, Operation.normals(method, zFactor, edges)).write(target);
+        Operation.normals(method, zFactor, edges).write(dem, window, target);
     }
 
     /**
@@ -599,7 +594,7 @@ public final class Morphometry {
      * @throws IOException if reading fails
      */
     public static RasterSamples profileCurvature(ElevationBand dem, Window window) throws IOException {
-        return new Terrain(dem, window, Operation.profileCurvature()).compute(window);
+        return Operation.profileCurvature().compute(dem, window);
     }
 
     /**
@@ -610,7 +605,7 @@ public final class Morphometry {
      * @throws IOException if reading or writing fails
      */
     public static void writeProfileCurvature(ElevationBand dem, Window window, Path target) throws IOException {
-        new Terrain(dem, window, Operation.profileCurvature()).write(target);
+        Operation.profileCurvature().write(dem, window, target);
     }
 
     /**
@@ -643,7 +638,7 @@ public final class Morphometry {
      * @throws IOException if reading fails
      */
     public static RasterSamples planCurvature(ElevationBand dem, Window window) throws IOException {
-        return new Terrain(dem, window, Operation.planCurvature()).compute(window);
+        return Operation.planCurvature().compute(dem, window);
     }
 
     /**
@@ -654,7 +649,7 @@ public final class Morphometry {
      * @throws IOException if reading or writing fails
      */
     public static void writePlanCurvature(ElevationBand dem, Window window, Path target) throws IOException {
-        new Terrain(dem, window, Operation.planCurvature()).write(target);
+        Operation.planCurvature().write(dem, window, target);
     }
 
     /**
@@ -734,7 +729,7 @@ public final class Morphometry {
      * @throws IOException if reading fails
      */
     public static RasterSamples tri(ElevationBand dem, Window window, TriMethod method) throws IOException {
-        return new Terrain(dem, window, Operation.tri(method)).compute(window);
+        return Operation.tri(method).compute(dem, window);
     }
 
     /**
@@ -746,7 +741,7 @@ public final class Morphometry {
      * @throws IOException if reading or writing fails
      */
     public static void writeTri(ElevationBand dem, Window window, TriMethod method, Path target) throws IOException {
-        new Terrain(dem, window, Operation.tri(method)).write(target);
+        Operation.tri(method).write(dem, window, target);
     }
 
     /**
@@ -779,7 +774,7 @@ public final class Morphometry {
      * @throws IOException if reading fails
      */
     public static RasterSamples tpi(ElevationBand dem, Window window) throws IOException {
-        return new Terrain(dem, window, Operation.tpi()).compute(window);
+        return Operation.tpi().compute(dem, window);
     }
 
     /**
@@ -790,7 +785,7 @@ public final class Morphometry {
      * @throws IOException if reading or writing fails
      */
     public static void writeTpi(ElevationBand dem, Window window, Path target) throws IOException {
-        new Terrain(dem, window, Operation.tpi()).write(target);
+        Operation.tpi().write(dem, window, target);
     }
 
     /**
@@ -882,7 +877,7 @@ public final class Morphometry {
      */
     public static RasterSamples tpi(ElevationBand dem, Window window,
             double radiusMetres, Shape shape) throws IOException {
-        return new Terrain(dem, window, Operation.tpi(radiusMetres, shape)).compute(window);
+        return Operation.tpi(radiusMetres, shape).compute(dem, window);
     }
 
     /**
@@ -896,7 +891,7 @@ public final class Morphometry {
      */
     public static void writeTpi(ElevationBand dem, Window window,
             double radiusMetres, Shape shape, Path target) throws IOException {
-        new Terrain(dem, window, Operation.tpi(radiusMetres, shape)).write(target);
+        Operation.tpi(radiusMetres, shape).write(dem, window, target);
     }
 
     /**
@@ -929,7 +924,7 @@ public final class Morphometry {
      * @throws IOException if reading fails
      */
     public static RasterSamples roughness(ElevationBand dem, Window window) throws IOException {
-        return new Terrain(dem, window, Operation.roughness()).compute(window);
+        return Operation.roughness().compute(dem, window);
     }
 
     /**
@@ -940,6 +935,6 @@ public final class Morphometry {
      * @throws IOException if reading or writing fails
      */
     public static void writeRoughness(ElevationBand dem, Window window, Path target) throws IOException {
-        new Terrain(dem, window, Operation.roughness()).write(target);
+        Operation.roughness().write(dem, window, target);
     }
 }

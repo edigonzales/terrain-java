@@ -6,10 +6,11 @@
 
 include::getting-started.adoc[leveloffset=+1]
 
-[[morphometry]]
-== Morphometry
+[[inputs]]
+== Inputs and outputs
 
-All commands use `terrain morphometry <command> <input.tif> <output.tif> [options]`.
+All commands use `terrain <group> <command> <input.tif> <output.tif> [options]`.
+Choose `morphometry` or `relief`.
 Supply a local north-up raster with a known projected CRS in metres.
 A declared vertical CRS must also use metres. The selected numeric band must
 contain heights in metres after applying scale and offset. Missing units imply
@@ -29,16 +30,25 @@ centre or missing required neighbour gives NaN across all output bands.
 Each command writes a new Float64 GeoTIFF preserving the horizontal grid
 and pixel convention. The output has no vertical CRS.
 
-In Java, call the matching `Morphometry` method with the open source and a
+In Java, call the matching `Morphometry` or `Relief` method with the open source and a
 `RasterGrid.Window`. Pass `new Morphometry.ElevationBand(source, 1)` in place of
 the source for the second band. Keep the source open and unchanged until return.
 Use `slope`, `profileCurvature` and the other calculation methods for row-major
 `RasterSamples` in memory. Their `writeSlope`, `writeProfileCurvature` and other
 writer counterparts take a final `Path` and process tiles with buffered input.
 
+[[morphometry]]
+== Morphometry
+
 include::morphometry/slope.adoc[leveloffset=+2]
 include::morphometry/derivatives.adoc[leveloffset=+2]
+
+[[relief]]
+== Relief
+
+include::relief/relief.adoc[leveloffset=+2]
 
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
+include::recipes/relief/relief.adoc[leveloffset=+1]

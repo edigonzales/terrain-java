@@ -1,4 +1,4 @@
-package ch.so.agi.terrain.morphometry;
+package ch.so.agi.terrain.internal;
 
 import ch.so.agi.crs.CrsCatalog;
 import ch.so.agi.crs.GeoKeys;
@@ -42,8 +42,8 @@ final class Terrain {
         if (window.right() > grid.width() || window.bottom() > grid.height()) {
             throw new IllegalArgumentException("Window exceeds the elevation raster");
         }
-        padX = padding(op.radius(), grid.reference().stepX());
-        padY = padding(op.radius(), -grid.reference().stepY());
+        padX = padding(op.radius, grid.reference().stepX());
+        padY = padding(op.radius, -grid.reference().stepY());
         if (padX == 0 && padY == 0) throw new IllegalArgumentException("Radius includes no neighbour");
         var band = metadata.bands().get(bandIndex);
         // TIFF can declare RGB and alpha even when per-band colour roles are absent.
@@ -110,17 +110,17 @@ final class Terrain {
         var output = RasterGrid.of(window.width(), window.height(),
                 grid.edgeX(window.column()), grid.edgeY(window.row()),
                 grid.reference().stepX(), grid.reference().stepY(), keys);
-        return RasterMetadata.numeric(output, SampleType.Float64, OptionalDouble.of(Double.NaN), op.bands());
+        return RasterMetadata.numeric(output, SampleType.Float64, OptionalDouble.of(Double.NaN), op.bands);
     }
 
     RasterSamples compute(Window window) throws IOException {
-        int bands = op.bands().size();
+        int bands = op.bands.size();
         long pixels = (long) window.width() * window.height();
         if (pixels > (Integer.MAX_VALUE - 8) / bands) throw new IllegalArgumentException("Output window too large");
         var result = new RasterSamples(SampleType.Float64, Math.multiplyExact((int) pixels, bands));
         double[] out = result.doubles();
         Arrays.fill(out, Double.NaN);
-        boolean extend = op.edges() == Edges.EXTRAPOLATE;
+        boolean extend = op.edges == Edges.EXTRAPOLATE;
         if (extend && (grid.width() < 2 || grid.height() < 2)) return result;
         int x0 = extend ? window.column() : Math.max(window.column(), padX);
         int y0 = extend ? window.row() : Math.max(window.row(), padY);
@@ -138,7 +138,7 @@ final class Terrain {
                 tile.x = x - left;
                 tile.y = y - top;
                 double centre = tile.at(0, 0);
-                if (!Double.isNaN(centre)) op.cell().compute(tile, centre, out, index);
+                if (!Double.isNaN(centre)) op.cell.compute(tile, centre, out, index);
             }
         }
         return result;

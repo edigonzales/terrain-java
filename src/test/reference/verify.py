@@ -1,4 +1,5 @@
-"""Compare the installed CLI with gdaldem on small, independently written DEMs."""
+"""Check the installed CLI with GDAL and NumPy. Add --relief for RVT-Py 2.2.1."""
+from argparse import ArgumentParser
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -59,6 +60,9 @@ def compare(name, heights, convention, gap=False):
                 np.testing.assert_allclose(actual[np.isfinite(actual)], 45, rtol=0, atol=1e-12)
 
 
+parser = ArgumentParser(description=__doc__)
+parser.add_argument("--relief", action="store_true", help="also check relief against RVT-Py 2.2.1")
+args = parser.parse_args()
 print(gdal.VersionInfo("--version"))
 ramp = np.tile(np.arange(9, dtype=float) + 100, (9, 1))
 compare("ramp", ramp, "Area")
@@ -183,6 +187,80 @@ def differences(root):
     print("rectangular cells, roughness and edge differences confirmed")
 
 
+def relief(root, with_rvt):
+    if with_rvt:
+        from importlib.metadata import version
+        from rvt import vis
+        print("RVT-Py", version("rvt-py"))
+    source = Path("examples/fixtures/solothurn.tif")
+    with gdal.Open(str(source)) as dem:
+        heights = dem.ReadAsArray()
+        transform = dem.GetGeoTransform()
+        crs = dem.GetSpatialRef()
+
+    def compute(command, *options, bands=1, border=1):
+        path = root / f"{command}.tif"
+        path.unlink(missing_ok=True)
+        run([terrain, "relief", command, source, path, *options], check=True)
+        with gdal.Open(str(path)) as out:
+            assert out.GetGeoTransform() == transform and out.GetSpatialRef().IsSame(crs)
+            assert out.RasterCount == bands
+            for i in range(bands):
+                b = out.GetRasterBand(i + 1)
+                assert b.GetUnitType() == ("m" if command == "slrm" else "1")
+                assert b.DataType == gdal.GDT_Float64 and np.isnan(b.GetNoDataValue())
+                assert b.GetColorInterpretation() in (gdal.GCI_GrayIndex, gdal.GCI_Undefined)
+                if bands > 1:
+                    assert b.GetDescription() == f"hillshade_az_{90*i}"
+            data = out.ReadAsArray()
+            assert data.shape[-2:] == heights.shape
+            valid = np.zeros_like(data, dtype=bool)
+            valid[..., border:-border, border:-border] = True
+            np.testing.assert_array_equal(np.isnan(data), ~valid)
+            assert np.isfinite(data[valid]).all()
+            if command != "slrm":
+                assert data[valid].min() >= 0 and data[valid].max() <= 1
+            return data[..., border:-border, border:-border]
+
+    def check(name, actual, expected, tolerance, border=1):
+        assert actual.shape == expected.shape and np.isfinite(expected).all()
+        error = np.abs(actual - expected)
+        pos = np.unravel_index(error.argmax(), error.shape)
+        row, col = pos[-2:]
+        print(name, f"n={error.size} max={error.max():.10g} at ({col+border},{row+border})",
+              f"band={int(pos[0]) if error.ndim == 3 else 0} above={(error > tolerance).sum()}")
+        assert error.max() <= tolerance
+
+    for method, alg in [("horn", "Horn"), ("zevenbergen-thorne", "ZevenbergenThorne")]:
+        shade = compute("hillshade", "--method", method)
+        with gdal.DEMProcessing("", str(source), "hillshade", format="MEM", alg=alg,
+                                scale=1, zFactor=1, azimuth=315, altitude=35) as ref:
+            byte = ref.ReadAsArray()
+            assert np.count_nonzero(byte) == shade.size and byte[1:-1, 1:-1].min() > 0
+            check("GDAL " + method, 1 + 254 * shade, byte[1:-1, 1:-1], 0.5001)
+        if with_rvt and method == "zevenbergen-thorne":
+            check("RVT single", shade, vis.hillshade(heights, 0.5, 0.5, 315, 35)[1:-1, 1:-1], 1e-6)
+
+    options = ["--directions", "4", "--sun-elevation", "30"]
+    stack = compute("multi-hillshade", *options, bands=4)
+    check("mean", compute("mean-hillshade", *options), stack.mean(axis=0), 1e-12)
+    weighted = compute("mean-hillshade", *options, "--weights", "0,1,0,3")
+    check("weighted", weighted, (stack[1] + 3 * stack[3]) / 4, 1e-12)
+    local = compute("slrm", "--radius", "10", border=20)
+    windows = np.lib.stride_tricks.sliding_window_view(heights, (41, 41))
+    direct = heights[20:-20, 20:-20] - windows.mean(axis=(-2, -1), dtype=np.float64)
+    check("NumPy SLRM", local, direct, 1e-12, 20)
+    if with_rvt:
+        # RVT-Py 2.2.1 already removes a one-cell border on each side of the stack.
+        reference = vis.multi_hillshade(heights, 0.5, 0.5, 4, 30)
+        check("RVT stack", stack, reference, 1e-6)
+        for i, azimuth in enumerate(range(0, 360, 90)):
+            single = vis.hillshade(heights, 0.5, 0.5, azimuth, 30)
+            check(f"RVT {azimuth}", stack[i], single[1:-1, 1:-1], 1e-6)
+        check("RVT SLRM", local, vis.slrm(heights, 20)[20:-20, 20:-20], 4e-5, 20)
+
+
 with TemporaryDirectory() as directory:
     derivatives(Path(directory))
     differences(Path(directory))
+    relief(Path(directory), args.relief)

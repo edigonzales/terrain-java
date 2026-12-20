@@ -16,6 +16,7 @@ build/install/terrain/bin/terrain --help
 Start with <<recipe-slope,Find the steepest part of a hill>>.
 The example creates its own elevation model.
 Then <<recipe-local-terrain,explore a real elevation model>> with the same Java API and CLI.
+The <<recipes-relief,relief examples>> show how to light the hill and measure local height differences.
 
 Run `./gradlew docImages` from the repository root to rebuild all figures.
 The task runs the examples in a temporary directory and renders the actual
