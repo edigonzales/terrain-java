@@ -1,4 +1,4 @@
-"""Check the installed CLI with GDAL and NumPy. Add --relief for RVT-Py 2.2.1."""
+"""Check the installed CLI with GDAL and NumPy. Add --relief for RVT-Py 2.2.1 or 2.2.3."""
 from argparse import ArgumentParser
 from pathlib import Path
 from subprocess import run
@@ -61,7 +61,7 @@ def compare(name, heights, convention, gap=False):
 
 
 parser = ArgumentParser(description=__doc__)
-parser.add_argument("--relief", action="store_true", help="also check relief against RVT-Py 2.2.1")
+parser.add_argument("--relief", action="store_true", help="also check relief against RVT-Py 2.2.1 or 2.2.3")
 args = parser.parse_args()
 print(gdal.VersionInfo("--version"))
 ramp = np.tile(np.arange(9, dtype=float) + 100, (9, 1))
@@ -207,10 +207,12 @@ def relief(root, with_rvt):
             assert out.RasterCount == bands
             for i in range(bands):
                 b = out.GetRasterBand(i + 1)
-                assert b.GetUnitType() == ("m" if command == "slrm" else "degree" if command.endswith("openness") else "1")
+                assert b.GetUnitType() == ("m" if command in ("slrm", "msrm") else "degree" if command.endswith("openness") else "1")
                 assert b.DataType == gdal.GDT_Float64 and np.isnan(b.GetNoDataValue())
                 assert b.GetColorInterpretation() in (gdal.GCI_GrayIndex, gdal.GCI_Undefined)
-                if bands > 1:
+                if command == "mstp":
+                    assert b.GetDescription() == ("mstp_local", "mstp_meso", "mstp_broad")[i]
+                elif bands > 1:
                     assert b.GetDescription() == f"hillshade_az_{90*i}"
             data = out.ReadAsArray()
             assert data.shape[-2:] == heights.shape
@@ -218,7 +220,7 @@ def relief(root, with_rvt):
             valid[..., border:-border, border:-border] = True
             np.testing.assert_array_equal(np.isnan(data), ~valid)
             assert np.isfinite(data[valid]).all()
-            if command != "slrm":
+            if command not in ("slrm", "msrm", "mstp", "local-dominance"):
                 assert data[valid].min() >= 0 and data[valid].max() <= (180 if command.endswith("openness") else 1)
             return data[..., border:-border, border:-border]
 
@@ -258,6 +260,50 @@ def relief(root, with_rvt):
             single = vis.hillshade(heights, 0.5, 0.5, azimuth, 30)
             check(f"RVT {azimuth}", stack[i], single[1:-1, 1:-1], 1e-6)
         check("RVT SLRM", local, vis.slrm(heights, 20)[20:-20, 20:-20], 4e-5, 20)
+
+        # T2.4. Compare only fully supported inner cells, in metres and in signed bands.
+        z = heights.astype(np.float64)
+        squares = np.lib.stride_tricks.sliding_window_view(z, (51, 51))
+        msrm = compute("msrm", border=25)
+        check("NumPy MSRM", msrm, (z[25:-25, 25:-25] - squares.mean(axis=(-2, -1))) / 5, 1e-12, 25)
+        check("RVT MSRM", msrm, vis.msrm(heights, 0.5, 1, 20, 2)[25:-25, 25:-25], 4e-6, 25)
+
+        # Bilinear interpolation using SciPy at metre offsets. RVT rounds to pixel centres.
+        from scipy.ndimage import map_coordinates
+        ld = compute("local-dominance", border=40)
+        rows, cols = np.mgrid[40:z.shape[0]-40, 40:z.shape[1]-40]
+        total = weight = 0
+        for a in np.deg2rad(np.arange(0, 360, 15)):
+            for r in range(10, 21):
+                sample = map_coordinates(z, [rows - 2*r*np.cos(a), cols + 2*r*np.sin(a)], order=1)
+                total += (2 + 1/r) * np.maximum(0, z[40:-40, 40:-40] + 1.7 - sample)
+                weight += 2 + 1/r
+        check("SciPy dominance", ld, total / (1.7 * weight), 1e-12, 40)
+        rounded = vis.local_dominance(heights, 20, 40, 2, 15, 1.7)[40:-40, 40:-40]
+        print("RVT dominance, different sampling, maximum difference", np.max(np.abs(rounded - ld)))
+
+        position = compute("mstp", bands=3, border=80)
+        for band, scale in enumerate(((4, 12, 4), (16, 32, 8), (40, 80, 20))):
+            best = np.zeros_like(position[band])
+            for r in range(scale[0], scale[1] + 1, scale[2]):
+                windows = np.lib.stride_tricks.sliding_window_view(z, (2*r+1, 2*r+1))
+                for y, row in enumerate(best):
+                    # Limit the temporary storage of the two-pass standard deviation to one row.
+                    samples = windows[80-r+y, 80-r:80-r+row.size]
+                    dev = (z[80+y, 80:-80] - samples.mean(axis=(1, 2))) / samples.std(axis=(1, 2))
+                    row[:] = np.where(np.abs(dev) > np.abs(row), dev, row)
+            check(f"NumPy MSTP {band}", position[band], best, 1e-11, 80)
+            ref = vis.max_elevation_deviation(z, *scale)[80:-80, 80:-80]
+            print("RVT MSTP with 1e-6 m denominator offset", band, np.max(np.abs(ref - best)))
+        path = root / "position-color.tif"
+        run([terrain, "relief", "mstp", source, path, "--color"], check=True)
+        with gdal.Open(str(path)) as result:
+            color = result.ReadAsArray()
+        expected = np.zeros_like(color)
+        expected[:3, 80:-80, 80:-80] = np.floor(255 * (1 - np.exp(-0.9 * np.abs(position[::-1]))) + 0.5)
+        expected[3, 80:-80, 80:-80] = 255
+        np.testing.assert_array_equal(color, expected)
+        print("MSTP", color.size, "identical bytes")
 
         from rvt import blend_func
         slope_path = root / "vat-slope.tif"

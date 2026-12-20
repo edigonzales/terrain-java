@@ -493,3 +493,127 @@ waren unter Java 21 bytegleich. Beim zweiten Bildlauf stimmten alle 20
 SHA-256-Prüfsummen überein. Das [lokale Handbuch](../README.md#handbuch)
 mit Thoth Biblios `8412bec` gebaut und Bilder, Anker, Navigation, Java-Code
 und Suchindex geprüft.
+
+## T2.4 – Weitere Reliefverfahren
+
+Am 20. Dezember 2026 auf Basis von `8e720ba` unter macOS 27.0.1 ARM64
+(Apple M5). [Verfahren, Parameter und Migration](roadmap.md#t24--weitere-reliefverfahren)
+mit `terrainvis@1869a98` und der CLI von `raster-java@cd952ab` abgeglichen.
+Gradle 9.9.3 und Temurin 25.0.5 für den Build, Temurin 21.0.10 für die
+installierte CLI und die Java-Beispiele.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages
+./gradlew --offline docImages
+python3 src/test/reference/verify.py --relief
+```
+
+137 JUnit-Tests ohne Fehler oder Auslassungen. Zusätzlich sechs
+CLI-Varianten auf einem 301 × 129 grossen PixelIsPoint-Gitter mit
+zwei Bändern, Halbmeterschritten, Offset 100 m und einer NoData-Zelle
+an Spalte 256 geprüft. Band 1 stimmte mit der entsprechenden Einzelquelle
+überein. Der Ausschnitt `145,58,120,13` war jeweils wertgleich mit dem
+Vollbild, auch bei Schatten und Farbe.
+
+### Licht und Schatten
+
+Beim [alten Ostnachbarfall](roadmap.md#messungen-am-alten-rechenkern)
+waren es je nach Fenster 0,4261251 oder 0,7915395. Die feste horizontale
+Referenz ergibt jetzt immer 0,497327979594309. Ebene, Grube, geneigte
+Fläche und eine Mauer zwischen den diffusen Richtungen sind JUnit-Fälle.
+
+Für einen zusätzlichen Vergleich auf dem [Oberflächenmodell](../examples/fixtures/README.md#surface-model)
+den Ausschnitt `115,91,61,61` bei 10 m, bedecktem Himmel und ohne
+Schlagschatten verwendet. In Python die Richtungen mit NumPy in
+Drittelzellschritten abgetastet. An jedem sechsten Punkt in beiden Achsen
+die positive Projektion auf die Geländenormale mit SciPy `quad` über
+die Himmelshöhe integriert. Bei 32 Richtungen betrug der grösste Fehler
+an 121 Punkten 4,45 × 10⁻¹⁶. Die Tabelle vergleicht die Winkelstichprobe
+mit 256 Richtungen im selben Fenster. Zeit für den Java-Aufruf im
+Speicher als Median von fünf Läufen nach zwei Aufwärmläufen.
+
+| Richtungen | Mittlerer Horizont, mittlerer / maximaler absoluter Fehler | Licht, mittlerer / maximaler absoluter Fehler | ms |
+|---:|---:|---:|---:|
+| 16 | 1,029° / 7,276° | 0,00950 / 0,09397 | 15,45 |
+| 32 | 0,488° / 4,131° | 0,00455 / 0,04626 | 30,02 |
+| 64 | 0,231° / 2,066° | 0,00209 / 0,02389 | 59,64 |
+
+### Relief und Dominanz
+
+Der [Referenzlauf](../src/test/reference/verify.py) auf dem Solothurner
+Geländemodell lief unter Python 3.11.18 mit GDAL 3.12.3, NumPy 2.4.6,
+SciPy 1.17.1, Matplotlib 3.10.8 und separat RVT-Py 2.2.1 und 2.2.3.
+Für MSRM und Dominanz berücksichtigen 10⁻¹² die Summation und bilineare
+Interpolation. Für MSTP erlauben 10⁻¹¹ die Fehlerverstärkung beim Teilen
+durch die lokale Streuung. Die RVT-Mittelwerte um 450 m haben in Float32
+eine Schrittweite von rund 0,00003052 m. Nach Division durch fünf
+decken 0,000004 m die halbe Schrittweite ab. Keine Überschreitung.
+
+| Vergleich | Zellen | Grösste absolute Abweichung (Spalte, Zeile) |
+|---|---:|---|
+| MSRM, direkte Mittelwerte | 46 080 | 5,78 × 10⁻¹⁵ m (113, 76) |
+| MSRM, RVT-Py | 46 080 | 3,051 × 10⁻⁶ m (184, 60) |
+| Dominanz, SciPy `map_coordinates` | 34 020 | 1,43 × 10⁻¹⁴ (122, 91) |
+| MSTP lokal, NumPy-Zweipassrechnung | 10 660 | 1,98 × 10⁻¹² (104, 117) |
+| MSTP mittel | 10 660 | 6,00 × 10⁻¹³ (103, 108) |
+| MSTP grossräumig | 10 660 | 2,55 × 10⁻¹⁴ (90, 142) |
+
+RVT-Py rundet die Dominanzproben auf Zellen. Die maximale Differenz
+zur bilinearen Abtastung liegt bei 0,01266. Mit dem zusätzlichen
+Nennerterm von 10⁻⁶ m in RVT-Py weichen die drei MSTP-Bänder um bis zu
+0,0002491, 0,0000253 und 0,00000133 ab. Alle 280 720 RGBA-Bytes stimmen
+mit der unabhängigen NumPy-Farbformel überein. Am Prüfpunkt (145, 121)
+liefert Terrain RGB (122, 59, 35). Die RVT-Byteabbildung schneidet nach
+Multiplikation mit 255,9999 ab und liefert (122, 59, 34).
+
+**e4MSTP bleibt offen.** Unter Python 3.11 scheitert
+`rvt.blend.e4mstp` in 2.2.3 weiterhin beim Zugriff auf `dem['mstp_1']`
+in Zeile 1495. Den [separaten Versuch mit dem Kachelrezept](roadmap.md#8-vorversuche-und-externe-referenzen)
+wiederholt. Alle Ausgangsebenen sind im gemeinsamen Innenbereich
+von 130 × 82 Zellen gültig. Am Prüfpunkt liegen Neigung 51,7176°,
+SVF 0,65337 und 0,74598, Openness 83,1421° und 78,8458° sowie Dominanz
+2,26825 vor. Die gemeinsame SVF-Ebene ergibt 0 und die Kombination
+aus Openness und Dominanz 0,82160. Das Rezept liefert RGB (90, 2, 3).
+Über alle 31 980 Farbkanalwerte beträgt die mittlere absolute Differenz
+zum RVT-MSTP 62,98 Stufen. Das ist ein anderes Produkt und kein
+Abnahmewert für die MSTP-Farben.
+
+### Laufzeit und Speicher
+
+Zentrierte Summen und Quadratsummen über neu hinzukommende Zellen
+gegen eine erste Version mit laufendem Mittel und Welford verglichen.
+Die grösste Differenz in den acht Varianten betrug 2,20 × 10⁻¹⁴.
+Im gemeinsamen JVM-Lauf sank der Median für MSRM mit Vorgaben von
+468 auf 285 ms, für MSTP von 1 210 auf 863 ms. Beibehalten wurde die
+einfachere Summe der Differenzen zur Mitte.
+
+Für die Dateimessung je Verfahren eine separate JVM mit `-Xmx512m`,
+zwei Aufwärmläufe und fünf Durchläufe je Variante mit warmem Dateicache.
+Beide lokalen 0,5-m-Gitter haben 70 180 Ausgabezellen. Eine temporär
+instrumentierte Kopie von `Terrain` erfasste Lesen und Zellschleife.
+Der Rest enthält Vorbereitung, Öffnen und Schreiben. Die GeoTIFFs
+waren mit der regulären Ausgabe bytegleich. Zeiten in ms, Mediane je
+Spalte. RSS laut `/usr/bin/time -l` für beide Varianten je Prozess.
+
+| Verfahren | Gelesene Zellen | Lesen | Rechnen | Rest | Gesamt (Min.–Max.) | Ausgabezellen/s | Max. RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Sky 10 m | 79 860 | 2,39 | 406,85 | 13,78 | 423,28 (406,00–459,30) | 165 799 | 103,8 MiB |
+| Sky 12 m | 81 796 | 1,99 | 396,85 | 11,06 | 409,79 (409,65–456,83) | 171 256 | 103,8 MiB |
+| Dominanz 10…20 m | 70 180 | 1,43 | 24,67 | 9,81 | 36,03 (35,20–36,66) | 1 948 038 | 105,8 MiB |
+| Dominanz 10…24 m | 70 180 | 1,32 | 27,55 | 8,22 | 37,24 (37,01–38,27) | 1 884 690 | 105,8 MiB |
+| MSRM 1…20 m | 82 280 | 2,78 | 111,17 | 11,86 | 125,80 (123,56–128,27) | 557 866 | 104,7 MiB |
+| MSRM 1…30 m | 70 180 | 1,25 | 163,90 | 10,03 | 175,23 (174,84–176,43) | 400 497 | 104,7 MiB |
+| MSTP bis 40 m | 70 180 | 1,43 | 263,82 | 14,06 | 279,49 (278,89–279,69) | 251 104 | 151,9 MiB |
+| MSTP breit 20…45 m in 5-m-Schritten | 70 180 | 1,30 | 217,36 | 11,99 | 230,71 (230,29–234,69) | 304 186 | 151,9 MiB |
+
+Ein grösserer Radius verkleinert den gültigen Kern. Bei MSTP verbleiben
+für 45 m noch 110 × 62 gültige Zellen. Vollständig ungültige Randkacheln
+benötigen keinen Lesezugriff. Die Zeiten gelten nur für diese Ausschnitte.
+
+### Handbuch
+
+Alle 13 Java- und CLI-Ausgabepaare der [acht Rezepte](recipes/relief/scales.adoc)
+waren bytegleich. Zwei Läufe von `docImages` lieferten für alle 28 PNGs
+identische SHA-256-Werte. Die acht neuen Abbildungen visuell geprüft.
+Das [lokale Handbuch](../README.md#handbuch) mit Thoth Biblios `8412bec`
+gebaut und Bilder, Anker, Navigation, Beispiele und Suchindex geprüft.

@@ -1,0 +1,58 @@
+[[mstp]]
+= mstp
+
+Multi-scale topographic position identifies the strongest standardised
+departure from the mean in each of three scale ranges.
+
+.CLI syntax
+[source,text]
+----
+terrain relief mstp <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--local-scale` |Local radii (m) |Minimum, maximum, step |`2,6,2`
+|`--meso-scale` |Intermediate radii (m) |Minimum, maximum, step |`8,16,4`
+|`--broad-scale` |Broad radii (m) |Minimum, maximum, step |`20,40,10`
+|`--color` |Render absolute deviations in RGB order from broad to local |Flag |Off
+|`--lightness` |Colour multiplier |Positive, requires `--color` |0.9
+|===
+
+Use three positive numbers per range. Start at the minimum and add the
+step up to the maximum, including it if reached. The minimum may equal
+the maximum. Ranges may meet at an endpoint. Each must contribute a
+distinct square on the grid. Every radius must reach a neighbour.
+To migrate terrainvis scales on a square grid, multiply all three
+values by the cell size in metres. See <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var signed = Relief.mstp(dem, window);
+var scales = new MstpOptions(new Radii(2, 4, 1), new Radii(5, 10, 1), new Radii(12, 24, 4));
+var rgb = Relief.mstpColor(dem, window, scales, 1.2);
+Relief.writeMstp(dem, window, scales, output);
+----
+
+.Algorithm
+Use square windows with each radius as half the side length. Include
+all cell centres on the boundary and inside. Subtract the window mean
+from the centre and divide by the population standard deviation.
+A constant window gives zero. Keep the signed value with the largest
+absolute magnitude per range. The smaller radius wins exact ties.
+The colour recipe maps each magnitude to
+`round(255 × (1 − exp(−lightness × abs(value))))`.
+
+.Output
+Three dimensionless Float64 bands in order `mstp_local`, `mstp_meso`,
+`mstp_broad`. Missing support gives NaN in all three. With `--color`,
+return UInt8 RGBA, red for broad, green for meso, blue for local,
+alpha 255 for valid cells and transparent black for missing support.
+No edge extrapolation.
+
+.Examples
+* <<recipe-mstp,Read three scales of topographic position>>
+* <<recipe-sign,Tell banks from trenches>>

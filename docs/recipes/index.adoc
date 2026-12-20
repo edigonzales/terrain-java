@@ -7,6 +7,13 @@ The <<recipe-archaeology,earthwork examples>> show how the horizon affects
 visibility of small terrain features. Explore <<recipe-occlusion,diffuse light>>
 in a surface model and a synthetic street.
 
+In <<recipe-scales,Light, height and scale>>, compare
+<<recipe-cloud,overcast light>> and <<recipe-shadow,cast shadows>>,
+measure <<recipe-dominance,dominance>> at <<recipe-height,two heights>>,
+extract <<recipe-msrm,multi-scale relief>> at <<recipe-width,two resolutions>>
+and interpret <<recipe-mstp,three scales of topographic position>>
+with <<recipe-sign,signed values and colour>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

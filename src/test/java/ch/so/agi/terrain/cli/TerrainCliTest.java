@@ -409,4 +409,52 @@ class TerrainCliTest {
         assertEquals(1, run("relief", name, input, target.toString(), "--radius", "3"));
         assertEquals("original", Files.readString(target));
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {
+            "sky-illumination;--radius 4;--sky-model overcast --directions 32 --method zevenbergen-thorne --z-factor 1",
+            "sky-illumination;--radius 4 --compute-shadow;--sun-azimuth 315 --sun-elevation 35 --shadow-weight 0.2 --shadow-distance 4",
+            "local-dominance;'';--radii 10,20,1 --angular-resolution 15 --observer-height 1.7",
+            "msrm;'';--feature-min 1 --feature-max 20 --scaling-factor 2",
+            "mstp;'';--local-scale 2,6,2 --meso-scale 8,16,4 --broad-scale 20,40,10",
+            "mstp;--color;--lightness 0.9"
+    })
+    void reliefDefaultsAndExtents(String command, String required, String defaults) throws IOException {
+        var input = ramp(91);
+        var a = dir.resolve("implicit.tif");
+        var b = dir.resolve("explicit.tif");
+        var first = new ArrayList<>(List.of("relief", command, input, a.toString(), "--window", "43,43,5,5"));
+        var second = new ArrayList<>(List.of("relief", command, input, b.toString(), "--band", "0",
+                "--bounds", "2600043,1199952,2600048,1199957"));
+        if (!required.isEmpty()) {
+            first.addAll(List.of(required.split(" ")));
+            second.addAll(List.of(required.split(" ")));
+        }
+        second.addAll(List.of(defaults.split(" ")));
+        assertEquals(0, run(first.toArray(String[]::new)), err.toString());
+        assertEquals(0, run(second.toArray(String[]::new)), err.toString());
+        assertEquals(-1, Files.mismatch(a, b));
+        assertEquals(0, run("relief", command, "--help"));
+        assertTrue(out.toString().contains(defaults.split(" ")[0]));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sky-illumination", "sky-illumination --radius 5 --sun-elevation 35",
+            "sky-illumination --radius 2 --compute-shadow --shadow-weight 1",
+            "sky-illumination --radius 2 --sky-model cloudy", "sky-illumination --radius 2 --directions 2",
+            "sky-illumination --radius 2 --compute-shadow --shadow-distance NaN",
+            "local-dominance --radii 1,2", "local-dominance --radii 2,1,1", "local-dominance --observer-height 0",
+            "local-dominance --angular-resolution 7", "local-dominance --radii 1,2,0",
+            "msrm --feature-min 21", "msrm --scaling-factor 0", "msrm --feature-max Infinity",
+            "msrm --compute-edges", "mstp --local-scale 1,10,2", "mstp --lightness 1", "mstp --color --lightness 0",
+            "mstp --color --color", "mstp --radius 1", "mstp --band 1", "mstp --broad_scale 30,50,10"})
+    void invalidReliefParametersLeaveNoFile(String invocation) throws IOException {
+        var parts = invocation.split(" ");
+        var target = dir.resolve("out.tif");
+        var args = new ArrayList<>(List.of("relief", parts[0], ramp(), target.toString()));
+        args.addAll(List.of(parts).subList(1, parts.length));
+        assertEquals(1, run(args.toArray(String[]::new)));
+        assertTrue(err.toString().contains("terrain:"));
+        assertFalse(Files.exists(target));
+    }
 }

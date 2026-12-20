@@ -1,0 +1,63 @@
+[[sky-illumination]]
+= sky-illumination
+
+Estimate how much light from the sky reaches a sloping surface relative
+to an unobstructed horizontal surface under the same sky.
+
+.CLI syntax
+[source,text]
+----
+terrain relief sky-illumination <dem.tif> <out.tif> --radius <metres> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Diffuse horizon distance (m) |Positive, each bearing must reach a neighbour |Required
+|`--sky-model` |Luminance distribution |`uniform` or `overcast` |`overcast`
+|`--directions` |Evenly spaced bearings starting at north |Integer 3–65,535 |32
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--z-factor` |Multiply all height differences |Positive |1
+|`--compute-shadow` |Mix in direct sun visibility |Flag |Off
+|`--sun-azimuth` |Degrees clockwise from grid north |0 inclusive to 360 exclusive |315
+|`--sun-elevation` |Degrees above the horizon |0 to 90 |35
+|`--shadow-distance` |Horizontal sun search distance (m) |Positive, reaches a neighbour |Diffuse radius
+|`--shadow-weight` |Fraction from binary sun visibility |Strictly between 0 and 1 |0.2
+|===
+
+The last four parameters require `--compute-shadow`. See <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var light = Relief.skyIllumination(dem, window, 10);
+var options = SkyIlluminationOptions.DEFAULT;
+var sun = new Shadow(90, 25, 20, 0.3);
+Relief.writeSkyIllumination(dem, window, 10, options, sun, output);
+----
+
+.Algorithm
+Sample cell centres as for <<sky-view,SVF>> with noise level 0. Use the
+<<hillshade,hillshade>> normal. At sky elevation θ use relative luminance
+`1 + k sin(θ)` with k = 0 for uniform or k = 2 for a CIE overcast sky.
+For each bearing integrate this luminance times the positive dot product
+of the unit surface normal and sky direction times `cos(θ)` from the
+higher of the terrain horizon and zero up to the zenith. Average the
+integrals and divide by `1/2 + k/3`. This reference is independent of
+the chosen window. More bearings can detect narrower obstacles.
+
+With shadows, use a separate ray at the requested bearing. Visibility
+is 1 if the sun is strictly above both zero and the terrain horizon,
+otherwise 0. For weight w return `(1 − w) × diffuse + w × visibility`.
+The result describes relative light, with no physical energy unit.
+Unlike the old pixel-based shadow distance, the diffuse radius is always
+explicit. The optional sun distance can differ.
+
+.Output
+One Float64 band `sky_illumination` in [0, 1]. Missing gradient or ray
+samples give NaN. No edge extrapolation.
+
+.Examples
+* <<recipe-cloud,Measure diffuse light under an overcast sky>>
+* <<recipe-shadow,Cast a shadow to the west>>

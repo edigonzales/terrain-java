@@ -69,6 +69,26 @@ public final class DocImages {
             figure(dir, "relief/red", 2, new Panel("red20", "Simple Red Relief · 20 m", 0, 1),
                     new Panel("red12", "Simple Red Relief · 12 m", 0, 1));
 
+            Scales.run(dir);
+            figure(dir, "relief/cloud", 2, new Panel("surface", "Surface elevation (m)", 440, 484),
+                    new Panel("cloud", "Overcast sky · 10 m", 0, 1, 0, GREY));
+            figure(dir, "relief/shadow", 4, new Panel("uniform", "Uniform sky", 0, 1, 0, GREY),
+                    new Panel("sun", "50% sky + 50% sun from east", 0, 1, 0, GREY));
+            figure(dir, "relief/dominance", 2, new Panel("terrain", "Ground elevation (m)", 440, 470),
+                    new Panel("dominance", "Local dominance · neutral at 1", 0, 2, 0, SIGNED));
+            figure(dir, "relief/height", 4, new Panel("observer", "Observer at 1.7 m", 0, 6),
+                    new Panel("raised", "Observer at 5 m", 0, 6));
+            figure(dir, "relief/msrm", 2, new Panel("terrain", "Ground elevation (m)", 440, 470),
+                    new Panel("msrm", "Multi-scale relief (m)", -0.4, 0.4));
+            figure(dir, "relief/width", 4, new Panel("fine-msrm", "0.5 m grid · relief (m)", -0.3, 0.3),
+                    new Panel("coarse-msrm", "2 m grid · relief (m)", -0.3, 0.3));
+            figure(dir, "relief/mstp", 4, new Panel("position", "Local · 2–6 m", -2, 2, 0, SIGNED),
+                    new Panel("position", "Meso · 8–16 m", -2, 2, 1, SIGNED),
+                    new Panel("position", "Broad · 20–40 m", -2, 2, 2, SIGNED),
+                    new Panel("position-color", "MSTP colour", 0, 1));
+            figure(dir, "relief/sign", 4, new Panel("banks", "Signed local deviation", -2, 2, 0, SIGNED),
+                    new Panel("banks-color", "MSTP colour", 0, 1));
+
             Occlusion.run(dir);
             var direct = new Panel("direct", "Raytracing · 128 rays", 0, 1, 0, GREY);
             figure(dir, "relief/ambient", 2, new Panel("surface", "Surface elevation (m)", 440, 484), direct);
@@ -117,7 +137,9 @@ public final class DocImages {
                 g.translate(0, -row * 660);
             }
             boolean synthetic = markHill || name.equals("relief/hillshade") || name.equals("relief/asvf")
-                    || name.equals("relief/openness") || name.equals("relief/reflection");
+                    || name.equals("relief/openness") || name.equals("relief/reflection")
+                    || name.equals("relief/shadow") || name.equals("relief/height")
+                    || name.equals("relief/width") || name.equals("relief/sign");
             if (!synthetic) label(g, "©swisstopo", image.getWidth() - 136, image.getHeight() - 11, 18, false);
         } finally {
             g.dispose();
@@ -133,16 +155,20 @@ public final class DocImages {
 
     private static void panel(Path dir, int scale, Graphics2D g, int left, Panel panel, String figure) throws IOException {
         int columns = WIDTH / scale;
+        int x0 = figure.equals("relief/mstp") ? 72 : 0;
+        int y0 = figure.equals("relief/mstp") ? 60 : 0;
         RasterSamples values;
         Path input = switch (panel.file) {
             case "surface" -> Occlusion.DSM;
+            case "terrain" -> Scales.DEM;
             case "difference" -> dir.resolve("horizon.tif");
             default -> dir.resolve(panel.file + ".tif");
         };
         try (var reader = RasterReader.open(input)) {
             if (reader.metadata().photometricInterpretation() == 2) {
-                int w = reader.metadata().width(), h = reader.metadata().height();
-                var data = reader.readBands(0, 0, w, h);
+                int w = Math.min(columns, reader.metadata().width());
+                int h = Math.min(HEIGHT / scale, reader.metadata().height());
+                var data = reader.readBands(x0, y0, w, h);
                 label(g, panel.title, left, 45, 32, true);
                 var rgb = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
                 for (int i = 0; i < w * h; i++) {
@@ -152,11 +178,16 @@ public final class DocImages {
                     rgb.setRGB(i % w, i / w, pixel);
                 }
                 g.drawImage(rgb, left, TOP, WIDTH, h * WIDTH / w, null);
-                label(g, "Red indicates steep slopes.", left, 576, 24, true);
-                label(g, "Cyan lows and pale highs show local relief.", left, 616, 24, false);
+                if (panel.file.endsWith("-color")) {
+                    label(g, "Red: broad   Green: meso   Blue: local", left, 576, 24, true);
+                    label(g, "Brightness shows magnitude only.", left, 616, 24, false);
+                } else {
+                    label(g, "Red indicates steep slopes.", left, 576, 24, true);
+                    label(g, "Cyan lows and pale highs show local relief.", left, 616, 24, false);
+                }
                 return;
             }
-            values = reader.readBand(panel.band, 0, 0, columns, HEIGHT / scale);
+            values = reader.readBand(panel.band, x0, y0, columns, HEIGHT / scale);
         }
         if (panel.file.equals("difference")) {
             try (var reader = RasterReader.open(dir.resolve("direct.tif"))) {
@@ -170,7 +201,7 @@ public final class DocImages {
             g.setColor(color((values.value(i) - panel.min) / range, panel.palette));
             g.fillRect(left + scale * (i % columns), TOP + scale * (i / columns), scale, scale);
         }
-        if (figure.equals("relief/ambient")) {
+        if (figure.equals("relief/ambient") || figure.equals("relief/cloud")) {
             String format = panel.file.equals("surface") ? "%.1f m" : "%.4f";
             mark(g, left + 145 * scale + 1, TOP + 121 * scale + 1, false,
                     String.format(Locale.ROOT, format, values.value(121 * columns + 145)));

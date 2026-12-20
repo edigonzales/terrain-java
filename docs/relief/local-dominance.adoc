@@ -1,0 +1,49 @@
+[[local-dominance]]
+= local-dominance
+
+Compare an observer's height with nearby terrain. Level ground gives 1.
+Lower surroundings increase the score.
+
+.CLI syntax
+[source,text]
+----
+terrain relief local-dominance <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--observer-height` |Height H above the centre (m) |Positive |1.7
+|`--radii` |Minimum, maximum and step (m) |Three positive numbers, minimum ≤ maximum |`10,20,1`
+|`--angular-resolution` |Bearing step clockwise from north (degrees) |Positive integer divisor of 360 up to 180 |15
+|===
+
+See <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.localDominance(dem, window);
+var settings = new LocalDominanceOptions(2, new Radii(2, 4, 2), 90);
+Relief.writeLocalDominance(dem, window, settings, output);
+----
+
+.Algorithm
+At every bearing visit each radius starting at the minimum and adding
+the step while the distance stays within the maximum. Include the maximum
+only if reached. Interpolate the height bilinearly at the metric offset
+using each cell side separately. For radius r, weight the positive part
+of `1 + (centre − sample) / H` by `2 + step / r`. Divide the sum by
+the sum of all weights. Intervening obstacles do not block a sample.
+To convert the three pixel distances from terrainvis on a square grid,
+multiply each by the cell side in metres.
+
+.Output
+One dimensionless Float64 band `local_dominance`, non-negative with no
+upper bound. Missing samples with positive interpolation weight give NaN.
+No edge extrapolation.
+
+.Examples
+* <<recipe-dominance,Locate elevated viewpoints>>
+* <<recipe-height,Raise the observer>>

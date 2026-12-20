@@ -1,8 +1,8 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2 und T2.3 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3 und T2.4 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen acht morphometrische und elf Reliefverfahren.
+umfassen acht morphometrische und fünfzehn Reliefverfahren.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -122,7 +122,7 @@ und Ambient Occlusion sind verfügbar.
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T2.4 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T2.5 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -1613,32 +1613,404 @@ prüfen.
 
 ## T2.4 – Weitere Reliefverfahren
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**Umgesetzt und geprüft** — [Prüfprotokoll T2.4](implementation-log.md#t24--weitere-reliefverfahren)
+und [acht Beispiele](recipes/relief/scales.adoc).
+
+Vier Verfahren ergänzen `terrain relief`. Sky Illumination
+beschreibt die Himmelsbeleuchtung einer geneigten Fläche. Local Dominance
+misst die relative Höhe eines Beobachters gegenüber seiner Umgebung.
+MSRM zeigt Höhenunterschiede in Metern, MSTP die standardisierte Lage im
+lokalen, mittleren und grossräumigen Relief. Nur MSTP erhält zusätzlich
+eine eigene Farbdarstellung. e4MSTP bleibt ein separater Vergleich.
+
+### 1. Migration und Befunde
+
+In `terrainvis@1869a98` den Weg von `RvtCommands` über `RvtParameters`,
+`RvtDefaults.requiredBufferPixels` und `RvtRenderer.renderTile` bis zur
+Ausgabe verfolgt. Die folgenden Stichproben stammen aus dem alten
+Java-Kern vor der Byte-Streckung, mit JDK 21 und GeoTools 35.2 wie bei
+den [Bestandsmessungen](#messungen-am-alten-rechenkern).
+
+| Verfahren | Befund und Konsequenz |
+|---|---|
+| `sky-illumination` | `--shadow-distance-px 100` begrenzt auch ohne Schatten den diffusen Horizont. `--radius` wird dafür Pflicht. Die Sonnenrichtung erhält einen eigenen Strahl und bei Bedarf eine eigene Reichweite. `--shadow-azimuth` und `--shadow-elevation` übernehmen die Namen von Hillshade. Der Höhenfaktor gilt auch für Hindernisse. |
+| `local-dominance` | `--min-radius-px 10 --max-radius-px 20 --radius-inc-px 1` wird bei 1 m zu `--radii 10,20,1`, bei 0,5 m zu `--radii 5,10,0.5`. Die Zahlen der Vorgabe gelten künftig in Metern. `--angular-resolution` und `--observer-height` bleiben. Gerundete Zellpositionen und übersprungene Lücken bei vollem Nenner verfälschen den Vergleich. |
+| `msrm` | `--feature-min-m` und `--feature-max-m` bezeichnen Strukturbreiten. Die neuen Namen folgen der Einheitenkonvention von `--radius`. Der alte Puffer aus der Maximalbreite kann kleiner sein als der letzte Filterradius. |
+| `mstp` | Die bisherigen Tripel `1,5,1`, `5,50,5` und `50,500,50` sind Pixelradien. Zur Migration alle drei Zahlen je Tripel mit der Zellweite multiplizieren. Die neuen Vorgaben decken auf den 0,5- und 2-m-Testgittern je drei verschiedene Fenster pro Skala ab. Der alte RGB-Test prüft nur die Bandzahl. |
+
+Für alle vier Verfahren die Rohwerte erhalten. Die bisherigen
+Darstellungsgrenzen für Dominanz (0,5…1,8) und MSRM (−2,5…2,5 m)
+sowie die Perzentilstreckung der Himmelsbeleuchtung entfallen im Kern.
+Für Vergleichsbilder die Skala explizit angeben.
+
+### 2. Parameter und Aufrufe
+
+`terrain relief <Verfahren> <DEM> <Ziel> [Optionen]`. Gemeinsame
+Optionen mit `RasterCli` und der Hilfe von `raster-java@cd952ab`
+abgeglichen. Alle Zahlen endlich, Zählwerte ganzzahlig. Winkel ab
+Gitternord im Uhrzeigersinn, Höhenwinkel über der Horizontalen.
+
+| Verfahren | Java / CLI | Bedeutung und gültige Werte | Vorgabe |
+|---|---|---|---|
+| Alle | `ElevationBand` / `--band` | Höhenband ab Index 0 | 0 |
+| Alle | `Window` / `--window` oder `--bounds` | `col,row,width,height` in Pixeln oder `west,south,east,north` in Quellkoordinaten. Begrenzt nur die Ausgabe. | Java verlangt ein Fenster, CLI ganze Quelle |
+| `sky-illumination` | `radiusMetres` / `--radius` | Diffuser Horizont in m > 0. Jede Richtung muss einen Nachbarn erreichen. | Pflicht |
+| | `skyModel` / `--sky-model` | `overcast` oder `uniform` | `overcast` |
+| | `directions` / `--directions` | 3…65 535 gleich verteilte Azimute | 32 |
+| | `method` / `--method` | Gradient wie bei Hillshade, `zevenbergen-thorne` oder `horn` | `zevenbergen-thorne` |
+| | `zFactor` / `--z-factor` | Überhöhung > 0 für Gradienten und beide Horizonte | 1 |
+| | `Shadow` / `--compute-shadow` | Zusätzlicher Anteil für direkte Sicht zur Sonne | aus |
+| Nur mit Schatten | `sunAzimuth` / `--sun-azimuth` | [0°, 360°) | 315° |
+| | `sunElevation` / `--sun-elevation` | 0…90° | 35° |
+| | `distanceMetres` / `--shadow-distance` | Suchstrecke in m > 0, muss auf dem Sonnenstrahl einen Nachbarn erreichen | Wert von `--radius` |
+| | `weight` / `--shadow-weight` | Anteil der binären Sichtbarkeit, 0 < w < 1 | 0,2 |
+| `local-dominance` | `observerHeightMetres` / `--observer-height` | Beobachterhöhe H in m > 0 | 1,7 m |
+| | `radii` / `--radii` | Minimum, Maximum und Schritt in m | `10,20,1` |
+| | `angularResolution` / `--angular-resolution` | Ganzer Gradschritt, positiver Teiler von 360, höchstens 180° | 15° |
+| `msrm` | `featureMinMetres` / `--feature-min` | Kleinste Strukturbreite in m ≥ 0 | 1 m |
+| | `featureMaxMetres` / `--feature-max` | Grösste Breite in m, grösser als Minimum und gröbere Zellweite | 20 m |
+| | `scalingFactor` / `--scaling-factor` | Ganzzahliger Exponent p ≥ 1 der Radiusfolge | 2 |
+| `mstp` | `localScale` / `--local-scale` | Lokale Radien in m | `2,6,2` |
+| | `mesoScale` / `--meso-scale` | Mittlere Radien in m | `8,16,4` |
+| | `broadScale` / `--broad-scale` | Grossräumige Radien in m | `20,40,10` |
+| | `mstpColor` / `--color` | RGBA aus den drei Abweichungen | aus |
+| Nur mit Farbe | `lightness` / `--lightness` | Helligkeitsfaktor > 0 | 0,9 |
+
+`Radii(min, max, step)` steht für drei positive Meterwerte mit `min ≤ max`.
+Besuche `min + j × step` für ganze j ab 0 bis einschliesslich max,
+falls erreicht. Keine zusätzliche Probe am Ende. Gleiches Minimum und
+Maximum erlaubt genau einen Radius. Grenzen an Dezimalwerten prüfen,
+z. B. `0.1,0.3,0.1`. Anzahl und letzte Probe vorab bestimmen, keine
+fortgesetzte Gleitkommaaddition. MSTP verlangt aufsteigende Bereiche
+(`local.max ≤ meso.min` und `meso.max ≤ broad.min`), ein gemeinsamer
+Grenzradius wie im Altbestand ist zulässig. Jede Skala muss mindestens
+ein eigenes Fenster beitragen. Leere Nachbarschaften und unbrauchbare
+Skalen am konkreten Grid mit ihrer Ursache melden.
+
+[Relief](../src/main/java/ch/so/agi/terrain/relief/Relief.java) erhält
+`skyIllumination`, `localDominance`, `msrm`, `mstp` und `mstpColor` mit
+`write…`-Gegenstücken. Wie in T2.2 folgen auf `RasterSource` oder
+`ElevationBand` das `Window`, die Parameter und beim Schreiben zuletzt
+`Path`. Die Quelle bleibt beim Aufrufer. Die Kurzformen liefern
+`RasterSamples` mit den `DEFAULT`-Werten aus `SkyIlluminationOptions`,
+`LocalDominanceOptions`, `MsrmOptions` und `MstpOptions`. Bei Sky bleibt
+der Radius direkt sichtbar. Nur der Aufruf mit zusätzlichem `Shadow`
+aktiviert die Mischung. Nur `mstpColor` nimmt eine Helligkeit an.
+
+```java
+Relief.skyIllumination(dem, window, 10);
+Relief.localDominance(dem, window);
+Relief.msrm(dem, window);
+Relief.mstp(dem, window);
+
+var band = new ElevationBand(dem, 1);
+var sun = new Relief.Shadow(90, 25, 20, 0.3);
+Relief.writeSkyIllumination(band, window, 10, Relief.SkyIlluminationOptions.DEFAULT, sun, target);
+Relief.writeLocalDominance(band, window,
+        new Relief.LocalDominanceOptions(2, new Relief.Radii(2, 4, 2), 90), dominance);
+Relief.writeMsrm(band, window, new Relief.MsrmOptions(1, 19, 2), relief);
+Relief.writeMstpColor(band, window, Relief.MstpOptions.DEFAULT, 1.2, color);
+```
+
+```sh
+terrain relief sky-illumination dem.tif sky.tif --radius 10
+terrain relief local-dominance dem.tif dominance.tif
+terrain relief msrm dem.tif msrm.tif
+terrain relief mstp dem.tif mstp.tif
+
+terrain relief sky-illumination dem.tif sun.tif --band 1 --radius 10 --compute-shadow \
+  --sun-azimuth 90 --sun-elevation 25 --shadow-distance 20 --shadow-weight 0.3
+terrain relief local-dominance dem.tif near.tif --band 1 --observer-height 2 --radii 2,4,2 --angular-resolution 90
+terrain relief msrm dem.tif small.tif --band 1 --feature-max 19
+terrain relief mstp dem.tif color.tif --band 1 --color --lightness 1.2
+```
+
+### 3. Himmelsbeleuchtung und Schlagschatten
+
+Im Altversuch (41 × 41 Zellen, 1 m, Höhe 100 m, direkter Ostnachbar
+der Mitte 110 m, 16 Richtungen, 3 m, bedeckt, ohne Schatten) liefert
+`normalizeByMax` für die Mitte **0,4261251 im Vollbild und 0,7915395
+im Einzelabruf**. Künftig bezieht sich die Beleuchtung immer auf eine
+freie horizontale Fläche unter demselben Himmel. Kein Histogramm oder
+Maximum der Kachel, des Ausschnitts oder der Quelle erforderlich.
+
+1. Aus [Horizon](../src/main/java/ch/so/agi/terrain/internal/Horizon.java)
+   die Abtastung eines einzelnen Azimuts und dessen maximalen Höhenwinkel
+   wiederverwenden. Wie T2.2 ab der ersten Nachbarzelle, ohne Rauschfilter.
+   Den Winkel jeder Richtung direkt auswerten. Der gemittelte SVF reicht
+   hierfür nicht. Für die Normale die Gradientenermittlung von Hillshade
+   teilen. Bestehende T2.1- und T2.2-Werte unverändert testen.
+2. Für den Einheitsnormalenvektor `n = normalize(−zFactor × east, −zFactor × north, 1)`
+   und Azimut a setze `A = nx sin(a) + ny cos(a)`, `B = nz`. Die untere
+   Grenze `t = max(0, Horizontwinkel, atan2(−A, B))` schliesst Licht von
+   unterhalb des Horizonts und von der Rückseite aus. Intern im Bogenmass.
+3. Für die Himmelshöhe θ verwende die relative Leuchtdichte
+   `1 + k sin(θ)` mit k = 0 für gleichförmigen Himmel und k = 2 für den
+   [bedeckten CIE-Himmel](https://colour.readthedocs.io/en/latest/_modules/colour/phenomena/sky/cie2003.html).
+   Integriere `(A cos(θ) + B sin(θ)) cos(θ) (1 + k sin(θ))` von t bis π/2.
+   Den Mittelwert der folgenden Richtungsbeiträge durch `1/2 + k/3`
+   teilen. Das ergibt den dimensionslosen diffusen Anteil D.
+
+```text
+F = A (π/4 − t/2 − sin(2t)/4) + B cos²(t)/2
+  + k (A cos³(t) + B (1 − sin³(t))) / 3
+```
+
+4. Optional den Horizont im angegebenen Sonnenazimut bis zur eigenen
+   Distanz bestimmen, unabhängig von der Richtungszahl. Sichtbarkeit
+   V = 1 genau wenn die Sonnenhöhe über `max(0, Horizontwinkel)` liegt.
+   Bei Gleichstand ist V = 0. Das Ergebnis `(1 − w) D + w V` ist ein
+   Reliefbildwert von 0 bis 1. Der binäre Anteil beschreibt die freie
+   Sicht zur Sonne. Er erlaubt keine Aussage über die Leistung in W/m².
+
+**Sollwerte.** Freie Ebene 1. Bei waagrechter Fläche und konstant 45°
+hohem Horizont liefert `uniform` 0,5 und `overcast` rund 0,5836837768.
+Im Vorversuch stimmte F in 1 440 Fällen bis auf 4,45 × 10⁻¹⁶ mit
+numerischer Integration über die Himmelshöhe überein (SciPy `quad`,
+beide Modelle, Neigungen 0/12/30/70/85°, relative Azimute alle 15°,
+Horizont −5/0/8/35/45/80°). Für die Java-Abnahme auch die Richtung der
+Normalen am DEM prüfen. Den Sonnenstrahl bei 90° zwischen drei
+diffusen Richtungen durch eine einzelne Mauer sperren. Reichweite,
+Gleichstand, Schattengewicht, Überhöhung und Gradient getrennt variieren.
+
+### 4. Lokale Dominanz
+
+Beobachterhöhe H und Geländehöhen in Metern. Für jedes Paar aus Radius r
+und Azimut a ab Nord die Höhe bei `(r sin(a)/dx, −r cos(a)/dy)` relativ
+zur Mitte bilinear interpolieren. Spalten wachsen nach Osten, Zeilen
+nach Süden. Achsenrichtungen exakt behandeln und Rundungsreste an ganzen
+Zellpositionen ausschliessen. Nur Ecken mit positivem Gewicht verlangen.
+Jede Winkel- und Distanzprobe zählt, auch bei gemeinsamen Stützzellen.
+
+```text
+w(r) = (2r + step) / r
+LD   = Σ w(r) max(0, H + (zMitte − zProbe)) / (H Σ w(r))
+```
+
+Beide Summen laufen über alle Paare. H = 0 macht den Nenner null und
+ist unzulässig. Das Ergebnis ist dimensionslos und nach oben offen.
+Höhere Proben können den Beitrag auf null senken. Eine Prüfung der
+Sichtlinie findet dabei nicht statt. Ein gemeinsamer Faktor für r und
+Schritt kürzt sich im Gewicht heraus. Die räumliche Lage der Proben
+entscheidet, welche Höhen in die Summe eingehen.
+
+**Sollwerte.** Ebene 1. Auf einem Kegel `z = 100 − Distanz in m` am
+Scheitel mit H = 1,7 m, `2,4,2` und 90° folgt
+`1 + (3 × 2 + 2,5 × 4) / (1,7 × 5,5) ≈ 2,71122995`.
+Der alte Kern liefert 2,71123 auf 0,5-, 1- und 2-m-Gittern mit passend
+umgerechneten Pixelradien. Eine schräge Rampe mit abgeschnittenen
+negativen Beiträgen prüft die Interpolation auf rechteckigen Zellen.
+Eine maskierte Ecke bei Gewicht null muss wirkungslos bleiben.
+
+### 5. MSRM mit zwei Mittelwerten
+
+Sei `h = max(dx, dy)` die gröbere Zellweite. Die kleinste auflösbare
+Strukturbreite ist h. Die Wahl von h hält den ersten positiven Radius
+auf beiden Achsen wirksam. Auf quadratischen Gittern gilt die Folge aus
+`terrainvis` und RVT-Py. Für rechteckige Zellen ersetzt h die bisherige
+mittlere Zellweite. Den Radius in Metern je Achse in Zellen umrechnen.
+
+```text
+i = floor(((max(featureMin, h) − h) / (2h)) ^ (1/p))
+n = ceil (((featureMax − h) / (2h)) ^ (1/p))
+R(j) = h × j^p
+MSRM = (M(i) − M(n)) / (n − i)
+```
+
+M(j) mittelt alle Zellzentren im Quadrat mit Halbachse R(j) inklusive
+Mitte. R(0) bedeutet nur die Mitte. Dafür `Terrain.padding(0, step)`
+vermeiden, da es bei festen Ableitungen eine Randzelle liefert. Die
+alten Differenzen aufeinanderfolgender Mittelwerte heben sich in der
+Summe bis auf die beiden Enden auf. Der Divisor bleibt die Anzahl
+der Differenzen. Nur die beiden Endfenster auswerten. Bei vollständiger
+Stützung enthält das äussere Fenster sämtliche Zwischenfenster.
+
+Die Indizes gegen die tatsächliche Breite `h + 2 R(j)` nachprüfen.
+Bei h = 1 m und p = 2 benötigt eine maximale Breite von 19 m einen
+Radius von 9 m, der nächste grössere darstellbare Wert bereits 16 m.
+Bei 20 m und p = 3 sind es 27 m. Immer den letzten **tatsächlichen**
+Radius puffern. Leere Folgen und Überläufe vor dem Lesen abweisen.
+
+**Sollwerte.** Konstante Fläche und Rampe ergeben 0 m. Bei einer
+einzelnen 1-m-Spitze über 100 m auf dem 1-m-Gitter ergeben die
+Vorgaben Radien von 0, 1, 4, 9 und 16 Zellen. Die Mitte hat
+`(1 − 1/1089) / 4 ≈ 0,24977043 m`, im alten Float32-Kern 0,24977112 m.
+Im Test unabhängig alle Mittelwerte und Differenzen direkt ausrechnen,
+auch für i > 0 und invertierte Höhen.
+
+### 6. MSTP als Messung und als Farbbild
+
+Für jedes besuchte Quadrat mit N Zellzentren inklusive Mitte den
+Mittelwert μ und die Populationsstandardabweichung σ bilden. Bei
+konstantem Fenster ist die Abweichung 0, sonst `(zMitte − μ) / σ`.
+Je Skala die Abweichung mit dem grössten Betrag **mit Vorzeichen**
+behalten. Bei exaktem Gleichstand gewinnt der kleinere besuchte Radius.
+Gleiche diskrete Fenster innerhalb einer Skala einmal auswerten.
+Den Term `+ 10⁻⁶ m` aus dem alten Nenner weglassen. So bleibt die
+standardisierte Abweichung bei positiver Skalierung der Höhen gleich.
+
+| Ausgabe | Reihenfolge und Werte |
+|---|---|
+| `mstp` | Drei Float64-Bänder `mstp_local`, `mstp_meso`, `mstp_broad`, Einheit `1`. Positive Werte liegen über dem jeweiligen Mittel. |
+| `mstp --color` | Rot grossräumig, Grün mittel, Blau lokal. Kanalwert `round(255 × (−expm1(−lightness × abs(dev))))`, Alpha 255. Ungültig als vier Nullbytes, gültiges Schwarz bleibt deckend. |
+
+Die Farbfunktion erhält die drei berechneten Werte direkt. Den
+RGBA-Schreibweg von Simple Red Relief nutzen. Keine Zwischendateien
+oder zweite Statistik für das Farbbild.
+
+**Sollwerte.** Eine einzelne Erhöhung bzw. Vertiefung über ebener
+Umgebung ergibt in der Mitte `±√(N − 1)`. Für 1, 2 und 3 Zellen Radius
+lieferte der alte Kern bei ±1 m über 100 m jeweils dieselben RGB-Werte
+(0,99804103, 0,9878334, 0,92157215). Bei +0,125 m über 100 000 m
+ergab er (1, 1, 1). Die Quadrate der absoluten Höhen wurden bereits
+in Float32 gebildet. Im neuen Test müssen sich die Vorzeichen korrekt
+umkehren und die Beträge auch nach einem Offset von 10⁹ m bei exakt
+darstellbaren Höhenstufen gleich bleiben. Einen Vorzeichenwechsel
+zwischen zwei Radien und einen Betragsgleichstand gezielt konstruieren.
+
+### 7. Fenster, Genauigkeit und Speicher
+
+- `Operation`, `Terrain.Tile`, `Edges.STRICT` und `RasterWriter.Tiles`
+  beibehalten. Pro Auftrag Strahlpositionen, Interpolationsgewichte
+  bzw. Fenstergrenzen vorberechnen. `Operation.Padding` aus allen
+  tatsächlich benötigten Zellversätzen je Seite bilden. Bei Sky die
+  Vereinigung aus Gradient, diffusen Strahlen und optionalem Sonnenstrahl
+  verwenden. Bei Dominanz die äussersten beteiligten Interpolationsecken
+  einbeziehen. Bei MSRM und MSTP je Achse alle Zentren bis einschliesslich
+  Radius mit `Terrain.padding` erfassen.
+- Rohwert-NoData und Maske vor Scale und Offset prüfen. Fehlende Mitte
+  oder eine fehlende benötigte Probe macht den Ausgabepixel ungültig,
+  bei MSTP für alle drei Skalen zusammen. Unbenutzte Pufferecken
+  ignorieren. Kein `--compute-edges` für diese Verfahren. Ausserhalb
+  der Quelle fehlen beobachtete Höhen für Horizont und Statistik.
+- Numerische Ausgaben als Float64 mit NaN. Sky und Dominanz je ein Band
+  mit Einheit `1`, MSRM ein Band in `m`. Die Eingabe bleibt auf dem
+  projizierten Metergitter. Fenster, Bandwahl und Wiederöffnung nach
+  [T1](#bandwahl-und-randregeln) prüfen.
+- Für MSRM und MSTP zuerst verschachtelte Fenster von innen nach
+  aussen in fester Reihenfolge erweitern. Nur neu hinzukommende Zellen
+  besuchen. Differenzen zur Mitte in Float64 akkumulieren, für MSTP
+  auch deren Quadrate. Je Ausgabezelle höchstens ein Durchgang
+  über das grösste Quadrat. Für den unabhängigen Test jede Skala separat
+  mit zentrierter Zweipassrechnung prüfen. Summenbilder erst bei
+  gemessenem Bedarf prüfen, inklusive Auslöschung und Kachelgrenzen.
+- Probenzahlen, Potenzen, Offsets, Flächen und Speicherbedarf vor
+  Allokationen prüfen. Keine Arrays über die ganze Quelle für die
+  Dateiausgabe. Parallelität und COG bleiben in T2.5.
+
+### 8. Vorversuche und externe Referenzen
+
+Die folgenden Messungen dienen der Planung. Die [Abnahme](implementation-log.md#t24--weitere-reliefverfahren)
+enthält die Ergebnisse mit Terrain Java. Für die Vorversuche lief
+[RVT-Py 2.2.3](https://rvt-py.readthedocs.io/en/latest/releases_rvtpy.html)
+mit NumPy 2.5.3 unter Python 3.14.7 ausserhalb der deklarierten
+Python-Versionen (`<3.12`). Für die Abnahme unter Python 3.11 wiederholt.
+Den bisherigen Vergleich mit 2.2.1 in
+[verify.py](../src/test/reference/verify.py) getrennt nachvollziehbar halten.
+
+**MSRM.** Zwei mittige, durchgehende Streifen von 4 und 16 m Breite,
+je 1 m über einer Ebene von 100 m, Gitter 129 × 129. Zellzentren auf
+der Grenze zählen mit. Vorgaben 1…20 m und p = 2. Werte in Metern
+an der Mitte, jeweils direkte Endfenster / RVT-Py.
+
+| Zellweite | Radien in Zellen | Streifen 4 m | Streifen 16 m |
+|---|---|---|---|
+| 0,5 m | 0, 1, 4, 9, 16, 25 | 0,16470588 / 0,16470642 | 0,07058824 / 0,07058868 |
+| 2 m | 0, 1, 4, 9 | 0,28070175 / 0,28070068 | 0,17543860 / 0,17543793 |
+
+**Realdaten.** [Solothurn](../examples/fixtures/README.md), `solothurn.tif`,
+0,5 m, Prüfpunkt (Spalte 145, Zeile 121). Bei den MSTP-Vorgaben bleiben
+130 × 82 vollständig gestützte Zellen. Die drei Pixeltripel für RVT-Py
+sind `4,12,4`, `16,32,8` und `40,80,20`.
+
+| Grösse | Direkte Rechnung in Float64 | RVT-Py 2.2.3 |
 |---|---|---|
-| `sky-illumination` | Himmelsmodell, Richtungszahl, Schlagschatten mit Azimut, Höhe und Reichweite in m | Bedeckt, 32 Richtungen, Schatten aus. Schattenparameter nur bei aktiviertem Schatten. |
-| `local-dominance` | Beobachterhöhe, Suchintervall und Schritt in m, Winkelschritt in Grad | 1,7 m und 15° wie in terrainvis. Höhe und Schritte positiv. |
-| `msrm` und `mstp` | Strukturbereich in m und Skalierungsfaktor bzw. Radien je Skala in m | Aufsteigende Skalen, Minimum, Maximum und Schritt je Bereich dokumentieren. Farbgebung getrennt. |
+| MSRM | 0,18244953 m | 0,18245239 m. Maximum der absoluten Fehler über 240 × 192 innere Zellen rund 0,000003051 m. |
+| MSTP lokal, mittel, grossräumig | 0,16297301 / 0,29482772 / 0,72055905 | `max_elevation_deviation` 0,16297236 / 0,29482716 / 0,72055900 |
+| Dominanz, H = 1,7 m, 15° | 2,26306686 mit bilinearer Abtastung | 2,26824881 mit gerundeten Zellpositionen und `20,40,2` Pixeln |
 
-- `sky-illumination` mit gleichförmigem und bedecktem Himmel sowie optionalem
-  Schlagschatten prüfen. Normiere mit einem fachlich definierten Bezugswert.
-  Falls ein Rezept eine Statistik über die gesamte Ausgabe verlangt,
-  ermittle sie einmal über den definierten Ausschnitt.
-- `local-dominance` mit Beobachterhöhe und Suchdistanzen in konsistenten
-  Einheiten liefern. Beim alten Verfahren stehen Pixelradien und Höhenwerte
-  in derselben Formel. Prüfe die Wirkung unterschiedlicher Auflösungen.
-  Bei Beobachterhöhe null wird der alte Nenner null. Lehne diesen Fall
-  für die bisherige Formel ab.
-- `msrm` und `mstp` übernehmen. Leite den Puffer aus den tatsächlich
-  besuchten Radien aller Skalen ab. Trenne die signierten Abweichungen
-  vom MSTP-Farbbild mit breiter, mittlerer und lokaler Skala in R, G und B.
-  Prüfe e4MSTP als eigenständige Erweiterung am selben Beispiel.
+**Himmel.** Auf der freien 41 × 41-Ebene bei 1 m, 10 m Radius und 32
+Richtungen ergab RVT-Py für `uniform` ohne Schatten rund 1 und mit
+Schatten rund 2,71327. Bei `overcast` beide Male 1. Die feste
+Normierung und Mischung aus Abschnitt 3 gegen analytische Sollwerte
+prüfen. Vergleiche mit RVT-Py auf übereinstimmende Teilschritte begrenzen.
 
-**Abnahme.** Wiederhole den Test für bedeckten Himmel mit mehreren
-Kachelgrössen. Vergleiche lokale Statistiken mit direkt summierten
-Fenstern, auch bei grossem Höhenoffset und kleinem Relief. Prüfe eine
-schmale und eine breite Struktur bei 0,5 m und 2 m Auflösung. Vergleiche
-mit RVT-Py bei übereinstimmenden Verfahren. Erweiterte prismatische
-Openness und PCA-Multi-Hillshade bleiben mögliche spätere Ergänzungen.
+**e4MSTP.** Die [Erweiterung](https://rvt-py.readthedocs.io/en/latest/listofvis_emstp.html)
+kombiniert zusätzlich Neigung, zwei SVF, Openness und Dominanz.
+`rvt.blend.e4mstp` scheiterte am Solothurn-Array beim Maskieren mit
+`dem['mstp_1']` (`IndexError`, `blend.py` Zeile 1495). Separat die drei
+Mischfunktionen aus dem [RVT-Kachelbeispiel](https://github.com/EarthObservation/RVT_py/blob/57f820d5c1883406e93b60e44fee6cf33ae91972/examples/tiled_processing/tiled_multiprocess.py)
+mit vorbereiteten Arrays im Speicher ausgeführt. Neigung in Grad,
+SVF mit 16 Richtungen bei 10/20 Zellen und Rauschstufe 0/3, beide
+Openness bei 10 Zellen und Stufe 0, Dominanz und Skalen wie oben,
+Helligkeit 0,9. Am Prüfpunkt ergab RVT-Py für MSTP RGB (122, 59, 34),
+für das separate Rezept (90, 2, 3). Bei der Abnahme auch den Bildausschnitt,
+die Zwischenebenen und die gültige gemeinsame Fläche vergleichen.
+Einen eigenen Befehl erst nach Klärung des Referenzrezepts und einer
+separaten Entscheidung einplanen. PCA-Multi-Hillshade und erweiterte
+prismatische Openness bleiben ebenfalls offen.
+
+### 9. Reihenfolge und Abnahme
+
+1. **Sky Illumination.** Die Richtungsprobe aus T2.2 isolieren, bisherige
+   Ergebnisse absichern, dann diffuse Integration und Sonnenstrahl ergänzen.
+   Den alten Ostnachbarfall bei 1 × 1, 7 × 11, 16 × 16 und gesamtem
+   Fenster bitgleich wiederholen. Horizont und Ergebnis bei 16, 32, 64
+   Richtungen mit einer feineren Winkelstichprobe vergleichen.
+2. **Local Dominance.** Die metrische Radiusfolge mit den Grenzfällen
+   prüfen. Achsen, Zwischenwinkel, Loch im Suchbereich, H = 0, Einzelradius
+   und nicht erreichte Obergrenze durch Java und CLI testen.
+3. **MSRM.** Zuerst die vollständige Folge als unabhängigen Test bauen.
+   Dann die zwei Endfenster implementieren. Tests an Breiten direkt auf,
+   unter und über der Grenze und mit einem Hindernis im äussersten Ring.
+4. **MSTP.** Erst die drei Messbänder, danach die RGBA-Umsetzung prüfen.
+   Die beiden Streifen aus Abschnitt 8 auch als Gräben für MSTP verwenden.
+   Je Auflösung und Skala den gewinnenden Radius durch direkte Fenster
+   ermitteln. Farbkanäle und Alpha bytegenau prüfen.
+5. **Durchgehend prüfen.** Je Verfahren im selben Schritt Java-API, CLI,
+   Tests und Rezept liefern. Implizite und explizite Vorgaben, Wirkung
+   jeder Wahl und Fehlereingaben prüfen. Zwei unterschiedlich skalierte
+   Bänder, PixelIsPoint, Quelle breiter als 256 Zellen, Naht durch
+   Hindernis und Maske, verschobene Fenster und gleiche `--bounds`
+   einbeziehen. Gültigkeit und Werte in Speicher, Einzelabruf und
+   wieder geöffnetem GeoTIFF vergleichen. Bei fremden, doppelten oder
+   wirkungslosen Optionen, Überlauf und Schreibfehler Exit 1, Meldung
+   auf stderr und unverändertes Ziel prüfen.
+6. **Messen und abschliessen.** Die [gemeinsame Abnahme](#gemeinsame-abnahme)
+   anwenden. Für kleine analytische Fälle vorab absolute Fehlergrenzen
+   aus Rundung und Rechenschritten ableiten. Für RVT-Py den Float32-Anteil
+   gesondert ausweisen. Abweichende Definitionen wie die Interpolation
+   separat vergleichen. Auf den lokalen Solothurn-Daten für die Vorgaben
+   und eine grössere Reichweite mit ausreichendem Innenbereich Laufzeit
+   und Speicher messen. Lesen, Rechnen und Schreiben, gelesene Zellen
+   pro Ausgabezelle, Aufwärmen, Wiederholungen und Streuung protokollieren.
+   Ergebnisse und offene Punkte ins [Prüfprotokoll](implementation-log.md)
+   aufnehmen.
+
+### 10. Handbuch und Bilder
+
+Im englischen Handbuch je Befehl eine Referenz unter `docs/relief/` in
+`docs/master.adoc` einbinden. Unter `docs/recipes/relief/` nach Aufgabe
+gruppieren, über `docs/recipes/index.adoc` einbinden und beidseitig
+verlinken. Pro Rezept Java unter `examples/relief/`, denselben CLI-Aufruf,
+Eingabe mit Herkunft, Kontrollpunkt und ein Bild mit Alt-Text, Legende
+und Einheit liefern.
+
+| Verfahren | Erstes Rezept | Vertiefung |
+|---|---|---|
+| Sky Illumination | Bedeckter Himmel über dem Solothurner Oberflächenmodell bei 10 m | Gleichförmiger Himmel und gerichteter Schatten an einer Mauer auf gemeinsamer Skala 0…1 |
+| Local Dominance | Erhöhte Standorte im Geländemodell, Ebene bei 1 markieren | Einfluss der Beobachterhöhe am gleichen Profil |
+| MSRM | Kleinrelief um 0 m mit symmetrischer Skala | Schmaler und breiter Wall bei 0,5 und 2 m mit denselben Darstellungsgrenzen |
+| MSTP | Drei signierte Skalen für denselben Solothurner Ausschnitt | RGB-Zuordnung am selben Prüfpunkt und Vorzeichenverlust an Kuppe und Senke |
+
+[DocImages](../examples/DocImages.java) um die tatsächlichen Ausgaben
+erweitern. Alle Bilder offline mit `./gradlew docImages` erzeugen und
+zwei Läufe per SHA-256 vergleichen. Bei der Umsetzung
+`./gradlew clean check installDist javadoc docImages` mit JDK 25,
+Beispiele und installierte CLI auch mit Java 21 sowie den separaten
+Referenzvergleich ausführen. README, Hilfe, Javadoc und das
+[lokal gebaute Thoth-Biblios-Handbuch](../README.md#handbuch) auf
+Werte, Abbildungen, Navigation und Anker prüfen.
 
 ## T2.5 – Raster-Integration, grosse Daten und Distribution
 

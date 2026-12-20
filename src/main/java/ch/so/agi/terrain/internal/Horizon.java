@@ -6,13 +6,28 @@ import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.SampleType;
 import ch.so.agi.terrain.morphometry.Morphometry.Edges;
 import ch.so.agi.terrain.relief.Relief;
+import ch.so.agi.terrain.relief.Relief.Shadow;
+import ch.so.agi.terrain.relief.Relief.SkyIlluminationOptions;
+import ch.so.agi.terrain.relief.Relief.SkyModel;
 import ch.so.agi.terrain.relief.Relief.SkyViewOptions;
 import java.util.Arrays;
+import java.util.List;
 
 /** Grid-specific samples shared by every cell of one request. */
 public final class Horizon {
     private record Sample(int col, int row, double distance) {}
-    private record Ray(Sample[] samples, double weight) {}
+    private record Ray(Sample[] samples, double weight, double east, double north) {
+        double angle(Terrain.Tile tile, double centre, double factor) {
+            double maximum = Double.NEGATIVE_INFINITY;
+            for (Sample sample : samples) {
+                double height = tile.at(sample.col, sample.row);
+                if (Double.isNaN(height)) return Double.NaN;
+                double rise = finite(factor * (height - centre));
+                maximum = Math.max(maximum, Math.atan2(rise, sample.distance));
+            }
+            return maximum;
+        }
+    }
     record View(double sky, double openness) {}
 
     private final Ray[] rays;
@@ -21,6 +36,11 @@ public final class Horizon {
     final Padding padding;
 
     Horizon(RasterGrid grid, double radius, SkyViewOptions options, double azimuth, int level) {
+        this(grid, radius, options, azimuth, level, Relief.evenAzimuths(options.directions()));
+    }
+
+    private Horizon(RasterGrid grid, double radius, SkyViewOptions options, double azimuth, int level,
+                    List<Double> bearings) {
         requirePositive(radius, "Radius");
         if (!(azimuth >= 0 && azimuth < 360)) throw new IllegalArgumentException("Azimuth must be in [0, 360)");
         double dx = grid.reference().stepX(), dy = -grid.reference().stepY();
@@ -35,17 +55,17 @@ public final class Horizon {
         double steps = Math.ceil(3 * (radius / h - first));
         // Bound the scratch array and all retained offsets before allocating either.
         if (steps < 0) throw empty(radius, dx, dy);
-        if (radius / h > Integer.MAX_VALUE - 1 || (steps + 1) * options.directions() * 48
+        if (radius / h > Integer.MAX_VALUE - 1 || (steps + 1) * bearings.size() * 48
                 > Math.min(Integer.MAX_VALUE - 8L, Runtime.getRuntime().maxMemory() / 2)) {
             throw new IllegalArgumentException("Horizon too large for the requested radius and direction count");
         }
         Sample[] samples = new Sample[(int) steps + 1];
-        rays = new Ray[options.directions()];
+        rays = new Ray[bearings.size()];
         factor = options.zFactor();
         int left = 0, top = 0, right = 0, bottom = 0;
         double sum = 0;
         int i = 0;
-        for (double direction : Relief.evenAzimuths(options.directions())) {
+        for (double direction : bearings) {
             double angle = Math.toRadians(direction);
             double east = Math.sin(angle), south = -Math.cos(angle);
             int count = 0;
@@ -70,7 +90,7 @@ public final class Horizon {
                 case 2 -> 0.1 + 0.9 * Math.pow(cosine, 8);
                 default -> 1;
             };
-            rays[i++] = new Ray(Arrays.copyOf(samples, count), weight);
+            rays[i++] = new Ray(Arrays.copyOf(samples, count), weight, east, -south);
             sum += weight;
         }
         weightSum = sum;
@@ -85,13 +105,8 @@ public final class Horizon {
     View view(Terrain.Tile tile, double centre, boolean invert) {
         double sky = 0, angles = 0;
         for (Ray ray : rays) {
-            double maximum = Double.NEGATIVE_INFINITY;
-            for (Sample sample : ray.samples) {
-                double height = tile.at(sample.col, sample.row);
-                if (Double.isNaN(height)) return null;
-                double rise = finite(factor * (invert ? centre - height : height - centre));
-                maximum = Math.max(maximum, Math.atan2(rise, sample.distance));
-            }
+            double maximum = ray.angle(tile, centre, invert ? -factor : factor);
+            if (Double.isNaN(maximum)) return null;
             angles += maximum;
             sky += (1 - Math.sin(Math.max(0, maximum))) * ray.weight;
         }
@@ -118,5 +133,46 @@ public final class Horizon {
     public static Operation openness(RasterGrid grid, double radius, SkyViewOptions options, boolean invert) {
         return new Horizon(grid, radius, options, 0, 0)
                 .measure(invert ? "negative_openness" : "positive_openness", true, invert);
+    }
+
+    public static Operation skyIllumination(RasterGrid grid, double radius, SkyIlluminationOptions light, Shadow shadow) {
+        var search = new SkyViewOptions(light.directions(), 0, light.zFactor());
+        var sky = new Horizon(grid, radius, search, 0, 0);
+        var sun = shadow == null ? null
+                : new Horizon(grid, shadow.distanceMetres(), search, 0, 0, List.of(shadow.sunAzimuth()));
+        double elevation = shadow == null ? 0 : Math.toRadians(shadow.sunElevation());
+        var margin = sky.padding.union(new Padding(1, 1, 1, 1));
+        double k = light.skyModel() == SkyModel.OVERCAST ? 2 : 0;
+        return new Operation(bands("1", "sky_illumination"), Edges.STRICT, 0,
+                sun == null ? margin : margin.union(sun.padding), SampleType.Float64, (tile, centre, out, i) -> {
+            var gradient = Gradient.at(tile, light.method());
+            double slope = gradient.magnitude();
+            if (Double.isNaN(slope)) return;
+            double up = 1 / Math.hypot(1, finite(slope * sky.factor));
+            double east = -gradient.east() * sky.factor * up;
+            double north = -gradient.north() * sky.factor * up;
+            double sum = 0;
+            for (Ray ray : sky.rays) {
+                double angle = ray.angle(tile, centre, sky.factor);
+                if (Double.isNaN(angle)) return;
+                sum += irradiance(east * ray.east + north * ray.north, up, angle, k);
+            }
+            double value = Math.clamp(sum / sky.rays.length / (0.5 + k / 3), 0, 1);
+            if (sun != null) {
+                double horizon = sun.rays[0].angle(tile, centre, sky.factor);
+                if (Double.isNaN(horizon)) return;
+                double visible = elevation > Math.max(0, horizon) ? 1 : 0;
+                value += shadow.weight() * (visible - value);
+            }
+            out.doubles()[i] = value;
+        });
+    }
+
+    // Integrate projected sky luminance (1 + k sin elevation) above the terrain and tangent plane.
+    private static double irradiance(double horizontal, double up, double horizon, double k) {
+        double t = Math.max(Math.max(0, horizon), Math.atan2(-horizontal, up));
+        double c = Math.cos(t), s = Math.sin(t);
+        return horizontal * (Math.PI / 4 - t / 2 - s * c / 2) + up * c * c / 2
+                + k * (horizontal * c * c * c + up * (1 - s * s * s)) / 3;
     }
 }

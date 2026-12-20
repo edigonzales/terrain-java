@@ -21,6 +21,8 @@ Use <<recipe-archaeology,Horizons and earthworks>> to explore an artificial bank
 compare VAT presets and render Simple Red Relief.
 Try <<recipe-occlusion,Diffuse light on buildings and streets>> to compare
 raytracing with the horizon approximation and add reflected light.
+Explore <<recipe-scales,Light, height and scale>> for sky illumination, local dominance,
+multi-scale relief and topographic position.
 
 Run `./gradlew docImages` from the repository root to rebuild all figures.
 The task runs the examples in a temporary directory and renders the actual

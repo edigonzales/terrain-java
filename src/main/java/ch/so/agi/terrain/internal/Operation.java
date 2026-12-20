@@ -23,7 +23,12 @@ public final class Operation {
     final SampleType type;
     final Padding padding;
 
-    record Padding(int left, int top, int right, int bottom) {}
+    record Padding(int left, int top, int right, int bottom) {
+        Padding union(Padding other) {
+            return new Padding(Math.max(left, other.left), Math.max(top, other.top),
+                    Math.max(right, other.right), Math.max(bottom, other.bottom));
+        }
+    }
 
     private Operation(List<BandMetadata> bands, Edges edges, double radius, Cell cell) {
         this(bands, edges, radius, null, SampleType.Float64, cell);
@@ -63,6 +68,12 @@ public final class Operation {
                 OptionalDouble.empty(), OptionalDouble.empty(), Optional.of(unit), Optional.empty())).toList();
     }
 
+    static List<BandMetadata> rgba() {
+        return List.of("Red", "Green", "Blue", "Alpha").stream()
+                .map(role -> new BandMetadata(Optional.of(role), OptionalDouble.empty(), OptionalDouble.empty(),
+                        Optional.empty(), Optional.of(role))).toList();
+    }
+
     static double finite(double value) {
         if (!Double.isFinite(value)) throw new IllegalArgumentException("Terrain calculation overflow");
         return value;
@@ -75,6 +86,18 @@ public final class Operation {
 
         static Gradient at(Terrain.Tile tile) {
             return central(tile.at(1, 0), tile.at(-1, 0), tile.at(0, -1), tile.at(0, 1), tile.dx, tile.dy);
+        }
+
+        static Gradient horn(double e, double w, double n, double s, double ne, double nw,
+                             double se, double sw, double dx, double dy) {
+            return new Gradient(((ne - nw) + 2 * (e - w) + (se - sw)) / (8 * dx),
+                                ((nw - sw) + 2 * (n - s) + (ne - se)) / (8 * dy));
+        }
+
+        static Gradient at(Terrain.Tile tile, GradientMethod method) {
+            if (method != GradientMethod.HORN) return at(tile);
+            return horn(tile.at(1, 0), tile.at(-1, 0), tile.at(0, -1), tile.at(0, 1),
+                    tile.at(1, -1), tile.at(-1, -1), tile.at(1, 1), tile.at(-1, 1), tile.dx, tile.dy);
         }
 
         double magnitude() {
@@ -159,8 +182,7 @@ public final class Operation {
             }
             double dx = tile.dx, dy = tile.dy;
             var gradient = horn
-                    ? new Gradient(((ne - nw) + 2 * (e - w) + (se - sw)) / (8 * dx),
-                                   ((nw - sw) + 2 * (n - s) + (ne - se)) / (8 * dy))
+                    ? Gradient.horn(e, w, n, s, ne, nw, se, sw, dx, dy)
                     : Gradient.central(e, w, n, s, dx, dy);
             double p = gradient.east(), q = gradient.north();
             double g = finite(gradient.magnitude());

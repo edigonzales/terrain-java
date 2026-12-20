@@ -7,6 +7,7 @@ import ch.so.agi.raster.RasterSource;
 import ch.so.agi.terrain.internal.AmbientOcclusion;
 import ch.so.agi.terrain.internal.Archaeology;
 import ch.so.agi.terrain.internal.Horizon;
+import ch.so.agi.terrain.internal.Landforms;
 import ch.so.agi.terrain.internal.Operation;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import java.io.IOException;
@@ -21,10 +22,10 @@ import java.util.stream.IntStream;
  * Supply heights in metres after scale and offset. Keep the source open until return.
  * Windows limit output only. Missing support gives NaN in numeric bands.
  * Results are caller-owned and pixel-interleaved in row-major order. Numeric results use Float64.
- * Simple Red Relief uses UInt8 RGBA with transparent black for missing support.
+ * Simple Red Relief and MSTP colour use UInt8 RGBA with transparent black for missing support.
  * Writers create new tiled GeoTIFFs. Invalid settings cause IllegalArgumentException.
  * Azimuths point towards the light or preferred sky direction, clockwise from grid north in [0, 360) degrees.
- * Intensities range from 0 to 1 and exclude cast shadows.
+ * Intensities range from 0 to 1 with optional cast shadows for sky illumination.
  * Direction lists accept 1 to 65535 distinct azimuths. A stack must also fit a
  * default Float64 tile (at most 4095 bands before compression).
  */
@@ -565,12 +566,16 @@ public final class Relief {
 
         /** Validate the horizon settings. */
         public SkyViewOptions {
-            if (directions < 3 || directions > 65535) {
-                throw new IllegalArgumentException("Expected 3 to 65535 horizon directions");
-            }
+            checkHorizon(directions, zFactor);
             if (noise < 0 || noise > 3) throw new IllegalArgumentException("Noise level must be 0 to 3");
-            Operation.requirePositive(zFactor, "Z factor");
         }
+    }
+
+    private static void checkHorizon(int directions, double zFactor) {
+        if (directions < 3 || directions > 65535) {
+            throw new IllegalArgumentException("Expected 3 to 65535 horizon directions");
+        }
+        Operation.requirePositive(zFactor, "Z factor");
     }
 
     /** VAT uses 16 directions, central differences and light from 315 degrees.
@@ -1449,6 +1454,712 @@ public final class Relief {
     public static void writeSimpleRedRelief(ElevationBand dem, Window window,
             double radiusMetres, Path target) throws IOException {
         Archaeology.simpleRedRelief(RasterGrid.from(dem.source().metadata()), radiusMetres)
+                .write(dem, window, target);
+    }
+
+    /** Relative sky luminance as a function of elevation above the horizon. */
+    public enum SkyModel {
+        /** Constant luminance. */
+        UNIFORM,
+        /** CIE overcast sky, three times brighter at zenith than at the horizon. */
+        OVERCAST
+    }
+
+    /**
+     * Diffuse light relative to a horizontal surface under open sky.
+     * @param skyModel luminance distribution
+     * @param directions equally spaced bearings from north, 3 to 65535
+     * @param method gradient estimator for the surface normal
+     * @param zFactor positive exaggeration for both surface and obstacles
+     */
+    public record SkyIlluminationOptions(SkyModel skyModel, int directions, GradientMethod method, double zFactor) {
+        /** Overcast, 32 directions, central differences and true heights. */
+        public static final SkyIlluminationOptions DEFAULT =
+                new SkyIlluminationOptions(SkyModel.OVERCAST, 32, SlopeOptions.DEFAULT.method(), 1);
+
+        /** Check the model and sampling parameters. */
+        public SkyIlluminationOptions {
+            Objects.requireNonNull(skyModel);
+            Objects.requireNonNull(method);
+            checkHorizon(directions, zFactor);
+        }
+    }
+
+    /**
+     * Optional binary sun visibility mixed with diffuse light.
+     * @param sunAzimuth degrees clockwise from grid north in [0, 360)
+     * @param sunElevation degrees above the horizon, 0 to 90
+     * @param distanceMetres positive search distance along the sun bearing
+     * @param weight visibility fraction strictly between 0 and 1
+     */
+    public record Shadow(double sunAzimuth, double sunElevation, double distanceMetres, double weight) {
+        /**
+         * Sun at 315 degrees and 35 degrees elevation with 20 percent weight.
+         * @param distanceMetres horizontal range in metres
+         */
+        public Shadow(double distanceMetres) {
+            this(SUN_AZIMUTH, HillshadeOptions.DEFAULT.sunElevation(), distanceMetres, 0.2);
+        }
+
+        /** Check the solar angles, distance and weight. */
+        public Shadow {
+            if (!(sunAzimuth >= 0 && sunAzimuth < 360)) throw new IllegalArgumentException("Sun azimuth must be in [0, 360)");
+            if (!(sunElevation >= 0 && sunElevation <= 90)) throw new IllegalArgumentException("Sun elevation must be in [0, 90]");
+            Operation.requirePositive(distanceMetres, "Shadow distance");
+            if (!(weight > 0 && weight < 1)) throw new IllegalArgumentException("Shadow weight must be in (0, 1)");
+        }
+    }
+
+    /**
+     * Sample min + j times step up to and including max if reached.
+     * @param min first radius in metres, positive
+     * @param max largest allowed radius in metres, at least min
+     * @param step positive increment in metres
+     */
+    public record Radii(double min, double max, double step) {
+        /** Check the interval and step. */
+        public Radii {
+            Operation.requirePositive(min, "Minimum radius");
+            Operation.requirePositive(max, "Maximum radius");
+            Operation.requirePositive(step, "Radius step");
+            if (max < min) throw new IllegalArgumentException("Maximum radius must be at least the minimum");
+        }
+    }
+
+    /**
+     * Polar sampling for local dominance.
+     * @param observerHeightMetres positive height above the centre
+     * @param radii search distances in metres
+     * @param angularResolution degree step from north, a positive divisor of 360 up to 180
+     */
+    public record LocalDominanceOptions(double observerHeightMetres, Radii radii, int angularResolution) {
+        /** Observer at 1.7 m, 10 to 20 m by 1 m, every 15 degrees. */
+        public static final LocalDominanceOptions DEFAULT = new LocalDominanceOptions(1.7, new Radii(10, 20, 1), 15);
+
+        /** Check the observer and azimuth spacing. */
+        public LocalDominanceOptions {
+            Operation.requirePositive(observerHeightMetres, "Observer height");
+            Objects.requireNonNull(radii);
+            if (angularResolution <= 0 || angularResolution > 180 || 360 % angularResolution != 0) {
+                throw new IllegalArgumentException("Angular resolution must divide 360 and be in [1, 180]");
+            }
+        }
+    }
+
+    /**
+     * Structure widths for the multi-scale relief model.
+     * @param featureMinMetres minimum width, at least zero, resolved down to the longer cell side
+     * @param featureMaxMetres maximum width, larger than the minimum and the longer cell side
+     * @param scalingFactor positive integer exponent of the radius series
+     */
+    public record MsrmOptions(double featureMinMetres, double featureMaxMetres, int scalingFactor) {
+        /** Widths 1 to 20 m with quadratic spacing. */
+        public static final MsrmOptions DEFAULT = new MsrmOptions(1, 20, 2);
+
+        /** Check widths and exponent. */
+        public MsrmOptions {
+            if (!(featureMinMetres >= 0 && featureMaxMetres > featureMinMetres && Double.isFinite(featureMaxMetres))) {
+                throw new IllegalArgumentException("Expected finite feature widths with 0 <= minimum < maximum");
+            }
+            if (scalingFactor < 1) throw new IllegalArgumentException("Scaling factor must be positive");
+        }
+    }
+
+    /**
+     * Increasing scale ranges for multi-scale topographic position. Boundaries may coincide.
+     * @param localScale local radii in metres
+     * @param mesoScale intermediate radii in metres
+     * @param broadScale broad radii in metres
+     */
+    public record MstpOptions(Radii localScale, Radii mesoScale, Radii broadScale) {
+        /** Radii 2, 4, 6 m then 8, 12, 16 m and 20, 30, 40 m. */
+        public static final MstpOptions DEFAULT = new MstpOptions(
+                new Radii(2, 6, 2), new Radii(8, 16, 4), new Radii(20, 40, 10));
+
+        /** Check scale order. */
+        public MstpOptions {
+            if (localScale.max() > mesoScale.min() || mesoScale.max() > broadScale.min()) {
+                throw new IllegalArgumentException("MSTP ranges must be ordered local, meso, broad without overlap");
+            }
+        }
+    }
+
+    /** Default multiplier of absolute standardised deviation for MSTP colour. */
+    public static final double MSTP_LIGHTNESS = 0.9;
+
+    /**
+     * Sky illumination relative to a free horizontal surface with the default settings without cast shadows.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @return light fraction in [0, 1]
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples skyIllumination(RasterSource dem, Window window,
+            double radiusMetres) throws IOException {
+        return skyIllumination(new ElevationBand(dem, 0), window, radiusMetres);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface with the default settings without cast shadows.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(RasterSource dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeSkyIllumination(new ElevationBand(dem, 0), window, radiusMetres, target);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface with the default settings without cast shadows.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @return light fraction in [0, 1]
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples skyIllumination(ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
+        return skyIllumination(dem, window, radiusMetres, SkyIlluminationOptions.DEFAULT);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface with the default settings without cast shadows.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(ElevationBand dem, Window window,
+            double radiusMetres, Path target) throws IOException {
+        writeSkyIllumination(dem, window, radiusMetres, SkyIlluminationOptions.DEFAULT, target);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface without cast shadows.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @return light fraction in [0, 1]
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples skyIllumination(RasterSource dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options) throws IOException {
+        return skyIllumination(new ElevationBand(dem, 0), window, radiusMetres, options);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface without cast shadows.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(RasterSource dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Path target) throws IOException {
+        writeSkyIllumination(new ElevationBand(dem, 0), window, radiusMetres, options, target);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface without cast shadows.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @return light fraction in [0, 1]
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples skyIllumination(ElevationBand dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options) throws IOException {
+        return Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, null)
+                .compute(dem, window);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface without cast shadows.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(ElevationBand dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Path target) throws IOException {
+        Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, null)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param shadow sun direction, range and visibility weight
+     * @return light fraction in [0, 1]
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples skyIllumination(RasterSource dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Shadow shadow) throws IOException {
+        return skyIllumination(new ElevationBand(dem, 0), window, radiusMetres, options, shadow);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param shadow sun direction, range and visibility weight
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(RasterSource dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Shadow shadow, Path target) throws IOException {
+        writeSkyIllumination(new ElevationBand(dem, 0), window, radiusMetres, options, shadow, target);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param shadow sun direction, range and visibility weight
+     * @return light fraction in [0, 1]
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples skyIllumination(ElevationBand dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Shadow shadow) throws IOException {
+        return Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, Objects.requireNonNull(shadow))
+                .compute(dem, window);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param shadow sun direction, range and visibility weight
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(ElevationBand dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Shadow shadow, Path target) throws IOException {
+        Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, Objects.requireNonNull(shadow))
+                .write(dem, window, target);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @return dimensionless dominance, 1 on level ground
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples localDominance(RasterSource dem, Window window) throws IOException {
+        return localDominance(new ElevationBand(dem, 0), window);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeLocalDominance(RasterSource dem, Window window,
+            Path target) throws IOException {
+        writeLocalDominance(new ElevationBand(dem, 0), window, target);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @return dimensionless dominance, 1 on level ground
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples localDominance(ElevationBand dem, Window window) throws IOException {
+        return localDominance(dem, window, LocalDominanceOptions.DEFAULT);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeLocalDominance(ElevationBand dem, Window window,
+            Path target) throws IOException {
+        writeLocalDominance(dem, window, LocalDominanceOptions.DEFAULT, target);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @return dimensionless dominance, 1 on level ground
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples localDominance(RasterSource dem, Window window,
+            LocalDominanceOptions options) throws IOException {
+        return localDominance(new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeLocalDominance(RasterSource dem, Window window,
+            LocalDominanceOptions options, Path target) throws IOException {
+        writeLocalDominance(new ElevationBand(dem, 0), window, options, target);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @return dimensionless dominance, 1 on level ground
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples localDominance(ElevationBand dem, Window window,
+            LocalDominanceOptions options) throws IOException {
+        return Landforms.localDominance(RasterGrid.from(dem.source().metadata()), options)
+                .compute(dem, window);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeLocalDominance(ElevationBand dem, Window window,
+            LocalDominanceOptions options, Path target) throws IOException {
+        Landforms.localDominance(RasterGrid.from(dem.source().metadata()), options)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Multi-scale relief from nested square means with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @return signed relief in metres
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples msrm(RasterSource dem, Window window) throws IOException {
+        return msrm(new ElevationBand(dem, 0), window);
+    }
+
+    /**
+     * Multi-scale relief from nested square means with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMsrm(RasterSource dem, Window window,
+            Path target) throws IOException {
+        writeMsrm(new ElevationBand(dem, 0), window, target);
+    }
+
+    /**
+     * Multi-scale relief from nested square means with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @return signed relief in metres
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples msrm(ElevationBand dem, Window window) throws IOException {
+        return msrm(dem, window, MsrmOptions.DEFAULT);
+    }
+
+    /**
+     * Multi-scale relief from nested square means with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMsrm(ElevationBand dem, Window window,
+            Path target) throws IOException {
+        writeMsrm(dem, window, MsrmOptions.DEFAULT, target);
+    }
+
+    /**
+     * Multi-scale relief from nested square means.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @return signed relief in metres
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples msrm(RasterSource dem, Window window,
+            MsrmOptions options) throws IOException {
+        return msrm(new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * Multi-scale relief from nested square means.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMsrm(RasterSource dem, Window window,
+            MsrmOptions options, Path target) throws IOException {
+        writeMsrm(new ElevationBand(dem, 0), window, options, target);
+    }
+
+    /**
+     * Multi-scale relief from nested square means.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @return signed relief in metres
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples msrm(ElevationBand dem, Window window,
+            MsrmOptions options) throws IOException {
+        return Landforms.msrm(RasterGrid.from(dem.source().metadata()), options)
+                .compute(dem, window);
+    }
+
+    /**
+     * Multi-scale relief from nested square means.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMsrm(ElevationBand dem, Window window,
+            MsrmOptions options, Path target) throws IOException {
+        Landforms.msrm(RasterGrid.from(dem.source().metadata()), options)
+                .write(dem, window, target);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @return local, meso and broad deviations, interleaved
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstp(RasterSource dem, Window window) throws IOException {
+        return mstp(new ElevationBand(dem, 0), window);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstp(RasterSource dem, Window window,
+            Path target) throws IOException {
+        writeMstp(new ElevationBand(dem, 0), window, target);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @return local, meso and broad deviations, interleaved
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstp(ElevationBand dem, Window window) throws IOException {
+        return mstp(dem, window, MstpOptions.DEFAULT);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstp(ElevationBand dem, Window window,
+            Path target) throws IOException {
+        writeMstp(dem, window, MstpOptions.DEFAULT, target);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @return local, meso and broad deviations, interleaved
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstp(RasterSource dem, Window window,
+            MstpOptions options) throws IOException {
+        return mstp(new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstp(RasterSource dem, Window window,
+            MstpOptions options, Path target) throws IOException {
+        writeMstp(new ElevationBand(dem, 0), window, options, target);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @return local, meso and broad deviations, interleaved
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstp(ElevationBand dem, Window window,
+            MstpOptions options) throws IOException {
+        return Landforms.mstp(RasterGrid.from(dem.source().metadata()), options)
+                .compute(dem, window);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstp(ElevationBand dem, Window window,
+            MstpOptions options, Path target) throws IOException {
+        Landforms.mstp(RasterGrid.from(dem.source().metadata()), options)
+                .write(dem, window, target);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @return UInt8 RGBA, transparent for missing support
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstpColor(RasterSource dem, Window window) throws IOException {
+        return mstpColor(new ElevationBand(dem, 0), window);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order with the default settings.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstpColor(RasterSource dem, Window window,
+            Path target) throws IOException {
+        writeMstpColor(new ElevationBand(dem, 0), window, target);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @return UInt8 RGBA, transparent for missing support
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstpColor(ElevationBand dem, Window window) throws IOException {
+        return mstpColor(dem, window, MstpOptions.DEFAULT, MSTP_LIGHTNESS);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order with the default settings.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstpColor(ElevationBand dem, Window window,
+            Path target) throws IOException {
+        writeMstpColor(dem, window, MstpOptions.DEFAULT, MSTP_LIGHTNESS, target);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param lightness positive colour multiplier, default 0.9
+     * @return UInt8 RGBA, transparent for missing support
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstpColor(RasterSource dem, Window window,
+            MstpOptions options, double lightness) throws IOException {
+        return mstpColor(new ElevationBand(dem, 0), window, options, lightness);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order.
+     * @param dem open source, band 0
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param lightness positive colour multiplier, default 0.9
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstpColor(RasterSource dem, Window window,
+            MstpOptions options, double lightness, Path target) throws IOException {
+        writeMstpColor(new ElevationBand(dem, 0), window, options, lightness, target);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param lightness positive colour multiplier, default 0.9
+     * @return UInt8 RGBA, transparent for missing support
+     * @throws IOException if reading fails
+     */
+    public static RasterSamples mstpColor(ElevationBand dem, Window window,
+            MstpOptions options, double lightness) throws IOException {
+        return Landforms.mstpColor(RasterGrid.from(dem.source().metadata()), options, lightness)
+                .compute(dem, window);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order.
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param lightness positive colour multiplier, default 0.9
+     * @param target new GeoTIFF path
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstpColor(ElevationBand dem, Window window,
+            MstpOptions options, double lightness, Path target) throws IOException {
+        Landforms.mstpColor(RasterGrid.from(dem.source().metadata()), options, lightness)
                 .write(dem, window, target);
     }
 }

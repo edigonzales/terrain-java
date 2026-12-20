@@ -3,7 +3,8 @@
 Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
 Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
 Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
-Sky-View Factor, Openness, VAT, Simple Red Relief und Ambient Occlusion.
+Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
+Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
@@ -143,7 +144,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
   Normalen und allen drei Schummerungen setzt `--compute-edges` das
   Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
 - Numerische Ausgaben enthalten Float64-Werte mit NaN als NoData.
-  Simple Red Relief liefert UInt8-RGBA mit transparenten Lücken. Das horizontale
+  Simple Red Relief und `mstp --color` liefern UInt8-RGBA mit transparenten Lücken. Das horizontale
   CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
 
 ## Verfahren und Optionen
@@ -222,5 +223,24 @@ Die Horizontnäherung integriert das direkte Licht in 32 Richtungen.
 Die [Referenz](docs/relief/ambient-occlusion.adoc) beschreibt die
 Parameter und Formeln. Die [drei Beispiele](docs/recipes/relief/ambient-occlusion.adoc)
 vergleichen die Verfahren und zeigen den Einfluss reflektierten Lichts.
+
+## Himmelsbeleuchtung und Mehrskalenrelief
+
+```sh
+terrain relief sky-illumination dsm.tif light.tif --radius 10
+terrain relief local-dominance dem.tif dominance.tif
+terrain relief msrm dem.tif relief.tif
+terrain relief mstp dem.tif position.tif
+terrain relief mstp dem.tif color.tif --color
+```
+
+[Sky Illumination](docs/relief/sky-illumination.adoc) bezieht die Neigung
+der Fläche ein. `--compute-shadow` mischt die direkte Sicht zur Sonne bei.
+[Lokale Dominanz](docs/relief/local-dominance.adoc) ergibt auf ebener
+Fläche 1. [MSRM](docs/relief/msrm.adoc) misst Relief in Metern.
+[MSTP](docs/relief/mstp.adoc) liefert drei vorzeichenbehaftete,
+standardisierte Abweichungen. `--color` zeigt deren Beträge in umgekehrter
+Bandfolge als RGB mit Alpha. Die [acht Beispiele](docs/recipes/relief/scales.adoc)
+zeigen auch den Einfluss von Auflösung und Beobachterhöhe.
 
 Der [Etappenplan](docs/roadmap.md) beschreibt den weiteren Ausbau.

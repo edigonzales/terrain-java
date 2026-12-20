@@ -5,9 +5,7 @@ import ch.so.agi.raster.RasterReader;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
-import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
-import ch.so.agi.terrain.relief.Relief.SkyViewOptions;
-import ch.so.agi.terrain.relief.Relief.VatPreset;
+import ch.so.agi.terrain.relief.Relief.*;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.NoSuchFileException;
@@ -23,9 +21,16 @@ final class TerrainCli {
     private static final List<String> MORPHOMETRY = List.of("slope", "aspect", "normals", "profile-curvature",
             "plan-curvature", "tri", "tpi", "roughness");
     private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm",
-            "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion");
-    private static final Set<String> AMBIENT_OPTIONS = Set.of("--method", "--bias", "--z-factor", "--directions",
-            "--rays", "--bounces", "--reflectance");
+            "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
+            "sky-illumination", "local-dominance", "msrm", "mstp");
+    private static final Map<String, Set<String>> OPTIONS = Map.of(
+            "ambient-occlusion", Set.of("--method", "--bias", "--z-factor", "--directions",
+                    "--rays", "--bounces", "--reflectance"),
+            "sky-illumination", Set.of("--sky-model", "--directions", "--z-factor", "--method", "--compute-shadow",
+                    "--sun-azimuth", "--sun-elevation", "--shadow-distance", "--shadow-weight"),
+            "local-dominance", Set.of("--observer-height", "--radii", "--angular-resolution"),
+            "msrm", Set.of("--feature-min", "--feature-max", "--scaling-factor"),
+            "mstp", Set.of("--local-scale", "--meso-scale", "--broad-scale", "--color", "--lightness"));
     private static final String COMMON = """
             terrain <group> <command> <dem.tif> <output.tif> [options]
 
@@ -35,7 +40,7 @@ final class TerrainCli {
               --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
             Choose at most one extent. It limits output only. Default is the whole raster.
             Writes a new GeoTIFF. Numeric results use Float64 and NaN for missing support.
-            Simple Red Relief uses UInt8 RGBA and transparent black for missing support.
+            Simple Red Relief and mstp --color use UInt8 RGBA and transparent black for missing support.
             """;
     private static final String MORPHOMETRY_HELP = """
 
@@ -108,6 +113,36 @@ final class TerrainCli {
             horizon only
               --directions <count>                  Positive sector count (default 32)
             Requires valid heights throughout the disk. No edge extrapolation.
+
+            sky-illumination returns light relative to a clear horizontal surface (0 to 1).
+              --radius <metres>                     Required, must reach a cell in every direction
+              --sky-model overcast|uniform          CIE overcast (default) or constant luminance
+              --directions <count>                  3 to 65535 from north (default 32)
+              --method zevenbergen-thorne|horn      Central (default) or weighted differences
+              --z-factor <factor>                   Positive exaggeration of slopes and horizons (default 1)
+              --compute-shadow                      Mix in direct sun visibility (default off)
+            Only with --compute-shadow
+              --sun-azimuth <degrees>               From grid north in [0, 360) (default 315)
+              --sun-elevation <degrees>             Above horizon, 0 to 90 (default 35)
+              --shadow-distance <metres>            Positive, reaches a neighbour (default radius)
+              --shadow-weight <fraction>            In (0, 1) (default 0.2)
+
+            local-dominance is 1 on a level surface and can exceed 1.
+              --observer-height <metres>            Positive (default 1.7)
+              --radii <min,max,step>                Search distances in metres (default 10,20,1)
+              --angular-resolution <degrees>        Positive divisor of 360 up to 180 (default 15)
+            msrm returns signed multi-scale relief in metres.
+              --feature-min <metres>                Non-negative minimum width (default 1)
+              --feature-max <metres>                Above minimum and longer cell side (default 20)
+              --scaling-factor <integer>            Positive radius exponent (default 2)
+            mstp returns signed standardised deviations in local, meso, broad order.
+              --local-scale <min,max,step>          Metres (default 2,6,2)
+              --meso-scale <min,max,step>           Metres (default 8,16,4)
+              --broad-scale <min,max,step>          Metres (default 20,40,10)
+              --color                               Broad, meso, local magnitudes as RGB with alpha
+              --lightness <factor>                  Positive, only with --color (default 0.9)
+            Use positive radius triples with min <= max. MSTP ranges must be ordered,
+            with distinct windows. All four require full support. No edge extrapolation.
             """;
 
     private TerrainCli() {}
@@ -175,19 +210,21 @@ final class TerrainCli {
         var preset = VatPreset.COMBINED;
         Integer opacity = null;
         boolean occlusion = command.equals("ambient-occlusion");
-        var lightOptions = new HashMap<String, String>();
+        boolean illumination = command.equals("sky-illumination");
+        var specific = OPTIONS.getOrDefault(command, Set.of());
+        var options = new HashMap<String, String>();
         var seen = new HashSet<String>();
         for (int i = 4; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
-            boolean ambientOption = occlusion && AMBIENT_OPTIONS.contains(option);
-            boolean allowed = ambientOption || switch (option) {
+            boolean commandOption = specific.contains(option);
+            boolean allowed = commandOption || switch (option) {
                 case "--band", "--window", "--bounds" -> true;
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
                 case "--compute-edges" -> gradient;
-                case "--radius" -> occlusion || sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
+                case "--radius" -> illumination || occlusion || sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
                 case "--shape" -> command.equals("tpi") || command.equals("slrm");
                 case "--sun-elevation" -> shade;
                 case "--sun-azimuth" -> command.equals("hillshade");
@@ -200,6 +237,10 @@ final class TerrainCli {
                 default -> false;
             };
             if (!allowed) throw new IllegalArgumentException("Invalid option for " + command + ": " + option);
+            if (option.equals("--compute-shadow") || option.equals("--color")) {
+                options.put(option, "true");
+                continue;
+            }
             if (option.equals("--compute-edges")) {
                 edges = Edges.EXTRAPOLATE;
                 continue;
@@ -208,8 +249,8 @@ final class TerrainCli {
                 throw new IllegalArgumentException("Missing value for " + option);
             }
             String value = args[i];
-            if (ambientOption) {
-                lightOptions.put(option, value);
+            if (commandOption) {
+                options.put(option, value);
                 continue;
             }
             switch (option) {
@@ -252,7 +293,7 @@ final class TerrainCli {
         if (seen.contains("--directions") && seen.contains("--azimuths")) {
             throw new IllegalArgumentException("Choose --directions or --azimuths");
         }
-        if ((sky || occlusion || command.equals("slrm")) && radius == null) {
+        if ((illumination || sky || occlusion || command.equals("slrm")) && radius == null) {
             throw new IllegalArgumentException(command + " requires --radius");
         }
         if (opacity != null && preset != VatPreset.COMBINED) {
@@ -260,7 +301,7 @@ final class TerrainCli {
         }
         var search = sky ? new SkyViewOptions(directions, noise, factor) : null;
         if (seen.contains("--shape") && radius == null) throw new IllegalArgumentException("--shape requires --radius");
-        var ambient = occlusion ? ambientOptions(lightOptions) : null;
+        var ambient = occlusion ? ambientOptions(options) : null;
         Path target = Path.of(args[3]);
         try (var source = RasterReader.open(Path.of(args[2]))) {
             var dem = new ElevationBand(source, band);
@@ -279,6 +320,50 @@ final class TerrainCli {
                 case "tri" -> Morphometry.writeTri(dem, window, tri, target);
                 case "roughness" -> Morphometry.writeRoughness(dem, window, target);
                 case "slrm" -> Relief.writeSlrm(dem, window, radius, shape, target);
+                case "sky-illumination" -> {
+                    var d = SkyIlluminationOptions.DEFAULT;
+                    var light = new SkyIlluminationOptions(
+                            options.containsKey("--sky-model") ? choice(SkyModel.values(), "--sky-model", options.get("--sky-model")) : d.skyModel(),
+                            count(options, "--directions", d.directions()),
+                            options.containsKey("--method") ? choice(GradientMethod.values(), "--method", options.get("--method")) : d.method(),
+                            number(options, "--z-factor", d.zFactor()));
+                    if (options.containsKey("--compute-shadow")) {
+                        var sun = new Shadow(radius);
+                        var shadow = new Shadow(number(options, "--sun-azimuth", sun.sunAzimuth()),
+                                number(options, "--sun-elevation", sun.sunElevation()),
+                                number(options, "--shadow-distance", radius), number(options, "--shadow-weight", sun.weight()));
+                        Relief.writeSkyIllumination(dem, window, radius, light, shadow, target);
+                    } else {
+                        for (String key : List.of("--sun-azimuth", "--sun-elevation", "--shadow-distance", "--shadow-weight")) {
+                            if (options.containsKey(key)) throw new IllegalArgumentException(key + " requires --compute-shadow");
+                        }
+                        Relief.writeSkyIllumination(dem, window, radius, light, target);
+                    }
+                }
+                case "local-dominance" -> {
+                    var d = LocalDominanceOptions.DEFAULT;
+                    Relief.writeLocalDominance(dem, window, new LocalDominanceOptions(
+                            number(options, "--observer-height", d.observerHeightMetres()),
+                            radii(options, "--radii", d.radii()),
+                            count(options, "--angular-resolution", d.angularResolution())), target);
+                }
+                case "msrm" -> {
+                    var d = MsrmOptions.DEFAULT;
+                    Relief.writeMsrm(dem, window, new MsrmOptions(number(options, "--feature-min", d.featureMinMetres()),
+                            number(options, "--feature-max", d.featureMaxMetres()),
+                            count(options, "--scaling-factor", d.scalingFactor())), target);
+                }
+                case "mstp" -> {
+                    var d = MstpOptions.DEFAULT;
+                    var scales = new MstpOptions(radii(options, "--local-scale", d.localScale()),
+                            radii(options, "--meso-scale", d.mesoScale()), radii(options, "--broad-scale", d.broadScale()));
+                    if (options.containsKey("--color")) {
+                        Relief.writeMstpColor(dem, window, scales, number(options, "--lightness", Relief.MSTP_LIGHTNESS), target);
+                    } else {
+                        if (options.containsKey("--lightness")) throw new IllegalArgumentException("--lightness requires --color");
+                        Relief.writeMstp(dem, window, scales, target);
+                    }
+                }
                 case "ambient-occlusion" -> Relief.writeAmbientOcclusion(dem, window, radius, ambient, target);
                 case "svf" -> Relief.writeSvf(dem, window, radius, search, target);
                 case "asvf" -> Relief.writeAsvf(dem, window, radius, search, preferred, level, target);
@@ -309,6 +394,21 @@ final class TerrainCli {
         }
     }
 
+    private static double number(Map<String, String> options, String key, double fallback) {
+        return options.containsKey(key) ? Double.parseDouble(options.get(key)) : fallback;
+    }
+
+    private static int count(Map<String, String> options, String key, int fallback) {
+        return options.containsKey(key) ? Integer.parseInt(options.get(key)) : fallback;
+    }
+
+    private static Radii radii(Map<String, String> options, String key, Radii fallback) {
+        if (!options.containsKey(key)) return fallback;
+        var values = numbers(options.get(key), key);
+        if (values.size() != 3) throw new IllegalArgumentException(key + " requires min,max,step in metres");
+        return new Radii(values.get(0), values.get(1), values.get(2));
+    }
+
     private static Relief.OcclusionOptions ambientOptions(Map<String, String> args) {
         var rays = Relief.RaytracingOptions.DEFAULT;
         var sky = Relief.HorizonOptions.DEFAULT;
@@ -318,18 +418,18 @@ final class TerrainCli {
             case "horizon" -> sky;
             default -> throw new IllegalArgumentException("Invalid value for --method: " + method);
         };
-        double bias = args.containsKey("--bias") ? Double.parseDouble(args.get("--bias")) : defaults.bias();
-        double factor = args.containsKey("--z-factor") ? Double.parseDouble(args.get("--z-factor")) : defaults.zFactor();
+        double bias = number(args, "--bias", defaults.bias());
+        double factor = number(args, "--z-factor", defaults.zFactor());
         if (defaults instanceof Relief.HorizonOptions) {
             for (String option : List.of("--rays", "--bounces", "--reflectance")) {
                 if (args.containsKey(option)) throw new IllegalArgumentException(option + " requires raytracing");
             }
-            int count = args.containsKey("--directions") ? Integer.parseInt(args.get("--directions")) : sky.directions();
+            int count = count(args, "--directions", sky.directions());
             return new Relief.HorizonOptions(count, bias, factor);
         }
         if (args.containsKey("--directions")) throw new IllegalArgumentException("--directions requires horizon");
-        int count = args.containsKey("--rays") ? Integer.parseInt(args.get("--rays")) : rays.rays();
-        int bounces = args.containsKey("--bounces") ? Integer.parseInt(args.get("--bounces")) : rays.bounces();
+        int count = count(args, "--rays", rays.rays());
+        int bounces = count(args, "--bounces", rays.bounces());
         double reflectance = rays.reflectance();
         if (args.containsKey("--reflectance")) {
             if (bounces <= 0) throw new IllegalArgumentException("--reflectance requires positive --bounces");

@@ -1,0 +1,186 @@
+[[recipe-scales]]
+=== Light, height and scale
+
+Run the Java example once in the repository root after building Terrain.
+It reads the two 0.5 m Solothurn grids (©swisstopo) and creates a wall
+and two grids of raised and sunken strips. Use new output paths for each run.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/relief-examples examples/relief/Scales.java
+java -cp 'build/relief-examples:build/install/terrain/lib/*' Scales
+terrain=build/install/terrain/bin/terrain
+dsm=examples/fixtures/solothurn-dsm.tif
+dem=examples/fixtures/solothurn.tif
+----
+
+In the Java excerpts, `dir` is `build/`. Each open source uses its full
+window, 290 × 242 cells for the real data and 145 × 121 for the synthetic
+grids. Coordinates below are zero-based columns and rows. Grey margins
+indicate incomplete support.
+
+[[recipe-cloud]]
+==== How much diffuse light reaches a sloping surface?
+
+Use <<sky-illumination,sky illumination>> with a 10 m horizon on the
+surface model. The overcast sky is brightest overhead.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=cloud,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief sky-illumination "$dsm" build/cloud-cli.tif --radius 10
+----
+
+.Surface elevation and relative light in Solothurn (©swisstopo). The marked cell (145, 121) receives 0.7608 of the horizontal reference.
+image::relief/cloud.png[Solothurn surface model and overcast sky illumination,width=100%]
+
+[[recipe-shadow]]
+==== Cast a shadow to the west
+
+Place the sun due east at 30° above the horizon. The 8 m wall is five
+cells wide on a 1 m grid. Compare <<sky-illumination,uniform sky light>>
+with an equal mix of that light and direct visibility to 20 m.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=shadow,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief sky-illumination build/wall.tif build/uniform-cli.tif --radius 10 --sky-model uniform
+$terrain relief sky-illumination build/wall.tif build/sun-cli.tif --radius 10 --sky-model uniform \
+    --compute-shadow --sun-azimuth 90 --sun-elevation 30 --shadow-distance 20 --shadow-weight 0.5
+----
+
+.At (60, 60) the wall blocks the sun and reduces the value from 0.9878 to 0.4939. At (84, 60) it rises to 0.9939.
+image::relief/shadow.png[Symmetric diffuse light and the shadow west of the wall,width=100%]
+
+[[recipe-dominance]]
+==== Locate elevated viewpoints
+
+Compare the bare-earth DEM with <<local-dominance,local dominance>>.
+The observer stands 1.7 m above each centre. Sample every metre from
+10 through 20 m in 24 directions.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=dominance,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief local-dominance "$dem" build/dominance-cli.tif
+----
+
+.Elevation and dominance in Solothurn (©swisstopo). White marks 1, the level-ground reference. Values above 2 share the darkest red. The value at (145, 121) is 2.2631.
+image::relief/dominance.png[Ground height compared with relative dominance above and below one,width=100%]
+
+[[recipe-height]]
+==== Raise the observer
+
+Keep the search distances and bearings fixed. Increasing the observer
+height reduces the relative advantage of standing on the wall.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=height,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief local-dominance build/wall.tif build/observer-cli.tif
+$terrain relief local-dominance build/wall.tif build/raised-cli.tif --observer-height 5
+----
+
+.<<local-dominance,Local dominance>> on the wall at (72, 60) drops from 5.2729 to 2.4528.
+image::relief/height.png[Dominance at observer heights of 1.7 and 5 metres,width=100%]
+
+[[recipe-msrm]]
+==== Separate small features from the hillside
+
+Apply <<msrm,MSRM>> for structure widths of 1 to 20 m to the terrain
+model. Compare the signed result with the original elevation.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=msrm,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief msrm "$dem" build/msrm-cli.tif
+----
+
+.Solothurn (©swisstopo). The terrain at (145, 121) has +0.18245 m of multi-scale relief. Blue indicates negative values. Display limits are ±0.4 m.
+image::relief/msrm.png[Ground elevations and signed local features in metres,width=100%]
+
+[[recipe-width]]
+==== Compare the same banks on two grids
+
+The artificial surface places 1 m high banks 6 and 21 m east of the
+centre and matching trenches to the west. Widths are 4 and 16 m. Include
+centres on the boundaries. The same pixel count covers four times the
+ground distance on the coarser grid.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=width,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief msrm build/fine.tif build/fine-msrm-cli.tif
+$terrain relief msrm build/coarse.tif build/coarse-msrm-cli.tif
+----
+
+.<<msrm,MSRM>> at the narrow bank centre is +0.14118 m at (84, 60) on the fine grid and +0.22807 m at (75, 60) on the coarse grid. Both displays use ±0.3 m.
+image::relief/width.png[Signed bank and trench relief at half metre and two metre spacing,width=100%]
+
+[[recipe-mstp]]
+==== Read three scales of topographic position
+
+Inspect <<mstp,MSTP>> on the Solothurn DEM. For each scale, keep the
+signed deviation with the largest magnitude. Map its magnitude to colour
+in reverse band order. The broadest radius is 40 m, leaving 130 × 82
+fully supported cells. The figure shows the central 145 × 121 cells from (72, 60).
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=mstp,indent=0]
+include::../../../examples/relief/Scales.java[tag=color,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief mstp "$dem" build/position-cli.tif
+$terrain relief mstp "$dem" build/position-color-cli.tif --color
+----
+
+.Solothurn (©swisstopo). At (145, 121) the three deviations are +0.1630, +0.2948 and +0.7206 standard deviations. The corresponding RGB is (122, 59, 35).
+image::relief/mstp.png[Local intermediate and broad deviations beside the MSTP composite,width=100%]
+
+[[recipe-sign]]
+==== Tell banks from trenches
+
+Use the signed local band to tell raised and sunken features apart.
+The <<mstp,MSTP colour image>> uses absolute values, so both have the
+same colour when the surroundings are mirror opposites.
+
+[source,java]
+----
+include::../../../examples/relief/Scales.java[tag=sign,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief mstp build/coarse.tif build/banks-color-cli.tif --color
+$terrain relief mstp build/coarse.tif build/banks-cli.tif
+----
+
+.The local deviations at (69, 60) and (75, 60) are −1.1547 and +1.1547. Both give RGB (180, 162, 165).
+image::relief/sign.png[Opposite signed deviations producing matching colours,width=100%]

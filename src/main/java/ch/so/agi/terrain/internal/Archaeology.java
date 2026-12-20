@@ -3,15 +3,11 @@ package ch.so.agi.terrain.internal;
 import static ch.so.agi.terrain.internal.Operation.*;
 
 import ch.so.agi.raster.RasterGrid;
-import ch.so.agi.raster.RasterMetadata.BandMetadata;
 import ch.so.agi.raster.SampleType;
 import ch.so.agi.terrain.internal.Illumination.Sun;
 import ch.so.agi.terrain.morphometry.Morphometry.Edges;
 import ch.so.agi.terrain.morphometry.Morphometry.Shape;
 import ch.so.agi.terrain.relief.Relief.SkyViewOptions;
-import java.util.List;
-import java.util.Optional;
-import java.util.OptionalDouble;
 
 /** Two terrain-specific recipes. Both use the central gradient in metres. */
 public final class Archaeology {
@@ -61,10 +57,7 @@ public final class Archaeology {
         if (x == Integer.MAX_VALUE || y == Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Simple Red Relief radius too large for grid");
         }
-        var rgba = List.of("Red", "Green", "Blue", "Alpha").stream()
-                .map(role -> new BandMetadata(Optional.of(role), OptionalDouble.empty(), OptionalDouble.empty(),
-                        Optional.empty(), Optional.of(role))).toList();
-        return new Operation(rgba, Edges.STRICT, radius, new Padding(x, y, x, y), SampleType.UInt8,
+        return new Operation(rgba(), Edges.STRICT, radius, new Padding(x, y, x, y), SampleType.UInt8,
                 (tile, centre, out, i) -> {
                     double g = Gradient.at(tile).magnitude();
                     if (Double.isNaN(g)) return;

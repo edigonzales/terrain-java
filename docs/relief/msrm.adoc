@@ -1,0 +1,50 @@
+[[msrm]]
+= msrm
+
+The multi-scale relief model averages changes in smoothed height between
+successive scales. Positive values indicate higher ground at the finer scale.
+
+.CLI syntax
+[source,text]
+----
+terrain relief msrm <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--feature-min` |Minimum structure width (m) |Non-negative |1
+|`--feature-max` |Maximum structure width (m) |Greater than minimum and longer cell side |20
+|`--scaling-factor` |Exponent p of the radius sequence |Positive integer |2
+|===
+
+See <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.msrm(dem, window);
+Relief.writeMsrm(dem, window, new MsrmOptions(1, 19, 2), output);
+----
+
+.Algorithm
+Let h be the longer cell side. Index j starts at zero. The square at
+index j has radius `R(j) = h × j^p` and nominal width `h + 2 R(j)`.
+Use the last index i at or below the minimum width (at least one cell)
+and the first index n at or above the maximum. Compute the means M over
+all centres in each square, including the middle and the boundary.
+At radius zero use only the centre. The intermediate means cancel,
+leaving `(M(i) − M(n)) / (n − i)`.
+
+On a 1 m grid the defaults give radii 0, 1, 4, 9 and 16 m. Reducing
+the maximum width to 19 m stops at 9 m. The outer radius determines
+the required margin. A large exponent can require a very large window.
+
+.Output
+One signed Float64 band `msrm` in metres. Incomplete windows give NaN.
+No edge extrapolation.
+
+.Examples
+* <<recipe-msrm,Separate small features from the hillside>>
+* <<recipe-width,Compare the same banks on two grids>>
