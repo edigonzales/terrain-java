@@ -1,0 +1,47 @@
+[[hillshade]]
+= hillshade
+
+Measure direct illumination from one direction. Distant obstacles and cast shadows are excluded.
+
+.CLI syntax
+[source,text]
+----
+terrain relief hillshade <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--compute-edges` |Extrapolate at the source edge only |Flag |Off
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|`--sun-elevation` |Angle above the horizon |0° to 90° inclusive |35°
+|`--sun-azimuth` |Direction towards the light clockwise from grid north |[0°, 360°) |315°
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.hillshade(dem, window);
+var variant = Relief.hillshade(dem, window, 90.0,
+        new HillshadeOptions(30, GradientMethod.HORN,
+                1, Edges.STRICT));
+Relief.writeHillshade(dem, window, output);
+----
+
+.Algorithm
+The three hillshade commands share the same <<normals,upward unit normal>> `N`.
+For azimuth `a` and elevation `h` converted to radians, the light vector
+in east, north, up order is `(sin(a) cos(h), cos(a) cos(h), sin(h))`.
+Clamp its dot product with `N` to [0, 1]. On horizontal ground this gives
+`sin(h)` even though aspect is undefined. At the zenith the azimuth has no effect. See <<gradient,gradient and edge handling>>.
+
+.Output
+One dimensionless Float64 band `hillshade` from 0 (grazing or facing away) to 1 (facing the light). Missing support gives NaN.
+
+.Examples
+* <<recipe-hillshade,Reverse the light>>
+* <<recipe-vat,Inspect the components of VAT>>

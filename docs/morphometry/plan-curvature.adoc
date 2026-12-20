@@ -1,0 +1,34 @@
+[[plan-curvature]]
+= plan-curvature
+
+Measure bending in a contour in the horizontal plane. Positive values indicate convex slopes and negative values indicate concave slopes.
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry plan-curvature <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+Only the <<inputs,common options>> apply.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.planCurvature(dem, window);
+Morphometry.writePlanCurvature(dem, window, output);
+----
+
+.Algorithm
+Use the same complete 3 × 3 neighbourhood and derivatives as <<profile-curvature,profile curvature>>.
+A small nonzero gradient can produce large plan curvature.
+
+....
+plan_curvature = −(r v² − 2 s u v + t u²) / g
+....
+
+.Output
+One signed Float64 band `plan_curvature` in inverse metres (`1/m`). A zero gradient or missing support gives NaN.
+
+.Examples
+* <<recipe-curvature,Compare vertical and horizontal curvature>>

@@ -1,0 +1,41 @@
+[[normals]]
+= normals
+
+Calculate an upward unit vector for each cell. Flat ground gives (0, 0, 1).
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry normals <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--compute-edges` |Extrapolate at the source edge only |Flag |Off
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.normals(dem, window);
+var variant = Morphometry.normals(dem, window,
+        GradientMethod.HORN, 1.5, Edges.EXTRAPOLATE);
+Morphometry.writeNormals(dem, window, output);
+----
+
+.Algorithm
+Use the <<gradient,gradient>> and exaggeration `f` to form
+`(−f p, −f q, 1) / hypot(1, f × g)`.
+
+.Output
+Three dimensionless Float64 bands in order, `normal_east`, `normal_north` and `normal_up`.
+Components lie in [−1, 1]. Java stores the three components of each cell together. Missing support gives NaN.
+
+.Examples
+* <<recipe-direction,Compare aspect and surface normals>>

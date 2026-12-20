@@ -1,0 +1,60 @@
+[[svf]]
+= svf
+
+[[sky-view]]
+Measure the mean visible sky fraction. A value of 1 means that no sampled height rises above the horizontal plane.
+
+.CLI syntax
+[source,text]
+----
+terrain relief svf <dem.tif> <out.tif> \
+    --radius <metres> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Search distance in metres |Positive, must reach a cell other than the centre in every direction |Required
+|`--directions` |Evenly spaced bearings clockwise from grid north |Integer 3–65,535 |16
+|`--noise` |Skip nearby obstacles by starting at 0%, 10%, 20% or 40% of the radius, respectively |0, 1, 2 or 3 |0
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.svf(dem, window, 10.0);
+var variant = Relief.svf(dem, window, 10.0,
+        new SkyViewOptions(8, 1, 1.5));
+Relief.writeSvf(dem, window, 10.0, output);
+----
+
+.Algorithm
+Let `h` be the shorter cell side. Round the starting distance to a multiple
+of `h` (ties to even), with a minimum of `h`. Sample every `h/3` through
+the radius, including the endpoint. Round offsets to the nearest column
+and row (ties to even). Within each direction retain each distinct cell
+once, excluding the centre and cell centres beyond the radius. Different
+directions may hit the same cell. A small radius can leave directions
+empty, for example a one-cell radius with diagonal bearings. Increase
+the radius or use four cardinal directions. The search checks its sample
+table before allocating it. The conservative estimate of 48 bytes per
+candidate must fit in half the JVM heap and below 2 GiB.
+
+For each bearing keep the largest elevation angle `θ` from
+`atan2(zFactor × (height − centre), distance)` using actual centre-to-centre
+distance in metres. Average `1 − sin(max(0, θ))` in radians for SVF.
+
+The same horizon search applies to <<asvf,ASVF>> and both openness commands.
+All sampled heights must be valid. Gaps elsewhere have no effect.
+Missing support at the source edge stays missing. There is no edge extrapolation.
+
+.Output
+One dimensionless Float64 band `svf` from 0 to 1. Missing support gives NaN.
+
+.Examples
+* <<recipe-svf,How far away is the obstruction?>>
+* <<recipe-vat,Inspect the components of VAT>>

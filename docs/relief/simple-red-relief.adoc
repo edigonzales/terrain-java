@@ -1,0 +1,54 @@
+[[simple-red-relief]]
+= simple-red-relief
+
+`simple-red-relief` applies Luke Auld-Thomas's
+https://ancientmayasettlement.com/2022/02/12/a-recipe-for-simple-red-relief/[Simple Red Relief recipe].
+
+.CLI syntax
+[source,text]
+----
+terrain relief simple-red-relief <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Half-side of the square in metres |Positive, must reach a neighbouring centre |20 m
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.simpleRedRelief(dem, window);
+var variant = Relief.simpleRedRelief(dem, window, 12.0);
+Relief.writeSimpleRedRelief(dem, window, output);
+----
+
+.Algorithm
+It combines <<slope,central slope>> in degrees at true height with <<slrm,square SLRM>>
+in metres.
+
+[cols="1,3",options="header"]
+|===
+|Input |Stops with RGB channel values
+|SLRM |−7.79 m → (0,158,162), −1 m → (138,138,138), 8.42 m → (254,255,172)
+|Slope |0° → (255,255,255), 50° → (182,39,0)
+|===
+
+Interpolate each channel linearly and clamp at the endpoints. Apply
+brightness +40 and contrast +20 to each SLRM channel `c` using
+`clamp((c − 127.5) × 1.44 + 167.5, 0, 255)`, following the
+https://github.com/qgis/QGIS/blob/release-3_40/src/core/raster/qgsbrightnesscontrastfilter.cpp#L131-L172[QGIS filter]
+at gamma 1. Multiply by the slope channel divided by 255 and round once
+at the end. Software that rounds each layer first may differ by a byte.
+
+.Output
+Four UInt8 bands in order, `Red`, `Green`, `Blue`, `Alpha` (0–255). Missing support gives transparent black.
+Read the result as unsigned RGBA in pixel order. Alpha is 255 for valid
+cells and 0 for missing cells. Zero is a valid colour component.
+
+.Examples
+* <<recipe-red,Change the scale of Simple Red Relief>>

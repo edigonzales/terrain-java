@@ -11,10 +11,10 @@ GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfa
 
 ## Handbuch
 
-Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die Fachreferenz für
-[Morphometrie](docs/morphometry/derivatives.adoc), [Relief](docs/relief/relief.adoc) und
-[Geländeveränderungen](docs/change/difference.adoc)
-und [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
+Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die
+[Kommandoreferenz](https://edigonzales.github.io/terrain-java/terrain/main/#command-reference)
+mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief und Geländeveränderungen sowie
+[bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
 [swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
 [swissSURFACE3D Raster](docs/recipes/relief/ambient-occlusion.adoc) in Solothurn (©swisstopo).
@@ -196,7 +196,7 @@ und simulierte Erdarbeiten in Solothurn.
 | [Neigung](docs/morphometry/slope.adoc), Exposition, Normalen | `--method zevenbergen-thorne` (Standard) verwendet vier direkte Nachbarn, `--method horn` alle acht. |
 | Neigung, Normalen | `--z-factor` überhöht das Gelände mit einem positiven Faktor (Standard 1). |
 | Neigung | `--unit degree` (Standard) oder `--unit percent`. Ein Anstieg von 1 m pro Meter ergibt 45° oder 100 %. |
-| [Exposition, Normalen](docs/morphometry/derivatives.adoc) | Fallrichtung ab Gitternord im Uhrzeigersinn bzw. Einheitsvektor in der Bandfolge Ost, Nord, Aufwärts. |
+| [Exposition](docs/morphometry/aspect.adoc), [Normalen](docs/morphometry/normals.adoc) | Fallrichtung ab Gitternord im Uhrzeigersinn bzw. Einheitsvektor in der Bandfolge Ost, Nord, Aufwärts. |
 | Profil- und Plankrümmung | In 1/m, positiv an konvexen Hängen. Auf ebenen Flächen sind beide Krümmungen und die Exposition undefiniert. |
 | TRI | `--method riley` (Standard) bildet die Wurzel der Summe der quadrierten Höhendifferenzen, `--method wilson` die mittlere absolute Differenz. |
 | TPI | Zentralhöhe minus Nachbarmittel. Standard sind acht Nachbarn. Mit `--radius` in Metern wählt `--shape circle` (Standard) einen Kreis, `--shape square` ein Quadrat. |
@@ -243,7 +243,7 @@ ausgeschlossen.
 
 VAT mischt standardmässig `general` und `flat` zu gleichen Teilen.
 Simple Red Relief kombiniert Neigung und SLRM mit 20 m Radius.
-Die [Referenz](docs/relief/archaeology.adoc) beschreibt alle Parameter
+Die [Referenz](https://edigonzales.github.io/terrain-java/terrain/main/#relief) beschreibt alle Parameter
 und festen Werte. Die [Beispiele](docs/recipes/relief/archaeology.adoc)
 zeigen die Ergebnisse am synthetischen Wall und in Solothurn.
 

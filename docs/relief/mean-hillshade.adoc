@@ -1,0 +1,53 @@
+[[mean-hillshade]]
+= mean-hillshade
+
+Combine illumination from several directions in one image.
+
+.CLI syntax
+[source,text]
+----
+terrain relief mean-hillshade <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--compute-edges` |Extrapolate at the source edge only |Flag |Off
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|`--sun-elevation` |Angle above the horizon |0° to 90° inclusive |35°
+|`--directions` |Even spacing from north, excludes `--azimuths` |Integer 1–65,535 |16
+|`--azimuths` |Ordered bearings clockwise from grid north, excludes `--directions` |1–65,535 distinct comma-separated angles in [0°, 360°) |Even spacing
+|`--weights` |Relative contributions in bearing order |Comma-separated non-negative numbers, one per bearing, at least one positive |Equal
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.meanHillshade(dem, window);
+var variant = Relief.meanHillshade(dem, window,
+        List.of(90.0, 270.0), List.of(1.0, 3.0),
+        new HillshadeOptions(30, GradientMethod.HORN,
+                1, Edges.STRICT));
+Relief.writeMeanHillshade(dem, window, output);
+----
+
+For even spacing use `Relief.evenAzimuths(n)`. Omit the weights list to give all directions equal weight.
+
+.Algorithm
+Compute the <<multi-hillshade,directional intensities>> for the selected bearings.
+The mean uses equal weights unless `--weights` supplies one finite
+non-negative value per direction in the same order. At least one must be
+positive. Without an explicit direction selection this requires 16 weights.
+The `mean_hillshade` band contains `sum(w × I) / sum(w)`, where each intensity
+`I` is already clamped. Weights are constant across the raster. To prevent
+overflow they are divided by the largest weight before summation.
+
+.Output
+One dimensionless Float64 band `mean_hillshade` from 0 to 1. Missing support gives NaN.
+
+.Examples
+* <<recipe-mean,Give the west light more weight>>

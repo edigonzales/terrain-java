@@ -1,0 +1,48 @@
+[[slrm]]
+= slrm
+
+The simple local relief model subtracts the local mean from the centre height.
+Positive values stand above the local trend.
+
+.CLI syntax
+[source,text]
+----
+terrain relief slrm <dem.tif> <out.tif> \
+    --radius <metres> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Search distance in metres |Positive, must reach a neighbouring centre |Required
+|`--shape` |Neighbourhood geometry |`circle` or `square` |`square`
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.slrm(dem, window, 10.0);
+var variant = Relief.slrm(dem, window, 10.0, Shape.CIRCLE);
+Relief.writeSlrm(dem, window, 10.0, output);
+----
+
+.Algorithm
+The default `--shape square` uses the radius as
+half the side length along each grid axis. With `--shape circle` it is
+the maximum distance to the centre. Both include cell centres on the
+boundary and require the full neighbourhood. Missing cells give NaN.
+There is no edge extrapolation or vertical exaggeration for SLRM.
+
+The centre contributes to the mean. A 9 m peak among eight zero heights
+gives 8 m of relief in a 3 × 3 square. The <<tpi,topographic position index>>
+excludes the centre and gives 9 m. A square radius of 20 cells in
+`terrainvis` corresponds to 10 m on a 0.5 m grid or 40 m on a 2 m grid.
+
+.Output
+One signed Float64 band `slrm` in metres. Missing support gives NaN.
+
+.Examples
+* <<recipe-slrm,Change the scale of local relief with SLRM>>

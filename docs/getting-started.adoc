@@ -13,6 +13,8 @@ Build from the repository root with JDK 25. The resulting JARs and CLI run on Ja
 build/install/terrain/bin/terrain --help
 ----
 
+Look up commands, Java calls and defaults in the <<command-reference,command reference>>.
+
 Start with <<recipe-slope,Find the steepest part of a hill>>.
 The example creates its own elevation model.
 Then <<recipe-local-terrain,explore a real elevation model>> with the same Java API and CLI.

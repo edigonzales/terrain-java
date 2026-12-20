@@ -1,0 +1,42 @@
+[[aspect]]
+= aspect
+
+[[direction]]
+Find the downhill direction clockwise from grid north. North is 0° and east is 90°.
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry aspect <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--compute-edges` |Extrapolate at the source edge only |Flag |Off
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.aspect(dem, window);
+var variant = Morphometry.aspect(dem, window,
+        GradientMethod.HORN, Edges.EXTRAPOLATE);
+Morphometry.writeAspect(dem, window, output);
+----
+
+.Algorithm
+Convert `atan2(−p, −q)` from the <<gradient,gradient>> to degrees and wrap to [0°, 360°).
+Positive vertical exaggeration cannot change direction, so aspect has no vertical scale option.
+Both cell spacings matter. On rectangular cells a calculation in pixel coordinates
+can give a different azimuth.
+
+.Output
+One Float64 band `aspect` in degrees [0°, 360°). Flat ground or missing support gives NaN.
+
+.Examples
+* <<recipe-direction,Compare aspect and surface normals>>

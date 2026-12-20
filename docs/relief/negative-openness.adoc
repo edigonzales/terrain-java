@@ -1,0 +1,42 @@
+[[negative-openness]]
+= negative-openness
+
+Highlight depressions by measuring openness on inverted terrain.
+
+.CLI syntax
+[source,text]
+----
+terrain relief negative-openness <dem.tif> <out.tif> \
+    --radius <metres> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Search distance in metres |Positive, must reach a cell other than the centre in every direction |Required
+|`--directions` |Evenly spaced bearings clockwise from grid north |Integer 3–65,535 |16
+|`--noise` |Skip nearby obstacles by starting at 0%, 10%, 20% or 40% of the radius, respectively |0, 1, 2 or 3 |0
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.negativeOpenness(dem, window, 10.0);
+var variant = Relief.negativeOpenness(dem, window, 10.0,
+        new SkyViewOptions(8, 1, 1.5));
+Relief.writeNegativeOpenness(dem, window, 10.0, output);
+----
+
+.Algorithm
+Invert the heights and compute <<positive-openness,positive openness>> with the same search settings.
+A depression in the original surface becomes an exposed crest.
+
+.Output
+One Float64 band `negative_openness` in degrees from 0° to 180°. Missing support gives NaN.
+
+.Examples
+* <<recipe-openness,Separate the crest from the ditch>>

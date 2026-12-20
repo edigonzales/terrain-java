@@ -64,7 +64,7 @@ quantity from computing slope on a coarser elevation grid.
 == Select an elevation band and compute the outer edge
 
 The demonstration stack has a horizontal plane in band 0 and the real terrain in band 1.
-Select band 1 and compare the northwest corner with the strict result from the previous example.
+Select band 1 for <<slope,slope>> and compare the northwest corner with the strict result from the previous example.
 
 [source,java]
 ----
@@ -87,7 +87,7 @@ Internal gaps stay missing.
 == Compare aspect and surface normals
 
 Which way does the hillside face, and how far does its normal tilt away from vertical?
-Use <<direction,aspect and normals>> together.
+Use <<aspect,aspect>> and <<normals,normals>> together.
 
 [source,java]
 ----
@@ -110,7 +110,7 @@ the cosine of the slope angle. On flat ground it reaches 1 and aspect is undefin
 == Compare vertical and horizontal curvature
 
 Does the profile bend in the same sense as the contour?
-Compare the two <<curvature,curvatures>> on a common scale.
+Compare <<profile-curvature,profile curvature>> and <<plan-curvature,plan curvature>> on a common scale.
 
 [source,java]
 ----
@@ -132,7 +132,7 @@ Both are positive. Here the contour bends more sharply than the vertical section
 [[recipe-texture]]
 == Compare typical and largest height differences
 
-How much can one neighbour influence <<texture,local ruggedness>>?
+How much can one neighbour influence <<tri,TRI>> and <<roughness,roughness>>?
 Compare the Wilson mean with the maximum absolute difference.
 
 [source,java]
@@ -156,7 +156,7 @@ The maximum cannot be smaller than the mean.
 == Change the scale of local relief
 
 Is the sample higher than the ground within 1 m or 5 m?
-Use <<texture,TPI>> with two circular neighbourhoods.
+Use <<tpi,TPI>> with two circular neighbourhoods.
 
 [source,java]
 ----

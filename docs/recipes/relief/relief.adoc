@@ -70,7 +70,7 @@ At column 145, row 121, the four intensities are 0.571978 north,
 
 How much detail remains when the four directions are combined?
 Keep `angles` and `light` from the previous example. Compare the
-<<multi-hillshade,arithmetic mean>> with a mixture of one part east
+<<mean-hillshade,arithmetic mean>> with a mixture of one part east
 and three parts west.
 
 [source,java]

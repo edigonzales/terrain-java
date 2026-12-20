@@ -1,0 +1,62 @@
+[[vat]]
+= vat
+
+Visualisation for Archaeological Topography (VAT) combines shading, slope, openness and sky visibility to reveal subtle landforms.
+
+.CLI syntax
+[source,text]
+----
+terrain relief vat <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--preset` |Terrain recipe |`general`, `flat` or `combined` |`combined`
+|`--general-opacity` |Contribution of general, combined only |Integer 0–100% |50%
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.vat(dem, window);
+var variant = Relief.vat(dem, window, VatPreset.FLAT);
+Relief.writeVat(dem, window, output);
+----
+
+Use `VatPreset.GENERAL`, `FLAT` or `COMBINED`. Pass an integer instead of the preset, as in `Relief.vat(dem, window, 75)`, for a 75% general blend.
+
+.Algorithm
+For combined, blend general and flat in the specified proportion.
+At either endpoint only the selected image needs valid support.
+The recipes follow the https://github.com/EarthObservation/RVT_py/tree/57f820d5c1883406e93b60e44fee6cf33ae91972/examples/tiled_processing[RVT examples].
+They use central differences, true heights and 16 bearings. The radius
+scales with the longer cell side `b`. For a 0.5 m grid, use 5 and 10 m
+to reproduce the component images.
+
+[cols="2,2,2,2",options="header"]
+|===
+|Component |General |Flat |Contribution
+|Hillshade |315° / 35° |315° / 15° |Base, 0 to 1
+|Slope |0 to 50° |0 to 15° |Inverted luminosity, 50%
+|Horizon |10 × b, noise 0 |20 × b, noise 3 |For both layers below
+|Positive openness |68 to 93° |85 to 93° |Overlay, 50%
+|SVF |0.7 to 1 |0.9 to 1 |Multiply, 25%
+|===
+
+Linearly map each range to [0, 1], clipping outside it. Take the mean `B`
+of hillshade and inverted slope. With scaled openness `O`, overlay is
+`2 × B × O` for `B ≤ 0.5` and `1 − 2 × (1 − B) × (1 − O)` otherwise.
+Average overlay with the original `B`, then multiply by `0.75 + 0.25 × scaled SVF`.
+The original base stays intact for the 50% blend. RVT-Py 2.2.1 can overwrite
+it during overlay, making that layer fully opaque. The older terrainvis
+renderer also used the opposite slope scale. Expect different intensities.
+
+.Output
+One dimensionless Float64 intensity band `vat` from 0 to 1. Missing support gives NaN.
+
+.Examples
+* <<recipe-vat,Choose a VAT preset>>

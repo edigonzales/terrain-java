@@ -1,0 +1,31 @@
+[[roughness]]
+= roughness
+
+Find the largest local height change relative to the centre cell.
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry roughness <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+Only the <<inputs,common options>> apply.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.roughness(dem, window);
+Morphometry.writeRoughness(dem, window, output);
+----
+
+.Algorithm
+Take the largest absolute difference between the centre and its eight neighbours.
+With differences of +4 m and −2 m and six zeros, this gives 4 m.
+GDAL's local range gives 6 m for the same heights. See also <<tri,TRI>>.
+
+.Output
+One non-negative Float64 band `roughness` in metres. Missing support gives NaN.
+
+.Examples
+* <<recipe-texture,Compare typical and largest height differences>>

@@ -1,0 +1,46 @@
+[[asvf]]
+= asvf
+
+Measure the anisotropic sky-view factor by giving more weight to a preferred bearing.
+
+.CLI syntax
+[source,text]
+----
+terrain relief asvf <dem.tif> <out.tif> \
+    --radius <metres> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Search distance in metres |Positive, must reach a cell other than the centre in every direction |Required
+|`--directions` |Evenly spaced bearings clockwise from grid north |Integer 3–65,535 |16
+|`--noise` |Skip nearby obstacles by starting at 0%, 10%, 20% or 40% of the radius, respectively |0, 1, 2 or 3 |0
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|`--azimuth` |Preferred direction clockwise from grid north |[0°, 360°) |315°
+|`--anisotropy-level` |Concentration around the preferred direction |1 (broad) or 2 (concentrated) |1
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.asvf(dem, window, 10.0);
+var variant = Relief.asvf(dem, window, 10.0,
+        new SkyViewOptions(8, 1, 1.5), 90.0, 2);
+Relief.writeAsvf(dem, window, 10.0, output);
+----
+
+.Algorithm
+Use the <<svf,SVF horizon search and sky fractions>>. ASVF uses a weighted mean with `w = m + (1 − m) × cos((bearing − azimuth) / 2)^p`.
+Use radians for the cosine. Level 1 uses `m = 0.4` and `p = 4`,
+level 2 uses `m = 0.1` and `p = 8`. A preferred bearing of 90° weights
+obstacles to the east most strongly.
+
+.Output
+One dimensionless Float64 band `asvf` from 0 to 1. Missing support gives NaN.
+
+.Examples
+* <<recipe-asvf,Which side of the bank blocks the sky?>>

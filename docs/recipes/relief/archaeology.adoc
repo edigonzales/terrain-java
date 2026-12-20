@@ -23,7 +23,7 @@ are zero-based pixel indices. Grey margins outside the maps indicate missing sup
 [[recipe-svf]]
 ==== How far away is the obstruction?
 
-Compare the <<sky-view,sky-view factor>> at two radii in Solothurn.
+Compare the <<svf,sky-view factor>> at two radii in Solothurn.
 The same 16 directions are sampled at both distances.
 
 [source,java]
@@ -46,7 +46,7 @@ it stays at 0.653372. The additional samples there leave the horizon unchanged.
 [[recipe-asvf]]
 ==== Which side of the bank blocks the sky?
 
-Use the synthetic earthwork for both <<sky-view,anisotropic sky-view>>
+Use the synthetic earthwork for both <<asvf,anisotropic sky-view>>
 images. Give the east and west bearings stronger weights in turn.
 
 [source,java]
@@ -69,7 +69,7 @@ At (103, 60) the crest lies to the east. The east-weighted factor is
 [[recipe-openness]]
 ==== Separate the crest from the ditch
 
-Compare <<openness,positive and negative openness>> for the same earthwork.
+Compare <<positive-openness,positive openness>> and <<negative-openness,negative openness>> for the same earthwork.
 A horizontal plane gives 90° in both images.
 
 [source,java]
@@ -93,7 +93,9 @@ The ditch at (114, 60) gives 55.493° positive and 101.259° negative.
 ==== Choose a VAT preset
 
 Start with the default <<vat,combined VAT>> in Solothurn. Compare the
-two contributing images and inspect the components of `general`.
+two contributing images and inspect the four components of `general`,
+<<hillshade,hillshade>>, <<slope,slope>>, <<positive-openness,positive openness>>
+and <<svf,sky-view factor>>.
 Reuse `sky5.tif` from <<recipe-svf,the first example>>.
 
 [source,java]

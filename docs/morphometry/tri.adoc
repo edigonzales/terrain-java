@@ -1,0 +1,39 @@
+[[tri]]
+= tri
+
+[[texture]]
+Measure local ruggedness with the terrain ruggedness index (TRI).
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry tri <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Combine height differences |`riley` or `wilson` |`riley`
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.tri(dem, window);
+var variant = Morphometry.tri(dem, window, TriMethod.WILSON);
+Morphometry.writeTri(dem, window, output);
+----
+
+.Algorithm
+Subtract the centre height from each of the eight surrounding heights in a 3 × 3 window.
+Riley takes the square root of the sum of squared differences.
+Wilson takes the mean absolute difference. Compare <<roughness,roughness>> for the largest difference.
+
+.Output
+One non-negative Float64 band `tri` in metres. Missing support gives NaN.
+
+.Examples
+* <<recipe-texture,Compare typical and largest height differences>>

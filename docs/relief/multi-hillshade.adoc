@@ -1,0 +1,60 @@
+[[multi-hillshade]]
+= multi-hillshade
+
+Keep the <<hillshade,illumination>> from each light direction in a separate band.
+Use <<mean-hillshade,mean-hillshade>> to combine them.
+
+.CLI syntax
+[source,text]
+----
+terrain relief multi-hillshade <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--compute-edges` |Extrapolate at the source edge only |Flag |Off
+|`--z-factor` |Vertical exaggeration |Positive multiplier |1
+|`--sun-elevation` |Angle above the horizon |0° to 90° inclusive |35°
+|`--directions` |Even spacing from north, excludes `--azimuths` |Integer 1–65,535 |16
+|`--azimuths` |Ordered bearings clockwise from grid north, excludes `--directions` |1–65,535 distinct comma-separated angles in [0°, 360°) |Even spacing
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Relief.multiHillshade(dem, window);
+var variant = Relief.multiHillshade(dem, window,
+        Relief.evenAzimuths(4),
+        new HillshadeOptions(30, GradientMethod.HORN,
+                1, Edges.STRICT));
+Relief.writeMultiHillshade(dem, window, output);
+----
+
+Use `Relief.evenAzimuths(n)` for `--directions` or a `List<Double>` for `--azimuths`.
+
+.Algorithm
+Compute one <<hillshade,hillshade>> per bearing. Specify directions in one of two ways.
+
+* `--directions n` generates `n` evenly spaced azimuths starting at north,
+  with angle `360 × i / n` at zero-based index `i`. By default the 16 angles
+  run from 0° through 337.5° in steps of 22.5°.
+* `--azimuths 270,22.5,90` supplies three distinct directions in that order.
+  Use a decimal point. The same angle range as for `hillshade` applies.
+
+Supply at least one direction. The API accepts up to 65,535 directions.
+The stack also has to fit in a Float64 output tile (at most 4,095 bands
+for the default 256 × 256 tile, subject to compression and available memory).
+
+.Output
+One dimensionless Float64 band per direction in input order, each from 0 to 1.
+Band descriptions preserve the angle, for example `hillshade_az_22.5`.
+The Java array stores all bands of a cell consecutively. Read band `i`
+at `(row × width + column) × bandCount + i`. Missing support gives NaN.
+
+.Examples
+* <<recipe-stack,Read east and west as separate bands>>

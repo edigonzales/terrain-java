@@ -6,8 +6,15 @@
 
 include::getting-started.adoc[leveloffset=+1]
 
+[[command-reference]]
+== Command reference
+
+Choose <<morphometry,Morphometry>> to measure shape, <<relief,Relief>> for
+lighting and visualisation or <<change,Change>> to compare two surveys.
+Run `terrain --help` for all commands or `terrain relief --help` for one group.
+
 [[inputs]]
-== Inputs and outputs
+=== Common options and raster conventions
 
 For `morphometry` and `relief` use `terrain <group> <command> <file-or-url> <output> [options]`.
 The <<change,change commands>> take two inputs and select a band per source.
@@ -19,53 +26,82 @@ A declared vertical CRS must also use metres. The selected numeric band must
 contain heights in metres after applying scale and offset. Missing units imply
 metres and produce a CLI warning. Masks and NoData apply to raw values.
 
-[cols="1,2",options="header"]
+[cols="3,3,3,2",options="header"]
 |===
-|Common option |Effect
-|`--band index` |For single inputs select the elevation band, starting at 0. The default is 0 even for multiband rasters.
-|`--bounds west,south,east,north` |Include cells with positive overlap in source coordinates.
-|`--window col,row,width,height` |Use a pixel window entirely inside the raster, starting at zero in the upper left.
+|Option |Description |Valid values |Default
+|`--band <index>` |Elevation band for a single input |Zero-based integer within the source band count |0
+|`--bounds <west>,<south>,<east>,<north>` |Include cells with positive overlap in source coordinates (metres) |West < east and south < north, must overlap the raster |Whole source
+|`--window <col>,<row>,<width>,<height>` |Pixel window from the upper left |Zero-based integer offsets and positive integer dimensions wholly inside the raster |Whole source
 |===
 
-Choose at most one extent. The default is the whole source. Windows and tiles
-limit the output only. Neighbours beyond them still contribute. An invalid
-centre or missing required neighbour gives NaN across all numeric bands by default.
+All numbers except the optional output NoData marker must be finite. Use a decimal point and no spaces inside lists.
+Supply each option at most once. `--bounds` and `--window` are mutually exclusive.
+
+Windows and tiles limit the output only. Neighbours beyond them still contribute.
+An invalid centre or missing required neighbour gives NaN across all numeric bands by default.
 Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>> and <<mstp,MSTP colour>> use
 UInt8 RGBA with transparent black for missing pixels. By default each raster command writes
 a new local GeoTIFF preserving the horizontal grid and pixel convention.
 The output has no vertical CRS.
 
 In Java, call the matching `Morphometry` or `Relief` method with the open source and a
-`RasterGrid.Window`. Pass `new Morphometry.ElevationBand(source, 1)` in place of
+`RasterGrid.Window`. Pass `new Morphometry.ElevationBand(dem, 1)` in place of
 the source for the second band. Keep the source open and unchanged until return.
 Use `slope`, `profileCurvature` and the other calculation methods for row-major
 `RasterSamples` in memory. Their `writeSlope`, `writeProfileCurvature` and other
 writer counterparts take a final `Path` and process tiles with buffered input.
-
 For <<output,custom output>>, move the destination to the first argument and
 pass the selected band, window and explicit calculation settings.
 
-include::output.adoc[leveloffset=+1]
+The Java snippets use an open `RasterSource dem`, a `RasterGrid.Window window`
+and a new output path `Path output`. For change use two open sources `oldDem` and `newDem`. Use these imports for the command examples.
+
+[source,java]
+----
+import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.change.Change;
+import ch.so.agi.terrain.morphometry.Morphometry;
+import ch.so.agi.terrain.morphometry.Morphometry.*;
+import ch.so.agi.terrain.relief.Relief;
+import ch.so.agi.terrain.relief.Relief.*;
+import java.util.List;
+----
+
+include::output.adoc[leveloffset=+2]
 
 [[morphometry]]
-== Morphometry
+=== Morphometry
 
-include::morphometry/slope.adoc[leveloffset=+2]
-include::morphometry/derivatives.adoc[leveloffset=+2]
+include::morphometry/slope.adoc[leveloffset=+3]
+include::morphometry/aspect.adoc[leveloffset=+3]
+include::morphometry/normals.adoc[leveloffset=+3]
+include::morphometry/profile-curvature.adoc[leveloffset=+3]
+include::morphometry/plan-curvature.adoc[leveloffset=+3]
+include::morphometry/tri.adoc[leveloffset=+3]
+include::morphometry/tpi.adoc[leveloffset=+3]
+include::morphometry/roughness.adoc[leveloffset=+3]
 
 [[relief]]
-== Relief
+=== Relief
 
-include::relief/relief.adoc[leveloffset=+2]
-include::relief/archaeology.adoc[leveloffset=+2]
-include::relief/ambient-occlusion.adoc[leveloffset=+2]
-include::relief/sky-illumination.adoc[leveloffset=+2]
-include::relief/local-dominance.adoc[leveloffset=+2]
-include::relief/msrm.adoc[leveloffset=+2]
-include::relief/mstp.adoc[leveloffset=+2]
+include::relief/hillshade.adoc[leveloffset=+3]
+include::relief/multi-hillshade.adoc[leveloffset=+3]
+include::relief/mean-hillshade.adoc[leveloffset=+3]
+include::relief/slrm.adoc[leveloffset=+3]
+include::relief/svf.adoc[leveloffset=+3]
+include::relief/asvf.adoc[leveloffset=+3]
+include::relief/positive-openness.adoc[leveloffset=+3]
+include::relief/negative-openness.adoc[leveloffset=+3]
+include::relief/vat.adoc[leveloffset=+3]
+include::relief/simple-red-relief.adoc[leveloffset=+3]
+include::relief/ambient-occlusion.adoc[leveloffset=+3]
+include::relief/sky-illumination.adoc[leveloffset=+3]
+include::relief/local-dominance.adoc[leveloffset=+3]
+include::relief/msrm.adoc[leveloffset=+3]
+include::relief/mstp.adoc[leveloffset=+3]
 
 [[change]]
-== Change
+=== Change
 
 Supply the earlier survey first. Both inputs must have exactly the same
 dimensions, upper left outer corner, X and Y steps, pixel convention and
@@ -95,18 +131,8 @@ is ambiguous. Both change commands reject it. Export physical heights in
 metres on a 2D grid or supply explicit band scale and offset. Preserve the
 NoData mask when converting.
 
-The Java examples use two open sources `oldDem` and `newDem`,
-a `RasterGrid.Window window` and a new `Path output`.
-
-[source,java]
-----
-import ch.so.agi.terrain.TerrainOutput;
-import ch.so.agi.terrain.change.Change;
-import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
-----
-
-include::change/difference.adoc[leveloffset=+2]
-include::change/cut-fill.adoc[leveloffset=+2]
+include::change/difference.adoc[leveloffset=+3]
+include::change/cut-fill.adoc[leveloffset=+3]
 
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]

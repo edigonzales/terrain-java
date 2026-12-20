@@ -1,0 +1,41 @@
+[[tpi]]
+= tpi
+
+Measure the topographic position index (TPI). Positive values indicate higher ground.
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry tpi <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Search distance in metres |Positive, must reach a neighbouring centre |Eight neighbours
+|`--shape` |Neighbourhood geometry, requires `--radius` |`circle` or `square` |`circle`
+|===
+
+See also <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.tpi(dem, window);
+var variant = Morphometry.tpi(dem, window, 10.0, Shape.SQUARE);
+Morphometry.writeTpi(dem, window, output);
+----
+
+.Algorithm
+Subtract the mean height of the neighbours from the centre height.
+Without a radius use the eight neighbours in a 3 × 3 window even on a rectangular grid.
+A circle includes centres within the radius. A square uses the radius as half
+the side length along each grid axis. Include the boundary and exclude the
+centre cell. Compare <<slrm,SLRM>>, which includes the centre.
+
+.Output
+One signed Float64 band `tpi` in metres. Missing support gives NaN.
+
+.Examples
+* <<recipe-position,Change the scale of local relief>>

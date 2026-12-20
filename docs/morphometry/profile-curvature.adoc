@@ -1,0 +1,41 @@
+[[profile-curvature]]
+= profile-curvature
+
+[[curvature]]
+Measure bending in a vertical section along the slope. Positive values indicate convex slopes and negative values indicate concave slopes.
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry profile-curvature <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+Only the <<inputs,common options>> apply.
+
+.Java API
+[source,java]
+----
+var result = Morphometry.profileCurvature(dem, window);
+Morphometry.writeProfileCurvature(dem, window, output);
+----
+
+.Algorithm
+Profile and plan curvature use the complete 3 × 3 neighbourhood and <<gradient,central differences>>.
+The same derivatives also determine <<plan-curvature,plan curvature>>.
+
+....
+r = ((E − C) + (W − C)) / dx²
+s = ((NE − NW) − (SE − SW)) / (4 dx dy)
+t = ((N − C) + (S − C)) / dy²
+u = p / g
+v = q / g
+
+profile_curvature = −(r u² + 2 s u v + t v²) / hypot(1, g)³
+....
+
+.Output
+One signed Float64 band `profile_curvature` in inverse metres (`1/m`). A zero gradient or missing support gives NaN.
+
+.Examples
+* <<recipe-curvature,Compare vertical and horizontal curvature>>
