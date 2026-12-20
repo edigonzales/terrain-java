@@ -1,0 +1,14 @@
+[[recipes]]
+= Recipes
+
+[[recipes-morphometry]]
+== Morphometry
+
+* <<recipe-slope,Find the steepest part of a hill>> — compare elevation in metres with slope in degrees.
+* <<recipe-local-terrain,Read terrain on a real grid>> — prepare the Solothurn example once for the following comparisons.
+** <<recipe-gradients,Compare slope methods>>
+** <<recipe-edges,Select an elevation band and compute the outer edge>>
+** <<recipe-direction,Compare aspect and surface normals>>
+** <<recipe-curvature,Compare vertical and horizontal curvature>>
+** <<recipe-texture,Compare typical and largest height differences>>
+** <<recipe-position,Change the scale of local relief>>

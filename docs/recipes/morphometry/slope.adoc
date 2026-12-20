@@ -1,0 +1,42 @@
+[[recipe-slope]]
+= Find the steepest part of a hill
+
+Where is the ground steepest on a rounded hill?
+Compare the summit with a point 40 m to the east using <<slope,slope in degrees>>.
+
+Run this example from the repository root after <<getting-started,building the CLI>>.
+The Java program creates a synthetic hill in EPSG:2056 with 145 columns, 121 rows
+and 2 m cells. The hill rises 80 m above a base elevation of 500 m.
+Use new output paths or move the three generated files before repeating the recipe.
+
+[source,bash]
+----
+java -cp 'build/install/terrain/lib/*' examples/morphometry/Slope.java
+----
+
+This part of the example reads the result in memory and writes the same window as a GeoTIFF.
+The example sets `directory` to `build/`.
+The summit is at column 72, row 60, counting from zero. Moving east by 20 cells adds 40 m.
+
+[source,java]
+----
+include::../../../examples/morphometry/Slope.java[tag=slope,indent=0]
+----
+
+Run the same calculation on the generated hill with the CLI.
+
+[source,bash]
+----
+build/install/terrain/bin/terrain morphometry slope build/hill.tif build/slope-cli.tif
+----
+
+.Elevation and slope on the same grid. The grey border marks missing slope values.
+image::morphometry/slope.png[The summit is flat. The steepest cells form a ring 40 m from the centre.,width=100%]
+
+The summit reaches 580 m, yet its slope is 0° because opposite neighbours have equal heights.
+The eastern sample lies on the steepest ring and measures 50.48°.
+Both output files contain the same angles and 528 missing cells along the outer edge.
+
+To sample the marked point on the eastern flank alone, use `--window 92,60,1,1`
+or the equivalent `--bounds 2600184,1199878,2600186,1199880` with a new output path.
+The single output cell still measures 50.48° because its neighbours come from the full hill.

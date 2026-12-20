@@ -1,0 +1,40 @@
+[[slope]]
+= Slope
+
+A rise of one metre per horizontal metre gives 45° or 100%.
+Use `terrain morphometry slope dem.tif slope.tif` for degrees.
+Use `--unit percent` to measure rise per hundred horizontal metres. Values can exceed 100.
+
+[[gradient]]
+== Gradient and edges
+
+Slope, aspect and normals share the same gradient. Let `dx` and `dy` be the
+positive cell spacings in metres. The default `--method zevenbergen-thorne`
+uses the four direct neighbours to estimate eastward rise `p` and northward rise `q`.
+A missing diagonal has no effect. With `--method horn` all eight neighbours
+contribute. Parallel differences receive weights of ¼, ½ and ¼.
+
+....
+Zevenbergen–Thorne
+p = (E − W) / (2 dx)
+q = (N − S) / (2 dy)
+
+Horn
+p = ((NE − NW) + 2(E − W) + (SE − SW)) / (8 dx)
+q = ((NW − SW) + 2(N − S) + (NE − SE)) / (8 dy)
+....
+
+With `g = hypot(p, q)`, slope is `toDegrees(atan(f × g))` or `100 × f × g`.
+For slope and normals, `--z-factor` sets the finite positive vertical
+exaggeration `f`, applied once after scaling the heights. The default is 1.
+A flat cell has zero slope. The output band `slope` uses `degree` or `percent`.
+
+By default a missing neighbour at the outer edge gives NaN.
+For these three commands only, `--compute-edges` extends the source by one cell
+using linear extrapolation. For example, the western neighbour becomes `2 C − E`.
+Horn extends rows first, then columns. This preserves a plane even at a corner.
+Both dimensions must have at least two cells. Missing support values still give NaN.
+Unlike GDAL's `-compute_edges`, this option never substitutes for missing data inside the raster.
+
+See <<recipe-slope,Find the steepest part of a hill>>, <<recipe-gradients,Compare slope methods>>
+and <<recipe-edges,Select an elevation band and compute the outer edge>>.

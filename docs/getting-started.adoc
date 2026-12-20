@@ -1,0 +1,23 @@
+[[getting-started]]
+= Getting started
+
+Use Terrain Java to calculate terrain properties from an elevation raster.
+The Java API returns values for a window or writes a GeoTIFF in tiles.
+The `terrain` command runs the same calculation.
+
+Build from the repository root with JDK 25. The resulting JARs and CLI run on Java 21 or later.
+
+[source,bash]
+----
+./gradlew check installDist
+build/install/terrain/bin/terrain --help
+----
+
+Start with <<recipe-slope,Find the steepest part of a hill>>.
+The example creates its own elevation model.
+Then <<recipe-local-terrain,explore a real elevation model>> with the same Java API and CLI.
+
+Run `./gradlew docImages` from the repository root to rebuild all figures.
+The task runs the examples in a temporary directory and renders the actual
+results with Java2D. The inputs are local. Use the same JDK and system fonts
+to reproduce identical PNG files.

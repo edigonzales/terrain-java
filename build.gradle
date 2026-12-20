@@ -1,0 +1,90 @@
+plugins {
+    id 'java-library'
+    id 'application'
+    id 'maven-publish'
+}
+
+group = 'ch.so.agi'
+version = '0.1.0-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+}
+
+dependencies {
+    api 'ch.so.agi:raster-java:0.1.0-SNAPSHOT'
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+application {
+    applicationName = 'terrain'
+    mainClass = 'ch.so.agi.terrain.cli.TerrainCli'
+}
+
+jar {
+    from('LICENSE') { into 'META-INF' }
+}
+
+distributions.main.contents.from('LICENSE')
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            artifact(tasks.named('distZip')) {
+                classifier = 'bindist'
+            }
+            pom {
+                name = 'Terrain Java'
+                description = 'Java library for terrain analysis of digital elevation models'
+                url = 'https://github.com/edigonzales/terrain-java'
+                licenses {
+                    license {
+                        name = 'MIT License'
+                        url = 'https://opensource.org/license/mit'
+                    }
+                }
+            }
+        }
+    }
+    repositories {
+        if (project.version.toString().endsWith('-SNAPSHOT')) {
+            maven {
+                name = 'sogeoSnapshots'
+                url = uri('https://jars.sogeo.services/snapshots')
+                credentials(PasswordCredentials)
+            }
+        }
+    }
+}
+
+sourceSets {
+    examples {
+        java.srcDir 'examples'
+        compileClasspath += sourceSets.main.runtimeClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+tasks.register('docImages', JavaExec) {
+    group = 'documentation'
+    description = 'Run the examples and regenerate the handbook figures.'
+    classpath = sourceSets.examples.runtimeClasspath
+    mainClass = 'DocImages'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    systemProperty 'java.awt.headless', 'true'
+}

@@ -1,0 +1,3 @@
+= Terrain Java handbook
+
+include::master.adoc[]

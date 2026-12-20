@@ -1,1 +1,154 @@
-# terrain-java
+# Terrain Java
+
+Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
+Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
+Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
+ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
+
+## Handbuch
+
+Das englische [Handbuch](docs/master.adoc) enthält die [Fachreferenz](docs/morphometry/derivatives.adoc)
+und [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
+[synthetischen Hügel](docs/recipes/morphometry/slope.adoc) und einen
+[swissALTI3D-Ausschnitt](docs/recipes/morphometry/local-terrain.adoc) aus Solothurn (©swisstopo).
+
+Alle Abbildungen aus dem Projektverzeichnis neu erzeugen (JDK 25) mit
+
+```sh
+./gradlew docImages
+```
+
+Der [Generator](examples/DocImages.java) führt die Beispiele aus und
+schreibt die PNGs nach `docs/images/`. Die [Eingabedaten](examples/fixtures/README.md)
+liegen lokal vor. Für bytegleiche Dateien dieselbe JDK-Version und
+Schriftumgebung verwenden. Java2D verwendet die Systemschrift `SansSerif`.
+
+Für die lokale Vorschau auf `main` setze `BIBLIOS_JAR` auf das ausführbare
+`thoth-biblios-…-all.jar`. Der Build liest auch uncommittete Änderungen.
+
+```sh
+mkdir -p build
+sed "s|https://github.com/edigonzales/terrain-java.git|file://$PWD|" docs/biblios.yml > build/biblios.local.yml
+java -jar "$BIBLIOS_JAR" build --config build/biblios.local.yml --use-local-working-tree --output build/docs-site
+```
+
+Öffne `build/docs-site/terrain/main/index.html`.
+
+## Bauen
+
+Zum Bauen brauchst du JDK 25. Die Bibliothek und die CLI laufen ab Java 21.
+
+```sh
+./gradlew clean check installDist
+build/install/terrain/bin/terrain --help
+```
+
+Der Build bezieht `raster-java` und darüber `crs-java` als
+`0.1.0-SNAPSHOT` aus dem SOGEO-Snapshot-Repository. Mit
+`-PsogeoSnapshotsUrl=/pfad/zum/maven-repository` kannst du ein lokales
+Repository mit beiden Artefakten verwenden. Die Tests erzeugen ihre
+Eingaben lokal. Der [GDAL-Vergleich](docs/implementation-log.md) läuft separat.
+
+Wie bei Raster Java nutzt Gradle für Plugins und Abhängigkeiten zuerst den
+[SOGEO-Mirror](https://jars.sogeo.services/maven-all/), wenn
+`sogeoMirrorUsername` und `sogeoMirrorPassword` in `~/.gradle/gradle.properties`
+gesetzt sind. Ohne beide Werte verwendet Gradle das Plugin Portal und Maven
+Central. Für `raster-java` und `crs-java` gilt immer das oben genannte
+Snapshot-Repository.
+
+## CI und Snapshots
+
+[GitHub Actions](.github/workflows/ci.yml) baut und testet mit JDK 25
+und vergleicht die CLI unter Java 21 mit GDAL. Pull Requests laufen ohne
+SOGEO-Zugangsdaten. Reine Markdown-Änderungen lösen keinen Lauf aus.
+
+Nach erfolgreichem Push-Build oder manuellem Lauf auf `main` publiziert
+die CI Versionen mit der Endung `-SNAPSHOT` als
+[`ch.so.agi:terrain-java`](https://jars.sogeo.services/snapshots/ch/so/agi/terrain-java/).
+Sie lädt Bibliothek, Quellen, Javadoc, CLI-ZIP (`bindist`), POM und
+Gradle-Modulmetadaten wieder herunter und vergleicht sie mit dem Build.
+
+## Kommandozeile
+
+```sh
+build/install/terrain/bin/terrain morphometry slope dem.tif slope.tif
+build/install/terrain/bin/terrain morphometry slope dem.tif subset.tif --bounds 2600002,1199994,2600006,1199998
+build/install/terrain/bin/terrain morphometry slope dem.tif pixels.tif --window 2,2,4,4
+```
+
+Ersetze `slope` durch `aspect`, `normals`, `profile-curvature`,
+`plan-curvature`, `tri`, `tpi` oder `roughness`. Die Auswahl des
+Höhenbands beginnt wie bei Raster Java mit `--band 0` (Standard).
+`--band 1` wählt das zweite Band. Wie bei `raster clip` wählst du höchstens einen Ausschnitt.
+
+- `--bounds West,Süd,Ost,Nord` verwendet Quellkoordinaten und wählt
+  jede Zelle mit positiver Überdeckung.
+- `--window Spalte,Zeile,Breite,Höhe` zählt ab 0. Das Pixelfenster
+  muss vollständig im Raster liegen.
+
+Auch Nachbarn ausserhalb des Ausschnitts fliessen in die Berechnung ein. Ein leerer Schnitt,
+eine ungültige Eingabe oder ein bestehendes Ziel führen zu einer Meldung
+auf stderr und Exit-Code 1. Hilfe und Erfolg liefern 0.
+
+## Java-API
+
+Dieses Beispiel liest ein 4×4-Fenster ab Spalte 2 und Zeile 2. Beide Indizes
+beginnen oben links bei 0. Speichere es als `Example.java` neben `dem.tif`.
+
+```java
+import ch.so.agi.raster.RasterGrid;
+import ch.so.agi.raster.RasterReader;
+import ch.so.agi.terrain.morphometry.Morphometry;
+import java.nio.file.Path;
+
+public class Example {
+    public static void main(String[] args) throws Exception {
+        try (var dem = RasterReader.open(Path.of("dem.tif"))) {
+            var window = new RasterGrid.Window(2, 2, 4, 4);
+            double[] degrees = Morphometry.slope(dem, window).doubles();
+            System.out.println(degrees[0]);
+            Morphometry.writeSlope(dem, window, Path.of("api.tif"));
+        }
+    }
+}
+```
+
+```sh
+java -cp 'build/install/terrain/lib/*' Example.java
+```
+
+`slope` liefert ein eigenes Array in Zeilenreihenfolge. Das Fenster samt
+dem benötigten Rand muss in den Speicher passen. Für grosse Ausschnitte
+kannst du direkt `writeSlope` verwenden. Die Methode berechnet kachelweise
+und veröffentlicht das Ergebnis erst nach erfolgreichem Schreiben.
+Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
+
+## Voraussetzungen und Ergebnis
+
+- Ein lokales, nordorientiertes GeoTIFF mit mindestens einem numerischen Höhenband.
+  Das projizierte CRS muss im Katalog von `crs-java` als metrisch bekannt
+  sein, etwa EPSG:2056. Ein deklarierter Höhenbezug muss auflösbar sein
+  und Meter verwenden. Terrain setzt diese Einheiten voraus.
+- Höhen nach Anwendung von Band-Scale und -Offset müssen in Metern vorliegen.
+  Fehlt die Bandeinheit, nehmen API und CLI Meter an. Die CLI meldet dies
+  auf stderr. NoData und interne Masken gelten vor der Skalierung.
+- Fehlende benötigte Nachbarn ergeben NaN. Bei Neigung, Exposition und
+  Normalen setzt `--compute-edges` das Gelände am äusseren Quellrand
+  linear fort. Datenlücken bleiben erhalten.
+- Die Ausgabe enthält Float64-Werte mit NaN als NoData. Das horizontale
+  CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
+
+## Verfahren und Optionen
+
+| Verfahren | Einstellung |
+|---|---|
+| [Neigung](docs/morphometry/slope.adoc), Exposition, Normalen | `--method zevenbergen-thorne` (Standard) verwendet vier direkte Nachbarn, `--method horn` alle acht. |
+| Neigung, Normalen | `--z-factor` überhöht das Gelände mit einem positiven Faktor (Standard 1). |
+| Neigung | `--unit degree` (Standard) oder `--unit percent`. Ein Anstieg von 1 m pro Meter ergibt 45° oder 100 %. |
+| [Exposition, Normalen](docs/morphometry/derivatives.adoc) | Fallrichtung ab Gitternord im Uhrzeigersinn bzw. Einheitsvektor in der Bandfolge Ost, Nord, Aufwärts. |
+| Profil- und Plankrümmung | In 1/m, positiv an konvexen Hängen. Auf ebenen Flächen sind beide Krümmungen und die Exposition undefiniert. |
+| TRI | `--method riley` (Standard) bildet die Wurzel der Summe der quadrierten Höhendifferenzen, `--method wilson` die mittlere absolute Differenz. |
+| TPI | Zentralhöhe minus Nachbarmittel. Standard sind acht Nachbarn. Mit `--radius` in Metern wählt `--shape circle` (Standard) einen Kreis, `--shape square` ein Quadrat. |
+| Rauheit | Grösste absolute Höhendifferenz zum Zentrum in Metern. |
+
+Der [Etappenplan](docs/roadmap.md) beschreibt den weiteren Ausbau.

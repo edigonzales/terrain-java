@@ -1,0 +1,119 @@
+name: Terrain Java CI
+
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+      - '**.markdown'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - '**.markdown'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set aside Java 21 for the CLI
+        run: echo "JAVA21_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Install GDAL reference tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdal-bin python3-gdal python3-numpy
+      - name: Build and test
+        id: build
+        env:
+          ORG_GRADLE_PROJECT_sogeoMirrorUsername: ${{ github.event_name != 'pull_request' && secrets.SOGEO_MAVEN_MIRROR_USERNAME || '' }}
+          ORG_GRADLE_PROJECT_sogeoMirrorPassword: ${{ github.event_name != 'pull_request' && secrets.SOGEO_MAVEN_MIRROR_PASSWORD || '' }}
+        run: |
+          ./gradlew clean check installDist
+          version=$(./gradlew -q properties --property version | sed -n 's/^version: //p')
+          echo "version=${version:?Missing Gradle version}" >> "$GITHUB_OUTPUT"
+      - name: Compare the Java 21 CLI with GDAL
+        run: JAVA_HOME="$JAVA21_HOME" /usr/bin/python3 src/test/reference/verify.py
+
+  publish-snapshot:
+    needs: linux-x86_64
+    if: >-
+      github.repository == 'edigonzales/terrain-java' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      endsWith(needs.linux-x86_64.outputs.version, '-SNAPSHOT')
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: terrain-java-snapshots
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Publish snapshot to SOGEO
+        env:
+          ORG_GRADLE_PROJECT_sogeoMirrorUsername: ${{ secrets.SOGEO_MAVEN_MIRROR_USERNAME }}
+          ORG_GRADLE_PROJECT_sogeoMirrorPassword: ${{ secrets.SOGEO_MAVEN_MIRROR_PASSWORD }}
+          ORG_GRADLE_PROJECT_sogeoSnapshotsUsername: ${{ secrets.SOGEO_MAVEN_USERNAME }}
+          ORG_GRADLE_PROJECT_sogeoSnapshotsPassword: ${{ secrets.SOGEO_MAVEN_PASSWORD }}
+        run: |
+          : "${ORG_GRADLE_PROJECT_sogeoMirrorUsername:?Missing SOGEO_MAVEN_MIRROR_USERNAME}"
+          : "${ORG_GRADLE_PROJECT_sogeoMirrorPassword:?Missing SOGEO_MAVEN_MIRROR_PASSWORD}"
+          : "${ORG_GRADLE_PROJECT_sogeoSnapshotsUsername:?Missing SOGEO_MAVEN_USERNAME}"
+          : "${ORG_GRADLE_PROJECT_sogeoSnapshotsPassword:?Missing SOGEO_MAVEN_PASSWORD}"
+          ./gradlew publishMavenJavaPublicationToSogeoSnapshotsRepository
+      - name: Verify published snapshot
+        shell: python
+        env:
+          VERSION: ${{ needs.linux-x86_64.outputs.version }}
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          version = os.environ["VERSION"]
+          base = f"https://jars.sogeo.services/snapshots/ch/so/agi/terrain-java/{version}"
+          with urlopen(f"{base}/maven-metadata.xml", timeout=30) as response:
+              metadata = ET.parse(response)
+          coordinates = [metadata.findtext(k) for k in ("groupId", "artifactId", "version")]
+          if coordinates != ["ch.so.agi", "terrain-java", version]:
+              raise SystemExit(f"Unexpected Maven coordinates {coordinates}")
+          snapshot = metadata.find("versioning/snapshot")
+          build = version.removesuffix("SNAPSHOT") + snapshot.findtext("timestamp") + "-" + snapshot.findtext("buildNumber")
+          entries = {(e.findtext("classifier", ""), e.findtext("extension")): e.findtext("value")
+                     for e in metadata.findall("versioning/snapshotVersions/snapshotVersion")}
+          for classifier, extension, local in [
+              ("", "jar", f"build/libs/terrain-java-{version}.jar"),
+              ("sources", "jar", f"build/libs/terrain-java-{version}-sources.jar"),
+              ("javadoc", "jar", f"build/libs/terrain-java-{version}-javadoc.jar"),
+              ("bindist", "zip", f"build/distributions/terrain-{version}.zip"),
+              ("", "pom", "build/publications/mavenJava/pom-default.xml"),
+              ("", "module", "build/publications/mavenJava/module.json"),
+          ]:
+              suffix = f"-{classifier}" if classifier else ""
+              name = f"terrain-java-{build}{suffix}.{extension}"
+              if entries.get((classifier, extension)) != build:
+                  raise SystemExit(f"Missing snapshot entry for {name}")
+              with urlopen(f"{base}/{name}", timeout=30) as response:
+                  if response.read() != Path(local).read_bytes():
+                      raise SystemExit(f"Published content differs for {name}")
+              print(f"Verified {name}")

@@ -1,0 +1,158 @@
+[[recipe-local-terrain]]
+= Read terrain on a real grid
+
+Use the same 145 × 121 m area in Solothurn for each comparison.
+The repository includes a 290 × 242 cell crop of
+https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2025_2607-1228/swissalti3d_2025_2607-1228_0.5_2056_5728.tif[swissALTI3D 2025]
+at 0.5 m resolution (©swisstopo, EPSG:2056).
+Run the following once from the project root after <<getting-started,building Terrain>>.
+Use fresh paths for repeat runs.
+
+[source,bash]
+----
+java -cp 'build/install/terrain/lib/*' examples/morphometry/LocalTerrain.java
+terrain=build/install/terrain/bin/terrain
+dem=examples/fixtures/solothurn.tif
+----
+
+The program creates all Java results under `build/`, including a two-band input for the edge example.
+The snippets below use its open `dem`, full `window` and output `directory`.
+The CLI commands write separate files. Compare the values at column 145, row 121.
+Grey represents missing values. Colours saturate at the legend limits, while the files retain the full values.
+
+[[recipe-gradients]]
+== Compare slope methods
+
+How does including the four diagonal neighbours affect <<slope,slope>> on a detailed surface?
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=gradients,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry slope "$dem" build/central-cli.tif
+$terrain morphometry slope "$dem" build/horn-cli.tif --method horn
+----
+
+.Slope on the same degree scale. Look along the narrow bands of steep ground.
+image::morphometry/gradients.png[Central differences and Horn slope on the Solothurn grid,width=100%]
+
+The sample measures 51.718° with central differences and 51.770° with Horn.
+Switch to `--unit percent` for rise per 100 horizontal metres.
+
+[[recipe-edges]]
+== Select an elevation band and compute the outer edge
+
+The demonstration stack has a horizontal plane in band 0 and the real terrain in band 1.
+Select band 1 and compare the northwest corner with the strict result from the previous example.
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=edges,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry slope build/stack.tif build/edges-cli.tif --band 1 --compute-edges
+----
+
+.Northwest 29 × 24 cells. The same 0–20° scale reveals changes along the top and left.
+image::morphometry/edges.png[Extrapolation replaces the missing outer edge with a slope estimate,width=100%]
+
+The corner changes from NaN to 7.541°. The interior sample stays at 51.718°.
+The estimate assumes the local gradient continues beyond the source.
+Internal gaps stay missing.
+
+[[recipe-direction]]
+== Compare aspect and surface normals
+
+Which way does the hillside face, and how far does its normal tilt away from vertical?
+Use <<direction,aspect and normals>> together.
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=direction,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry aspect "$dem" build/aspect-cli.tif
+$terrain morphometry normals "$dem" build/normals-cli.tif
+----
+
+.The azimuth scale wraps at north. The right map shows band 2 of the normals.
+image::morphometry/direction.png[Compass directions and upward components of surface normals,width=100%]
+
+The sample faces 67.312° clockwise from grid north. The upward component is 0.619538,
+the cosine of the slope angle. On flat ground it reaches 1 and aspect is undefined.
+
+[[recipe-curvature]]
+== Compare vertical and horizontal curvature
+
+Does the profile bend in the same sense as the contour?
+Compare the two <<curvature,curvatures>> on a common scale.
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=curvature,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry profile-curvature "$dem" build/profile-cli.tif
+$terrain morphometry plan-curvature "$dem" build/plan-cli.tif
+----
+
+.Blue indicates concavity and orange convexity. Near-flat areas can have large contour curvature.
+image::morphometry/curvature.png[Profile and plan curvature in inverse metres,width=100%]
+
+At the sample, profile curvature is +0.00859/m and plan curvature +0.09259/m.
+Both are positive. Here the contour bends more sharply than the vertical section.
+
+[[recipe-texture]]
+== Compare typical and largest height differences
+
+How much can one neighbour influence <<texture,local ruggedness>>?
+Compare the Wilson mean with the maximum absolute difference.
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=texture,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry tri "$dem" build/wilson-cli.tif --method wilson
+$terrain morphometry roughness "$dem" build/roughness-cli.tif
+----
+
+.The two statistics use the same eight neighbours and the same scale in metres.
+image::morphometry/texture.png[Wilson TRI and maximum difference from the centre,width=100%]
+
+At the sample the mean absolute difference is 0.501 m. The largest difference is 0.843 m.
+The maximum cannot be smaller than the mean.
+
+[[recipe-position]]
+== Change the scale of local relief
+
+Is the sample higher than the ground within 1 m or 5 m?
+Use <<texture,TPI>> with two circular neighbourhoods.
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=position,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry tpi "$dem" build/near-cli.tif --radius 1
+$terrain morphometry tpi "$dem" build/far-cli.tif --radius 5
+----
+
+.The larger neighbourhood highlights broader features and requires a wider border of valid data.
+image::morphometry/position.png[Topographic position at radii of one and five metres,width=100%]
+
+The sample stands 0.013 m above its neighbours at 1 m and 0.342 m above them at 5 m.
+At this resolution the missing border grows from two to ten cells.

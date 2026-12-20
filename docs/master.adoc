@@ -1,0 +1,44 @@
+= Terrain Java handbook
+:lang: en
+:sectanchors:
+:imagesdir: images
+:source-highlighter: prism
+
+include::getting-started.adoc[leveloffset=+1]
+
+[[morphometry]]
+== Morphometry
+
+All commands use `terrain morphometry <command> <input.tif> <output.tif> [options]`.
+Supply a local north-up raster with a known projected CRS in metres.
+A declared vertical CRS must also use metres. The selected numeric band must
+contain heights in metres after applying scale and offset. Missing units imply
+metres and produce a CLI warning. Masks and NoData apply to raw values.
+
+[cols="1,2",options="header"]
+|===
+|Common option |Effect
+|`--band index` |Select the elevation band, starting at 0. The default is 0 even for multiband rasters.
+|`--bounds west,south,east,north` |Include cells with positive overlap in source coordinates.
+|`--window col,row,width,height` |Use a pixel window entirely inside the raster, starting at zero in the upper left.
+|===
+
+Choose at most one extent. The default is the whole source. Windows and tiles
+limit the output only. Neighbours beyond them still contribute. An invalid
+centre or missing required neighbour gives NaN across all output bands.
+Each command writes a new Float64 GeoTIFF preserving the horizontal grid
+and pixel convention. The output has no vertical CRS.
+
+In Java, call the matching `Morphometry` method with the open source and a
+`RasterGrid.Window`. Pass `new Morphometry.ElevationBand(source, 1)` in place of
+the source for the second band. Keep the source open and unchanged until return.
+Use `slope`, `profileCurvature` and the other calculation methods for row-major
+`RasterSamples` in memory. Their `writeSlope`, `writeProfileCurvature` and other
+writer counterparts take a final `Path` and process tiles with buffered input.
+
+include::morphometry/slope.adoc[leveloffset=+2]
+include::morphometry/derivatives.adoc[leveloffset=+2]
+
+include::recipes/index.adoc[leveloffset=+1]
+include::recipes/morphometry/slope.adoc[leveloffset=+3]
+include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]

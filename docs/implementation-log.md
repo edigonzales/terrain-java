@@ -1,0 +1,224 @@
+# Etappenprotokoll
+
+## T0 – Hangneigung am 20. Dezember 2026
+
+[Umfang und Prüffälle](roadmap.md#t0--vom-höhenmodell-zur-hangneigung).
+Die ursprünglichen Aufrufe unten dokumentieren den damaligen Stand.
+Für die aktuelle CLI gelten die [Optionen von T1](roadmap.md#t1--grundlegende-geländeanalyse).
+
+Lokale Abnahme unter macOS ARM64 auf Basis von `f2797e3` mit den
+B0-Projektdateien im Arbeitsbaum. Gradle 9.9.3 und Temurin 25.0.5 zum
+Bauen, Java-Release 21. Externer Aufrufer und installierte CLI mit
+Temurin 21.0.10.
+
+### Build und Tests
+
+```sh
+./gradlew dependencies --configuration runtimeClasspath
+./gradlew clean check installDist javadoc
+```
+
+Beide Aufrufe erfolgreich. 18 JUnit-Tests ohne Fehler oder Auslassungen.
+Die Tests decken u. a. Rohwert-NoData, interne Maske, Skalierung, hohe
+Float64-Werte, rechteckige Zellen, unbekannte CRS, unzulässige Einheiten,
+schmale Raster und die 256er-Kachelnaht ab. Bestehende Dateien, Quelle,
+Hardlink und Symlink blieben unverändert. Ein Lesefehler nach einer
+lesbaren ersten Ausgabekachel hinterliess keine Ausgabe oder temporäre Datei.
+
+Gradle bezog `raster-java:0.1.0-SNAPSHOT` und transitiv
+`crs-java:0.1.0-SNAPSHOT` von SOGEO. Hinzu kommt
+`aircompressor:2.0.3`. Die beiden Snapshot-JARs stimmen per SHA-256 mit
+der lokalen Raster-Distribution überein. Geprüfte Quellstände waren
+`raster-java@27c205c` und `crs-java@df66bd8`.
+
+| JAR | SHA-256 |
+|---|---|
+| raster-java | `422e0ea7877d14b961ee06ca7df97e1d80d363d10b7f526ea4614cab122657c4` |
+| crs-java | `1a196a75e194fe64cec12c156415a84e959fa050d79bc38d50b377f694197d17` |
+
+### Externer Aufruf und Migration
+
+Das [Java-Beispiel](../README.md#java-api) in einem separaten Verzeichnis
+mit `javac -cp "$lib/*" Example.java` kompiliert und mit
+`java -cp ".:$lib/*" Example` ausgeführt. `lib` bezeichnet das absolute
+Verzeichnis `build/install/terrain/lib`. Die installierte CLI stand im PATH.
+
+```sh
+terrain --help
+terrain morphometry slope --help
+terrain morphometry slope dem.tif slope.tif
+terrain morphometry slope dem.tif subset.tif --bbox 2600002,1199994,2600006,1199998
+terrain morphometry slope dem.tif invalid.tif --bbox 0,0,1,1
+```
+
+Auf der 9×9-Ost-Rampe aus dem Plan ergaben Java-Fenster, API-Datei,
+CLI-Ausschnitt und der entsprechende Teil der Gesamtausgabe jeweils
+16 Werte von 45°. GDAL bestätigte die Nordwestecke (2600002, 1199998).
+Die CLI meldete die fehlende Bandeinheit. Der letzte Aufruf endete wie
+erwartet mit Code 1, Meldung auf stderr und ohne Zieldatei.
+
+Direkter Vergleich mit `RvtRenderer.renderTile` aus `terrainvis@1869a98`,
+Produkt `SLOPE`, Überhöhung 1, identische Höhen. GeoTools 35.2 stellte
+die Metadatentypen mit einem CRS-Platzhalter für den alten Kern bereit.
+Auf der ungestörten Rampe stimmten alle 49 Innenwerte exakt überein.
+Mit Lücke bei (3, 4) stimmten alle 44 gemeinsam gültigen Werte überein.
+T0 liefert NaN an den 32 Randzellen sowie an den vier direkten Nachbarn
+der Lücke. Der Vorgänger lieferte am linken Rand und neben der Lücke
+bei (4, 4) jeweils 26,565052°. Verglichen wurde der alte Rechenkern.
+Die alte GeoTools-CLI war nicht Teil dieses Laufs.
+
+### GDAL-Vergleich
+
+Nach `installDist` mit JDK 21 in `JAVA_HOME`, GDAL 3.13.3, NumPy und
+den GDAL-Python-Bindings lief `python3 src/test/reference/verify.py`.
+Das [Skript](../src/test/reference/verify.py) erzeugt GeoTIFFs mit
+EPSG:2056 + 5728, startet die installierte CLI und vergleicht mit
+`gdaldem slope dem.tif reference.tif -alg ZevenbergenThorne -s 1`.
+Die Toleranz von 10⁻⁵ Grad berücksichtigt die Float32-Referenz.
+Keine gemeinsam gültige Zelle überschritt sie.
+
+| Eingabe | Gültig Terrain / GDAL | Grösste absolute Differenz |
+|---|---|---|
+| 9×9, Ost-Rampe | 49 / 49 | 0° |
+| 9×9, Lücke bei (3, 3) | 44 / 40 | 0° |
+| 515×259, Höhe 100 + (x² + 3y) / 512 | 131841 / 131841 | 0,00000533284° bei (431, 1) |
+
+Die vier zusätzlich gültigen Zellen (2, 2), (2, 4), (4, 2) und (4, 4)
+liegen diagonal zur Lücke und ergeben jeweils 45°. GDAL verlangt dort
+alle acht Nachbarn. Beim erneuten Öffnen bestätigte GDAL für PixelIsArea
+und PixelIsPoint Grid, horizontales EPSG:2056 ohne Höhen-CRS, Float64,
+`degree`, NaN und Gültigkeitsmaske. Die Abnahme gilt für die lokale JVM.
+
+### Parameterprüfung vor T1
+
+`./gradlew clean check installDist javadoc` erneut erfolgreich, alle 18 Tests
+bestanden. `python3 src/test/reference/verify.py` unter Java 21 mit GDAL
+3.13.3 bestätigte die drei Vergleiche oben einschliesslich der vier
+zusätzlichen gültigen Zellen.
+
+Eine ebene Rampe unterscheidet die Gradientenverfahren nicht. Deshalb
+zusätzlich ein 9×9-Float64-DEM mit EPSG:2056, Nordwestecke (2600000, 1200000)
+und 1 m Zellweite geprüft. Nur die Zelle (5, 3) hat Höhe 8 m, alle anderen
+0 m. Am Zentrum (4, 4) ergaben `slope`, `writeSlope` eines externen
+Java-21-Aufrufers und die installierte CLI mit
+`--bbox 2600004,1199995,2600005,1199996` je 0°. Beide Dateien hatten
+eine Zelle mit Einheit `degree`. `gdaldem slope` ergab mit
+`-alg ZevenbergenThorne -s 1` ebenfalls 0°, mit `-alg Horn -s 1`
+54,73561°.
+
+`Morphometry.slope(dem, window)` und `writeSlope(dem, window, target)`
+lassen nur das Ausgabefenster wählen. Die einzeln geprüften CLI-Optionen
+`--method horn`, `--unit percent` und `--z-factor 2` sowie eine BBOX ohne
+Überdeckung endeten jeweils mit Code 1, stderr und ohne Zieldatei.
+Die [Planung für T1](roadmap.md#t1--grundlegende-geländeanalyse)
+ergänzt auch die Bandwahl und eine optionale Berechnung am Quellrand.
+In `terrainvis rvt slope` war die
+Überhöhung bereits über `-e` wählbar.
+
+### Angleichung an Raster Java
+
+Die CLI übernimmt die Optionen von `raster clip` aus `raster-java@168920c`.
+`--bounds` ersetzt `--bbox` ohne Alias. `--window` wählt ein Pixelfenster
+mit nullbasierten Indizes. Die Optionen schliessen sich aus.
+Die Bandwahl mit `--band` kam in T1 hinzu.
+
+`./gradlew clean check installDist javadoc` bestand mit 20 erfolgreichen
+Tests. Der GDAL-Vergleich unter Java 21 bestätigte die Ergebnisse oben.
+Im [Beispiel](recipes/morphometry/slope.adoc) ergaben die Java- und
+CLI-Datei dieselben Werte. `--window 92,60,1,1` und
+`--bounds 2600184,1199878,2600186,1199880` lieferten dieselbe Zelle mit
+2 m Kantenlänge und 50,475735° Neigung. Das Handbuch wurde mit
+Thoth Biblios aus dem Arbeitsbaum gebaut und geprüft.
+
+## T1 – Grundlegende Geländeanalyse
+
+20. Dezember 2026, macOS ARM64, Arbeitsbaum auf `f2797e3`.
+Gradle 9.9.3, Temurin 25.0.5, Java-Release 21. Die beiden Snapshot-JARs
+haben dieselben SHA-256-Werte wie in T0. Für die CLI-Schreibweise wurde
+`RasterCli` in `raster-java@fcf5a92` geprüft.
+
+```sh
+./gradlew clean check installDist javadoc docImages
+shasum -a 256 docs/images/morphometry/*.png > build/images.sha256
+./gradlew --offline docImages
+shasum -a 256 -c build/images.sha256
+```
+
+47 JUnit-Tests erfolgreich, keine ausgelassen. Alle acht Verfahren liefern
+im Java-Fenster, in der Gesamtdatei sowie mit `--bounds` und `--window`
+dieselben Werte einschliesslich NaN an Kachelnähten. Geprüft wurden
+unter anderem 515 × 259 Zellen mit grossem Höhenoffset und Lücke,
+analytische Ebenen und Sättel, maskierte Randstützen, Bandwahl und
+Skalierung. Profil- und Plankrümmung wurden analytisch geprüft.
+Die [Toleranzen](roadmap.md#t1-prüffälle) betragen für die kleinen
+analytischen Fälle 10⁻¹² in der jeweiligen Einheit.
+
+### Handbuch und externe Aufrufe
+
+Unter Temurin 21.0.10 wurden die [Hügel-](recipes/morphometry/slope.adoc)
+und [Solothurn-Beispiele](recipes/morphometry/local-terrain.adoc) mit
+den installierten JARs und der CLI ausgeführt. Alle zwölf Paare lieferten
+identische Rasterwerte. Ungültiger Bandindex, doppelte Bandwahl,
+`--compute_edges` und vorhandenes Ziel ergaben jeweils Exit-Code 1,
+stderr, leeres stdout und unveränderte Zieldatei.
+
+`./gradlew docImages` erzeugte alle sieben PNGs aus den Java-Ergebnissen.
+Die SHA-256-Werte stimmten auch beim zweiten Lauf ohne Netz überein.
+Für bytegleiche Bilder dieselbe JDK- und Schriftumgebung verwenden.
+Der [lokale Biblios-Build](../README.md#handbuch) mit Thoth
+`8412bec` enthält die sieben Bilder, Java-Ausschnitte, Navigation und
+Suchindex. Die internen Verweise sind auflösbar.
+
+### GDAL und NumPy
+
+`python3 src/test/reference/verify.py` mit GDAL 3.13.3 und Java 21
+wiederholt T0 und prüft ein 47 × 33 Raster mit 1 m Zellweite, EPSG:2056.
+Band 1 enthält `x + 2y + (xy mod 5)` für Spalte x und Zeile y, Band 2
+die doppelten Höhen. GDAL zählt die Bänder ab 1. Für die Prozentprobe
+entspricht der Faktor 0,25 einer GDAL-Skalierung von 4. Für Normalen
+liefert `numpy.gradient` die Vergleichswerte.
+
+| Vergleich | Gültige Zellen | Grösste absolute Abweichung | Spalte, Zeile |
+|---|---:|---:|---|
+| Neigung Zevenbergen–Thorne | 1395 | 7,080 × 10⁻⁶ ° | 3, 3 |
+| Neigung Horn | 1395 | 4,648 × 10⁻⁶ ° | 4, 5 |
+| Neigung in Prozent | 1395 | 7,657 × 10⁻⁶ Prozentpunkte | 1, 2 |
+| Neigung Faktor 2 | 1395 | 5,611 × 10⁻⁶ ° | 4, 1 |
+| Exposition Zevenbergen–Thorne | 1341 | 1,822 × 10⁻⁵ ° | 3, 1 |
+| Exposition Horn | 1395 | 1,910 × 10⁻⁵ ° | 2, 4 |
+| TRI Riley | 1395 | 4,515 × 10⁻⁷ m | 1, 1 |
+| TRI Wilson und Standard-TPI | je 1395 | 0 m | überall |
+| Normalen | 1395 | 2,220 × 10⁻¹⁶ | 1, 2 (Ost) |
+
+Gültigkeit identisch, keine Überschreitung der [Referenztoleranzen](roadmap.md#6-unabhängige-abnahme-von-t1).
+Die drei Normalenbänder haben die erwartete Reihenfolge und Einheit,
+die Vektoren Länge 1 und eine positive Aufwärtskomponente.
+
+Folgende Gegenproben mit jeweils 9 × 9 Zellen bestätigen abweichende Definitionen.
+
+- Auf der Ost-Rampe mit Lücke (3, 3) ergibt die Randoption 76 gültige
+  Zellen und 45° oben links. GDAL ergibt 80 und 26,56505°. Bei (4, 3)
+  bleibt Terrain bei NaN, GDAL gibt 26,56505° aus. Die strenge
+  [Lückenregel von T0](#gdal-vergleich) bleibt erhalten.
+- Mit 2 m × 1 m Zellen und Höhe `2x + y` ergibt die Exposition für
+  beide Methoden 315°. GDAL liefert 296,56506° in Pixelkoordinaten.
+- Bei Ost +4 m, West −2 m und sonst null beträgt die grösste absolute
+  Abweichung vom Zentrum 4 m. GDAL liefert die Spannweite 6 m.
+  An einer isolierten Spitze von 8 m liefern beide 8 m.
+
+### Vergleich mit terrainvis
+
+Der lokale Vergleich ruft `RvtRenderer.slopeAspect` aus `terrainvis@1869a98`
+direkt mit Faktor 1 auf. Wie bei der [Bestandsanalyse](roadmap.md#messungen-am-alten-rechenkern)
+dienten GeoTools 35.2 und ein CRS-Platzhalter für die Metadaten. Der
+Vergleich umfasst den alten Rechenkern ohne CLI und Datei-I/O. Eingabe
+war der [swissALTI3D-Ausschnitt](../examples/fixtures/README.md)
+von ©swisstopo mit 69 120 Innenzellen, alle gültig.
+
+- Neigung in Float32-Grad, Schwelle 4 × 10⁻⁶ °. Maximum 3,808 × 10⁻⁶ °
+  bei (7, 166), keine Überschreitung.
+- Exposition aus Float32-Radiant in Grad umgerechnet, kürzester Winkelabstand,
+  Schwelle 10⁻⁵ °. Maximum 0,000325345° bei (172, 38). Bei allen 27
+  Überschreitungen sind Nord- und Südhöhe gleich. Der Vorgänger ersetzt
+  die Null durch 10⁻⁸. Terrain behält die Null und gibt bei vollständig
+  flachem Gelände NaN als Exposition zurück.
