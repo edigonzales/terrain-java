@@ -1,0 +1,72 @@
+[[output]]
+= Output files and workers
+
+The default is one new local GeoTIFF. All commands share these options.
+Use the <<recipe-gradients,slope example>> for average overviews and
+<<recipe-direct,ambient occlusion>> for parallel computation with a temporary file.
+
+[cols="3,4,3,2",options="header"]
+|===
+|Option |Effect |Values |Default
+|`--format` |TIFF offsets. Automatic selection uses an upper size bound. |auto, classic, bigtiff |auto
+|`--compression` |Lossless encoding |none, deflate, lzw, zstd |deflate
+|`--predictor` |1 disables prediction. With compression, 2 is for UInt8 and 3 for Float64. |1, 2, 3 |1
+|`--zstd-level` |Compression effort for ZSTD only |1, 2, 3 |3
+|`--tile` |Internal block width,height in pixels |Positive multiples of 16. COG requires square blocks up to 1024. |256,256
+|`--cog` |Write a cloud optimized GeoTIFF |Flag |Off
+|`--overview` |COG reduction filter |nearest, average |nearest
+|`--nodata` |Missing value for all numeric bands in output units. A collision with a valid result or overview mean aborts the write. |Finite value or NaN |NaN
+|`--threads` |Maximum computing workers, limited by available processors and rows |Positive integer |1
+|`--cog-temp` |Compute the base once for a single COG with overviews |Existing writable directory |Off
+|`--tile-files` |Write separate files into the output directory |Positive width,height in cells |Off
+|`--start-tile` |First file ID to process with `--tile-files` |0 to the last ID |0
+|===
+
+Each overview halves the previous width and height, rounding up, until it
+fits in one block. Nearest takes the upper left sample. Average uses the
+valid values in each 2 × 2 group per band, including partial groups.
+Empty groups stay missing. Aspect wraps around north, normals are unit
+vectors and colour uses alpha. These three outputs require nearest.
+The NoData option only affects numeric files. It never changes input validity.
+
+A direct COG with overviews reads and computes the base twice.
+With `--cog-temp`, allow space for a full uncompressed BigTIFF rounded up
+to block boundaries (8 bytes per numeric sample or 4 per RGBA pixel).
+Both methods also need room beside the target for the new file and temporary
+overviews. Each complete file is published atomically using a hard link.
+Existing files are never replaced.
+
+== Separate files
+
+With `--tile-files 100,100`, a 290 × 242 window has nine positions.
+Start at its top left, numbering across each row from zero. The last file
+is `00000008_tile_00002_00002.tif` with 90 × 42 cells. A fully missing
+or transparent core consumes an ID but produces no file. Valid zeros
+and opaque black remain. Overviews start at the origin of each file.
+
+Each core and its buffered input must fit in memory. Use smaller cores
+for large neighbourhoods or many bands. Workers share the input but keep
+separate scratch space. Terrain budgets half the JVM heap for output,
+buffered input, mask and column heights and limits a raw TIFF block to
+a quarter of the heap. Allow additional space for codecs and the reader.
+
+Use a fresh directory. After a failure check the reported ID and resume
+with `--start-tile` at the first unfinished position. Keep the source,
+window, sizes and calculation settings identical. Earlier IDs are left
+untouched and unchecked. There is no partial restart for a single file.
+
+== Java
+
+Open inputs with `RasterReader.open(path)` or `RasterReader.open(uri)`.
+Use `ch.so.agi.terrain.TerrainOutput.file(path)` or
+`TerrainOutput.tileFiles(directory, width, height)`. Each method starting
+with `with` returns a new destination. Set `withWriter` before `withCogTemp`.
+Use dense, lossless `RasterWriter.Options` with replacement disabled.
+
+[source,java]
+----
+var parts = TerrainOutput.tileFiles(directory, 100, 100).withThreads(4);
+Morphometry.writeSlope(parts, new ElevationBand(dem, 0), window, SlopeOptions.DEFAULT);
+----
+
+Use `parts.withStartTile(3)` to process only IDs 3 onwards.

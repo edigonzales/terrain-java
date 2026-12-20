@@ -42,6 +42,24 @@ image::morphometry/gradients.png[Central differences and Horn slope on the Solot
 The sample measures 51.718° with central differences and 51.770° with Horn.
 Switch to `--unit percent` for rise per 100 horizontal metres.
 
+To distribute the central differences as a <<output,cloud optimized GeoTIFF>>,
+keep the angles in degrees and use −9999 for missing cells. Average the valid
+angles within each 2 × 2 group for display at coarser scales.
+
+[source,java]
+----
+include::../../../examples/morphometry/LocalTerrain.java[tag=slope-cog,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry slope "$dem" build/slope-cog-cli.tif --cog --tile 128,128 --overview average --nodata -9999
+----
+
+The base still measures 51.718° at (145, 121). The two overviews contain
+145 × 121 and 73 × 61 cells. Averaging the angles preserves a different
+quantity from computing slope on a coarser elevation grid.
+
 [[recipe-edges]]
 == Select an elevation band and compute the outer edge
 

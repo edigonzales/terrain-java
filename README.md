@@ -6,7 +6,7 @@ Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
 Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
-ein GeoTIFF in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
+GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
 
 ## Handbuch
 
@@ -98,6 +98,23 @@ Auch Nachbarn ausserhalb des Ausschnitts fliessen in die Berechnung ein. Ein lee
 eine ungültige Eingabe oder ein bestehendes Ziel führen zu einer Meldung
 auf stderr und Exit-Code 1. Hilfe und Erfolg liefern 0.
 
+### Grosse Raster und Ausgabe
+
+Alle Verfahren lesen auch HTTP(S)-Quellen mit Byte-Range-Unterstützung.
+Die [Ausgabeoptionen](docs/output.adoc) gelten für Java und CLI.
+
+```sh
+terrain morphometry slope dem.tif slope-cog.tif --cog --tile 512,512 --overview average --nodata -9999
+terrain relief ambient-occlusion dsm.tif light.tif --radius 10 --threads 4 --cog --cog-temp .
+terrain morphometry slope dem.tif parts --tile-files 2000,2000
+```
+
+`--tile` bestimmt die internen TIFF-Blöcke. `--tile-files` schreibt
+separate georeferenzierte Dateien und lässt vollständig ungültige Kerne aus.
+Nur dabei kannst du mit `--start-tile` ab einer bestimmten ID fortsetzen.
+Bei teuren COGs mit Übersichten vermeidet `--cog-temp` die zweite
+Berechnung durch eine temporäre BigTIFF-Datei im angegebenen Verzeichnis.
+
 ## Java-API
 
 Dieses Beispiel liest ein 4×4-Fenster ab Spalte 2 und Zeile 2. Beide Indizes
@@ -133,7 +150,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 
 ## Voraussetzungen und Ergebnis
 
-- Ein lokales, nordorientiertes GeoTIFF mit mindestens einem numerischen Höhenband.
+- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit mindestens einem numerischen Höhenband.
   Das projizierte CRS muss im Katalog von `crs-java` als metrisch bekannt
   sein, etwa EPSG:2056. Ein deklarierter Höhenbezug muss auflösbar sein
   und Meter verwenden. Terrain setzt diese Einheiten voraus.
@@ -143,7 +160,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 - Fehlende benötigte Nachbarn ergeben bei numerischen Ergebnissen NaN. Bei Neigung, Exposition,
   Normalen und allen drei Schummerungen setzt `--compute-edges` das
   Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
-- Numerische Ausgaben enthalten Float64-Werte mit NaN als NoData.
+- Numerische Ausgaben enthalten Float64-Werte mit standardmässig NaN als NoData.
   Simple Red Relief und `mstp --color` liefern UInt8-RGBA mit transparenten Lücken. Das horizontale
   CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
 

@@ -33,8 +33,6 @@ public final class AmbientOcclusion {
             return new Operation(output, Edges.STRICT, 0, padding, SampleType.Float64, (tile, c, out, i) -> {});
         }
 
-        // One reusable scratch window per request. RasterWriter requests tiles synchronously.
-        var columns = new Columns(dx, dy, rx, ry);
         int[] span = new int[ry + 1];
         int x = rx;
         for (int y = 0; y <= ry; y++) {
@@ -42,7 +40,10 @@ public final class AmbientOcclusion {
             while (x > 0 && Math.hypot((x - 0.5) * dx, nearY) >= radius) x--;
             span[y] = x;
         }
-        return new Operation(output, Edges.STRICT, 0, padding, SampleType.Float64, (tile, centre, out, index) -> {
+        return new Operation(output, Edges.STRICT, 0, padding, SampleType.Float64, cells * Double.BYTES,
+                (tile, centre, out, index) -> {
+            // The cell function is shared. Each moving neighbourhood owns its column heights.
+            var columns = tile.columns(rx, ry);
             for (int j = -ry; j <= ry; j++) {
                 int half = span[Math.abs(j)];
                 for (int i = -half; i <= half; i++) {
@@ -72,6 +73,7 @@ public final class AmbientOcclusion {
         double a = unit(key), b = unit(key + 0x9E3779B97F4A7C15L);
         double sum = 0;
         for (int i = 0; i < options.rays(); i++) {
+            if ((i & 255) == 0) Terrain.checkInterrupted();
             double turn = a + i * 0.6180339887498949;
             double azimuth = 2 * Math.PI * (turn - Math.floor(turn));
             double u = (i + b) / options.rays();
@@ -99,6 +101,7 @@ public final class AmbientOcclusion {
     static double integrate(Columns columns, double radius, HorizonOptions options) {
         double sum = 0;
         for (int i = 0; i < options.directions(); i++) {
+            if ((i & 255) == 0) Terrain.checkInterrupted();
             double angle = 2 * Math.PI * ((i + 0.5) / options.directions());
             double s = columns.horizon(Math.sin(angle), -Math.cos(angle), radius);
             // 1 - sin(atan(s))^(2/bias), retaining precision at steep horizons.

@@ -3,7 +3,6 @@ package ch.so.agi.terrain.internal;
 import static ch.so.agi.terrain.internal.Operation.bands;
 
 import ch.so.agi.raster.RasterMetadata.BandMetadata;
-import ch.so.agi.raster.RasterWriter;
 import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
@@ -31,11 +30,7 @@ record Illumination(List<BandMetadata> output, Sun[] lights, double[] weights, d
     }
 
     static Illumination stack(List<Double> angles, double elevation) {
-        var tile = RasterWriter.Options.DEFAULT;
-        long bytesPerBand = (long) tile.tileWidth() * tile.tileHeight() * Double.BYTES;
-        if (angles.size() > (Integer.MAX_VALUE - 8) / bytesPerBand) {
-            throw new IllegalArgumentException("Too many directions for a Float64 output tile");
-        }
+        Operation.checkDirectionCount(angles.size());
         var azimuths = List.copyOf(angles);
         Sun[] lights = directions(azimuths, elevation);
         String[] names = new String[lights.length];

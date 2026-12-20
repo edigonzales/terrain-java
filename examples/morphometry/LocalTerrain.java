@@ -1,4 +1,5 @@
 import ch.so.agi.raster.*;
+import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import java.io.IOException;
@@ -20,6 +21,13 @@ public class LocalTerrain {
             Morphometry.writeSlope(dem, window, directory.resolve("central.tif"));
             Morphometry.writeSlope(dem, window, GradientMethod.HORN, directory.resolve("horn.tif"));
             // end::gradients[]
+
+            // tag::slope-cog[]
+            var writer = new RasterWriter.Options(RasterWriter.Container.AUTO, true,
+                    TiffCompression.DEFLATE, 1, 128, 128, RasterWriter.Overview.AVERAGE, false);
+            var cog = TerrainOutput.file(directory.resolve("slope-cog.tif")).withWriter(writer).withNoData(-9999);
+            Morphometry.writeSlope(cog, new ElevationBand(dem, 0), window, SlopeOptions.DEFAULT);
+            // end::slope-cog[]
 
             // tag::direction[]
             Morphometry.writeAspect(dem, window, directory.resolve("aspect.tif"));

@@ -1,0 +1,128 @@
+package ch.so.agi.terrain.cli;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import ch.so.agi.crs.GeoKeys;
+import ch.so.agi.raster.*;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RangeInputTest {
+    @TempDir Path dir;
+    private HttpServer server;
+    private byte[] data;
+    private String url;
+    private boolean sawOverview;
+    private volatile boolean secondPass;
+    private final AtomicInteger bytes = new AtomicInteger();
+    private final AtomicInteger requests = new AtomicInteger();
+
+    @BeforeEach
+    void start() throws IOException {
+        var grid = RasterGrid.of(512, 512, 2600000, 1200000, 1, -1, GeoKeys.projected(2056, OptionalInt.empty()));
+        var metadata = RasterMetadata.numeric(grid, SampleType.Float32, OptionalDouble.empty(),
+                List.of(RasterMetadata.BandMetadata.EMPTY));
+        var options = new RasterWriter.Options(RasterWriter.Container.BIGTIFF, true, TiffCompression.NONE,
+                1, 64, 64, RasterWriter.Overview.NEAREST, false);
+        var input = dir.resolve("source.tif");
+        RasterWriter.write(input, metadata, options, (x, y, w, h) -> {
+            var values = new RasterSamples(SampleType.Float32, w * h);
+            for (int i = 0; i < w * h; i++) values.floats()[i] = x + i % w + (y + i / w) % 7;
+            return values;
+        });
+        data = Files.readAllBytes(input);
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", this::respond);
+        server.start();
+        url = "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @AfterEach
+    void stop() {
+        if (server != null) server.stop(0);
+    }
+
+    private void respond(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            var mode = exchange.getRequestURI().getPath();
+            if (mode.equals("/timeout")) {
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
+            var range = exchange.getRequestHeaders().getFirst("Range");
+            if (range == null || mode.equals("/whole")) {
+                exchange.sendResponseHeaders(200, -1);
+                return;
+            }
+            requests.incrementAndGet();
+            var bounds = range.substring("bytes=".length()).split("-");
+            int start = Integer.parseInt(bounds[0]), end = Math.min(data.length - 1, Integer.parseInt(bounds[1]));
+            int length = end - start + 1;
+            var headers = exchange.getResponseHeaders();
+            headers.set("Content-Range", mode.equals("/bad") ? "bytes 1-2/3" : "bytes " + start + "-" + end + "/" + data.length);
+            // The writer closes its temporary overview files before the second base pass.
+            if (mode.equals("/second")) {
+                try (var files = Files.list(dir)) {
+                    boolean reducing = files.anyMatch(p -> p.getFileName().toString().startsWith(".raster-overview-"));
+                    if (reducing) sawOverview = true;
+                    else if (sawOverview) secondPass = true;
+                }
+            }
+            boolean changed = mode.equals("/changed") && start > 0 || mode.equals("/second") && secondPass;
+            headers.set("ETag", changed ? "\"v2\"" : "\"v1\"");
+            exchange.sendResponseHeaders(206, length);
+            if (mode.equals("/short")) length--;
+            bytes.addAndGet(length);
+            exchange.getResponseBody().write(data, start, length);
+        }
+    }
+
+    private void slope(int code, String input, String output, boolean full) {
+        var log = new ByteArrayOutputStream();
+        var stream = new PrintStream(log);
+        String[] args = {"morphometry", "slope", input, dir.resolve(output).toString(),
+                "--window", full ? "0,0,512,512" : "193,129,65,51", "--threads", "2", "--tile", "64,64", "--cog"};
+        assertEquals(code, TerrainCli.run(args, stream, stream), log.toString());
+        assertFalse(log.toString().contains("secret"));
+    }
+
+    @Test
+    void readsOnlyRequiredRangesAndRejectsUnstableOrIncompleteInputs() throws IOException {
+        slope(0, dir.resolve("source.tif").toString(), "local.tif", false);
+        slope(0, url + "/ok", "remote.tif", false);
+        assertTrue(requests.get() > 1);
+        assertTrue(bytes.get() > 0 && bytes.get() < data.length);
+        assertEquals(-1, Files.mismatch(dir.resolve("local.tif"), dir.resolve("remote.tif")));
+        for (String mode : List.of("whole", "bad", "short", "changed", "second", "bad url")) {
+            bytes.set(0);
+            slope(1, url + "/" + mode + "?key=secret", "failed.tif", mode.equals("second"));
+        }
+        assertTrue(secondPass);
+        try (var files = Files.list(dir)) { assertEquals(3, files.count()); }
+    }
+
+    @Test
+    void timeoutClosesTheRequest() {
+        assertThrows(IOException.class, () -> RasterReader.open(URI.create(url + "/timeout"), Duration.ofMillis(50)));
+    }
+}

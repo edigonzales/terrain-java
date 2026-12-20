@@ -1,6 +1,6 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3 und T2.4 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4 und T2.5 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
 umfassen acht morphometrische und fünfzehn Reliefverfahren.
 Es gelten die [Projektregeln](../AGENTS.md)
@@ -103,8 +103,7 @@ vom Vorgänger sind mit Ursache und Auswirkung zu dokumentieren.
 ### CLI und Migration
 
 Ein Aufruf hat die Form `terrain <Fachgebiet> <Verfahren> <Eingaben> <Ziel>`.
-Hangneigung, Schummerungen, SLRM, Horizontgrössen, VAT, Simple Red Relief
-und Ambient Occlusion sind verfügbar.
+Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 
 | Bisher | Aufruf in Terrain Java |
 |---|---|
@@ -122,7 +121,7 @@ und Ambient Occlusion sind verfügbar.
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T2.5 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T3.1 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -2014,45 +2013,319 @@ Werte, Abbildungen, Navigation und Anker prüfen.
 
 ## T2.5 – Raster-Integration, grosse Daten und Distribution
 
-| Bereich | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**Umgesetzt und geprüft** — [Prüfprotokoll T2.5](implementation-log.md#t25--raster-integration-grosse-daten-und-distribution)
+und [Ausgabeoptionen](output.adoc).
+
+Alle 23 Verfahren lesen lokale und entfernte Höhenmodelle
+fensterweise und schreiben wahlweise GeoTIFF, BigTIFF oder COG.
+Der kurze Aufruf bleibt erhalten. T2.5 ändert weder Formeln noch fachliche
+Vorgaben. Die Abnahme liefert den Terrain-Fall für
+[R10 in Raster Java](https://github.com/edigonzales/raster-java/blob/cd952ab980176dec102e66c2f844008a1e1a5f2c/docs/roadmap.md#reihenfolge).
+
+### 1. Ausgangslage und erster Versuch
+
+[Terrain.write](../src/main/java/ch/so/agi/terrain/internal/Terrain.java)
+übergab vor T2.5 `RasterWriter.Options.DEFAULT` und einen synchronen
+`RasterWriter.Tiles`-Callback. Dieser verschiebt jedes Fenster um den
+Ursprung der Ausgabe. `compute` liest das gewählte Höhenband samt Maske
+und verfahrensabhängigem Puffer aus der Originalquelle. Diesen Weg für
+Einzeldatei, COG und Kacheldateien beibehalten. Die CLI öffnete bisher
+ausschliesslich `Path`.
+
+Die installierte Distribution von `terrain-java@9c85116` enthält noch
+[den Raster-Stand aus T0](implementation-log.md) mit JAR-Prüfsumme
+`422e0ea7877d…`. Im Nachbarprojekt `raster-java@cd952ab` hat das JAR
+`3fa1d74243e3…`. Beide tragen die Version `0.1.0-SNAPSHOT`. Die hier benötigten
+öffentlichen Signaturen und CLI-Optionen stimmen überein. Die Codecs und
+Laufzeitabhängigkeiten unterscheiden sich. Vor der Umsetzung die tatsächlich
+aufgelösten Raster- und CRS-Artefakte, SHA-256, `raster --help` und
+öffentliche API erneut prüfen. Für einen lokalen Vergleich über
+`-PsogeoSnapshotsUrl=…` beide Bibliotheken aus demselben Testrepository beziehen.
+
+**Vorversuch mit der öffentlichen API.** [Solothurn](../examples/fixtures/README.md),
+je 290 × 242 Zellen zu 0,5 m. `Morphometry.slope` auf swissALTI3D und
+`Relief.ambientOcclusion` auf swissSURFACE3D Raster mit 10 m und 128 Strahlen.
+COG mit DEFLATE, Predictor 1, 128 × 128 und `nearest`. Je Callback das
+entsprechende Quellfenster berechnet. Für die Zwischenablage zuerst ein
+ungepacktes BigTIFF geschrieben, wieder geöffnet, mit einem Writer-Thread
+als COG ausgegeben und das BigTIFF gelöscht. Bei vier Arbeitern pro Callback
+vier disjunkte Zeilenbereiche mit eigenem gepuffertem Lesezugriff berechnet.
+
+| Auftrag | Ablage | Arbeiter | Berechnete Blöcke | Laufzeit in ms, Median [Min–Max] | CPU in ms, Median | Zusätzliches BigTIFF in Byte |
+|---|---|---:|---:|---:|---:|---:|
+| Neigung | direkt | 1 | 12 | 33,9 [32,8–38,9] | 46,2 | 0 |
+| Neigung | temporär | 1 | 6 | 26,7 [25,3–33,3] | 31,4 | 787168 |
+| Neigung | temporär | 4 | 6 | 27,7 [25,8–73,1] | 61,4 | 787168 |
+| Raytracing | direkt | 1 | 12 | 1299,0 [1286,4–1301,1] | 1304,1 | 0 |
+| Raytracing | temporär | 1 | 6 | 672,1 [649,8–715,6] | 676,8 | 787176 |
+| Raytracing | temporär | 4 | 6 | 239,0 [236,3–255,2] | 752,8 | 787176 |
+
+Apple M5, macOS 27.0.1 ARM64, Temurin 21.0.10, `-Xmx256m`, Raster-JAR
+`3fa1d74243e3…`. Offene lokale Quelle, warmer Cache, zwei Aufwärmrunden
+und fünf abwechselnde Messrunden je Variante. Gemessen vom Schreibbeginn
+bis einschliesslich Aufräumen, Prozess-CPU über `ProcessHandle`. Nach jedem
+Lauf die Basiswerte gegen das ganze Fenster und beide Overviews (145 × 121,
+73 × 61) gegen die jeweils linke obere Zelle geprüft. Keine Abweichung,
+auch beim zweiten Durchlauf mit dem Raster-JAR aus T0 (Raytracing 1295,4 / 658,6 /
+238,6 ms). Die Grössenangabe umfasst nur die zusätzliche Basisdatei.
+Die [Messungen mit grösseren Daten](implementation-log.md#laufzeit-io-und-speicher)
+bestätigen den Vorteil der Zwischenablage für Raytracing.
+Der serielle Direktlauf bleibt die Vorgabe.
+
+### 2. Java-API und CLI
+
+Die 104 bisherigen `write…`-Methoden in `Morphometry` und `Relief`
+bleiben verfügbar. Die Varianten mit `ElevationBand` und expliziten
+Fachoptionen nehmen auch ein gemeinsames Ausgabeziel `TerrainOutput`
+entgegen. Dazu gehören VAT mit Preset und die mittlere Schummerung
+mit gleichen Gewichten. Alle führen über 26 Aufrufe zu `Operation.write`.
+Das Ziel an erster Stelle vermeidet mehrdeutige bisherige Aufrufe mit
+`null` am Ende. `TerrainOutput.file(path)` kapselt die heutigen Vorgaben.
+Für besondere Ausgaben die geprüften `RasterWriter.Options` übernehmen.
+Die CLI reicht dasselbe Ziel und dieselben Fachoptionen weiter.
+Methoden mit Rückgabe `RasterSamples` bleiben frei von Dateioptionen.
+
+| Java | CLI | Bedeutung, Vorgabe und Grenzen |
 |---|---|---|
-| Ausgabe | `--cog`, `--format`, `--compression`, `--tile Breite,Höhe`, `--nodata` und `--overview` | Schreiboptionen wie in Raster Java, soweit für das jeweilige Ergebnis zulässig. |
-| Verarbeitung | `--threads` bei nachgewiesenem Nutzen | Serielle Referenz erhalten. Kachelgrösse und Threadzahl dürfen die Geländegrössen nicht verändern. |
+| `RasterReader.open(Path)` oder `open(URI)`, `ElevationBand`, `Window` | `<file-or-url>`, `--band`, `--bounds` oder `--window` | Lokale Datei oder HTTP(S), Band 0, ganze Quelle in Originalauflösung. [Bandwahl und Randregeln](#bandwahl-und-randregeln) bleiben gleich. Der Java-Aufrufer schliesst seine Quelle, die CLI ihre eigene. |
+| `TerrainOutput.file(path)` | `<output>` | Neue lokale Einzeldatei. Vorhandene Ziele bleiben unberührt. |
+| `Options.container` | `--format auto\|classic\|bigtiff` | `auto` wählt anhand der Grössenobergrenze. Erzwungenes Classic TIFF bei Überlauf abbrechen. |
+| `Options.cog` | `--cog` | Standard aus. Cloud-Layout mit internen Overviews, sobald das Ergebnis grösser als ein TIFF-Block ist. |
+| `Options.tileWidth`, `tileHeight` | `--tile <width>,<height>` | Interne Blockgrösse in Pixeln, 256,256. Positive Vielfache von 16, für COG quadratisch bis 1024. |
+| `Options.compression` | `--compression none\|deflate\|lzw\|zstd` | Verlustfrei, Vorgabe `deflate`. |
+| `Options.predictor` | `--predictor 1\|2\|3` | 1 ohne Vorhersage. Bei Kompression zusätzlich 2 für UInt8 oder 3 für Float64. |
+| `Options.zstdLevel` | `--zstd-level 1\|2\|3` | Nur mit `zstd`, Vorgabe 3. Sonst intern 0. |
+| `TerrainOutput.noData` | `--nodata <value>` | Numerische Ausgabe in der Einheit des Ergebnisses. `NaN` oder endlicher Float64-Wert für alle Bänder. Vorgabe `NaN`. Für RGBA ausschliesslich Alpha. |
+| `Options.overview` | `--overview nearest\|average` | Nur für die COG-Ausgabe. Vorgabe `nearest`. `average` bandweise für stetige skalare Werte, auch für Intensitätsstapel und numerisches MSTP. Bei Exposition, Normalen und RGBA nur `nearest`. |
+| `TerrainOutput.threads` | `--threads <count>` | Positive ganze Zahl, Vorgabe 1 wie in `raster translate`. Obergrenze für gleichzeitig rechnende Arbeiter. |
+| `TerrainOutput.cogTemp` | `--cog-temp <directory>` | Optionales beschreibbares Verzeichnis für die einmal berechnete Basis einer COG-Einzeldatei. Ohne Angabe direkt schreiben. Passt die Basis in einen Block, entfällt die Zwischenablage. |
+| `TerrainOutput.tileFiles(directory, width, height)` | `<directory> --tile-files <width>,<height>` | Separate Dateien. Zwei positive ganze Zellzahlen pro Kern, unabhängig von `--tile`. |
+| `TerrainOutput.withStartTile(id)` | `--start-tile <id>` | Nur mit `--tile-files`. Erste zu bearbeitende ID, ab 0, kleiner als die Kachelzahl. Vorgabe 0. |
 
-Diese Etappe liefert den Terrain-Anwendungsfall für
-[R10 in Raster Java](https://github.com/edigonzales/raster-java/blob/b33806cc31a166cb126abc96a8e27e1ea15164f6/docs/roadmap.md#reihenfolge).
-Die bisherigen Versuche mit überlappenden Fenstern und Alignment decken
-noch keinen vollständigen Terrain-Lauf ab.
+Die letzten drei Optionen sind Terrain-spezifisch. Gemeinsame Optionen mit
+`raster translate` und für `--nodata` mit `raster mosaic` abgleichen.
+Doppelte, unbekannte und wirkungslose Kombinationen ablehnen. Keine
+Überschreibung, externe Ausgabemaske, Sparse-Blöcke oder verlustbehaftete
+JPEG-Ausgabe. `--compression auto` und `--profile` benötigen eine
+Stichprobe der berechneten Quelle und bleiben ausserhalb von T2.5.
+Die Grenzen auch für direkt übergebene Java-Optionen prüfen.
 
-1. Lokale und HTTP(S)-Eingaben, einzelne GeoTIFFs, BigTIFF und COG über
-   Raster Java prüfen. Nötige Schreiboptionen für Kompression, Kachelgrösse,
-   NoData und Overviews zugänglich machen. Prüfe Kacheldateien am bisherigen
-   Arbeitsablauf. Überspringe vollständig ungültige Kerne nur bei separaten
-   Kacheldateien. Ein Wiederanlauf darf keine lückenhafte Einzeldatei freigeben.
-2. Am geprüften Stand ist `RasterSource` versiegelt. Der parallele Writer
-   nimmt eine solche Quelle an. Der öffentliche Callback `RasterWriter.Tiles`
-   läuft seriell und kennt seine Eingabepfade nicht. Teste deshalb
-   Quellschutz, begrenzte parallele Vorberechnung und Ressourcenfreigabe.
-   Prüfe die dann verfügbare Raster-API erneut. Belege einen allfälligen
-   Erweiterungsbedarf mit dem kleinsten externen Java-Aufruf.
-3. Ein COG mit Overviews kann die berechneten Werte zweimal anfordern.
-   Vergleiche erneute Berechnung mit einer temporären verlustfreien Ablage
-   bei Neigung und Raytracing. Miss CPU-Zeit, I/O und Plattenbedarf
-   für reale Aufträge. Kein Cache auf Vorrat.
-4. Liefere JAR, Quellen, Javadoc und CLI-ZIP. Prüfe mit `./gradlew distZip`,
-   einem lokalen Maven-Verbraucher und der entpackten Distribution. Native
-   Image und externe Veröffentlichung sind eigene Entscheidungen.
+Die beiden Java-Aufrufe verwenden dasselbe Band und Fenster. Der zweite
+schreibt ein COG mit gemittelten Übersichten und eigenem NoData-Wert.
 
-**Abnahme.** Kleiner lokaler HTTP-Range-Server mit Teilabrufen, defekten
-Antworten und Abbruch. Vergleiche lokales und entferntes Ergebnis, jede
-Overview, Randzellen und Gültigkeitsmasken mit GDAL. Teste einen
-Schreibabbruch und die Entfernung temporärer Dateien. Vergleiche eine
-serielle und eine parallele Ausführung bei gleichem Ergebnis auf
-swissALTI3D und swissSURFACE3D Raster. Dokumentiere Ausschnitt, Auflösung,
-JDK, Hardware, Heap, Worker, Warm-up, Wiederholungen, Streuung, Laufzeit,
-Zellen pro Sekunde, Spitzen-RSS, übertragene Bytes und temporären Platz.
-Zeige an einem Raster grösser als der Heap, dass die lokale Verarbeitung
-mit begrenztem Speicher auskommt.
+```java
+try (var dem = RasterReader.open(Path.of("examples/fixtures/solothurn.tif"))) {
+    var window = new Window(0, 0, 290, 242);
+    Morphometry.writeSlope(dem, window, Path.of("default.tif"));
+
+    var writer = new RasterWriter.Options(RasterWriter.Container.AUTO, true,
+            TiffCompression.DEFLATE, 1, 128, 128, RasterWriter.Overview.AVERAGE, false);
+    var output = TerrainOutput.file(Path.of("slope.tif")).withWriter(writer).withNoData(-9999);
+    Morphometry.writeSlope(output, new ElevationBand(dem, 0), window, SlopeOptions.DEFAULT);
+}
+```
+
+Für die Abnahme sind folgende Aufrufe mit den lokalen Beispieldaten
+und einem vorhandenen temporären Verzeichnis `work` vorgesehen.
+
+```sh
+terrain morphometry slope examples/fixtures/solothurn.tif default.tif
+terrain morphometry slope examples/fixtures/solothurn.tif slope.tif \
+  --cog --tile 128,128 --overview average --nodata -9999
+terrain relief ambient-occlusion examples/fixtures/solothurn-dsm.tif ao.tif \
+  --radius 10 --threads 4 --cog --tile 128,128 --cog-temp work
+terrain morphometry slope examples/fixtures/solothurn.tif parts \
+  --tile-files 100,100 --tile 64,64
+```
+
+### 3. Schreiben und Gültigkeit
+
+1. An `slope` zuerst den ganzen Weg von der CLI bis zur wieder geöffneten
+   Datei umsetzen. `Terrain.outputMetadata` für das jeweilige Kernfenster
+   verwenden. Zellzentren, `PixelIsPoint`, projiziertes Gitter, Bandfolge,
+   Einheiten und Alpha erhalten. Danach die übrigen Schreibpfade anschliessen.
+2. Rohwert-NoData und Maske weiterhin vor Scale und Offset prüfen.
+   `--nodata` ändert ausschliesslich die Kodierung der Ausgabe. Erst am
+   Writer NaN ersetzen und denselben Wert in den Metadaten setzen. Bei
+   Kollision mit einem gültigen Wert, auch ±0 oder einem Overview-Mittel,
+   abbrechen. Gültige schwarze Pixel bleiben deckend.
+3. Raster Java halbiert die Abmessungen aufgerundet bis zum ersten
+   passenden Block. Jede Stufe entsteht aus der vorigen. `nearest` übernimmt
+   links oben einschliesslich ungültiger Zellen. `average` mittelt pro Band
+   die gültigen Werte jeder 2 × 2-Gruppe, auch am ungeraden Rand. Eine
+   leere Gruppe bleibt ungültig. Das sind Übersichten des Ergebnisses.
+   Eine Neigung aus einem vergröberten DEM wäre eine andere Berechnung.
+4. Beim direkten COG mit Overviews kann jeder Basisblock zweimal in
+   unterschiedlicher Reihenfolge angefordert werden. Die Quelle muss über
+   den Auftrag stabil bleiben. Mit `--cog-temp` eine private Ablage unter
+   dem angegebenen Pfad erzeugen. Einmal verlustfrei als BigTIFF mit
+   `NONE`, Predictor 1 und gleicher Blockgrösse schreiben. Die Datei über
+   `RasterReader` und `RasterWriter.write(target, source, options, 1)`
+   umpacken. Temporärer Basisbedarf mindestens auf ganze Blöcke gerundete
+   Pixelzahl × Bandzahl × Bytes je Wert zuzüglich TIFF-Struktur.
+   Writer-Zieldatei und Overview-Dateien separat berücksichtigen.
+5. Vorhandene Ziele einschliesslich Quelle, Hardlink und Symlink schützen.
+   Der Callback kennt die Quellpfade nicht. `replaceExisting=false`
+   durchsetzen und die atomare Freigabe dem Raster-Writer überlassen.
+   Bei Konkurrenz darf nur ein Writer gewinnen. Fehler beim Lesen, Rechnen,
+   Komprimieren oder Aufräumen weitergeben. Eigene Reader vor dem Löschen
+   schliessen, nur eigene temporäre Dateien entfernen. Ein Aufräumfehler
+   nach erfolgreicher Freigabe muss den Zustand des Ziels klar benennen.
+
+### 4. Begrenzte Parallelität
+
+`RasterSource` ist versiegelt. Nur das Schreiben einer solchen Quelle
+hat eine öffentliche Variante mit Workerzahl. Der fünfte Parameter der
+Callback-Variante ist `MaskTiles`. Mit dem synchronen Callback beginnen.
+
+- Pro Block Höhen und Maske mit dem gesamten benötigten Rand einmal
+  lesen. Im Unterschied zum Vorversuch die gelesenen Daten gemeinsam
+  verwenden. Die Ausgabe in disjunkte zusammenhängende Zeilenbereiche
+  teilen. Jeder Arbeiter schreibt direkt an seinen Bandversatz im selben
+  Ergebnisarray. Erst nach Abschluss aller Bereiche an den Writer zurückgeben.
+- `Terrain.Tile.x/y` und die von
+  [AmbientOcclusion.operation](../src/main/java/ch/so/agi/terrain/internal/AmbientOcclusion.java)
+  eingefangenen veränderlichen `Columns` getrennt je Arbeiter halten.
+  Unveränderliche Geometrie teilen. Quellkoordinaten für die Strahlenfolge
+  und Reihenfolge der Summanden je Zelle erhalten. Auch Horizont, Reflexionen,
+  VAT und Mehrskalenverfahren auf veränderliche Arbeitsfelder prüfen.
+- Bei einem Arbeiter direkt rechnen. Sonst einen begrenzten Pool pro
+  Auftrag nutzen, höchstens so viele Arbeiter wie angefordert, verfügbare
+  Prozessoren und Blockzeilen. Keine verschachtelten Pools. Bei Fehler
+  oder Interrupt laufende Arbeiten stoppen, alle abwarten, ursprünglichen
+  Fehler und Interrupt erhalten. Auch lange Strahlläufe abbrechbar machen.
+- Vor der Allokation mit überlaufgeprüften Grössen rechnen. Pufferfenster,
+  Maske, Ausgabebänder, Arbeitsfelder **je Arbeiter**, Codec und bei
+  Kacheldateien einen Kern berücksichtigen. Bei unzulässiger Grösse den
+  massgebenden Parameter nennen. `Illumination.stack` prüfte früher gegen
+  256 × 256. Für Dateien die tatsächliche TIFF-Blockgrösse und die
+  Codecgrenze prüfen. Speicheraufrufe unabhängig davon testen.
+- Die einfache synchrone Lösung behalten, wenn die Messung den Nutzen
+  bestätigt. Fehlt eine öffentliche Raster-Funktion, einen minimalen externen
+  Java-Aufruf samt Ergebnis und Auswirkung für R10 festhalten. Keine
+  zweite TIFF-Implementierung oder eigene Warteschlange für COG-Pässe.
+
+### 5. Kacheldateien und Migration
+
+Bei `terrainvis@1869a98` führen `CliSupport`, `TilePlanner` und die
+beiden Pipelines zu `TiledTileWriter` bzw. `TiledRasterWriter`.
+Die frühere Vorgabe `--output-mode tile-files --tile-size 2000`
+entspricht `--tile-files 2000,2000`. Die Einzeldatei bleibt in Terrain Java
+der Normalfall. Alte Werte wie 1000 sind als Dateibreite zulässig,
+als interne TIFF-Blockbreite unzulässig.
+
+- Das angeforderte Ausgabefenster links oben verankern. Kerne fortlaufend
+  zeilenweise ab 0 bestimmen, rechts und unten kürzen. Bei `C` Spalten
+  gilt `id = row × C + column`. Namen wie bisher mit
+  `%08d_tile_%05d_%05d.tif` für ID, Spalte, Zeile erzeugen. Keine Liste
+  aller Fenster anlegen. Pro Datei nur den Kern georeferenzieren.
+- Einen Kern samt nötiger Nachbarschaft berechnen. Nur falls alle
+  Ergebniswerte NaN bzw. alle Alpha-Werte 0 sind, die Datei auslassen.
+  Die ID bleibt vergeben. Einen gültigen Kern blockweise aus dem
+  berechneten Ergebnis schreiben, auch bei COG. Speicher folgt hier der
+  gewählten Dateigrösse. Eine vollständig ungültige Einzeldatei bleibt
+  ein vollständiges georeferenziertes Raster.
+- `--start-tile` bezeichnet einen expliziten Teillauf. Vorherige IDs
+  bleiben unangetastet. Vorhandene Namen im gewählten Bereich sind Fehler,
+  auch für leere Kerne. Abbruch lässt nur bereits vollständig freigegebene
+  Dateien zurück. Die nächste zu prüfende ID melden. Vor dem Fortsetzen
+  müssen Quelle, Fenster, Kerngrösse und Parameter übereinstimmen.
+  Frühere Dateien werden dabei nicht automatisch geprüft. Kein Fortsetzen
+  einer Einzeldatei, auch nicht über den alten Akkumulator.
+- Beispieltest mit 290 × 242 und 100 × 100. Neun Positionen, letzte
+  `00000008_tile_00002_00002.tif` mit 90 × 42. Eine leere mittlere Kachel,
+  gültige Nullen, deckendes Schwarz und eine Lücke auf einer Naht einbauen.
+  Nach Abbruch und Fortsetzung die Basisdaten wieder zusammensetzen und
+  samt Gültigkeit gegen die Einzeldatei prüfen. Overviews gehören zur
+  jeweiligen Datei und beginnen an ihrem eigenen Ursprung.
+
+Die [Migrationsbeispiele](#cli-und-migration) gegen die alten README-Aufrufe
+ausführen. `--bbox` wird `--bounds`, `--threads 0` entfällt. Bei
+`occlusion exact` den alten Lesepuffer von 25 m und die neue fachliche Reichweite
+auseinanderhalten. 128 Strahlen und acht Arbeiter mit 512er Kacheldateien
+prüfen. Bei `horizon` 32 Richtungen und 50 m, bei VAT `combined` prüfen.
+Die bisherige Byte-Streckung bleibt ausserhalb der numerischen Ausgabe.
+`render align-grid` gegen `RasterOperations.align` und `raster align … max`
+bei gleicher und teilweiser Deckung prüfen. Offene `render compose`-Fälle
+A–C für Raster Java benennen. Für jeden Fall Java-Aufruf, CLI, Ergebnis
+und beabsichtigte Abweichung oder verbleibende Lücke festhalten.
+
+### 6. Reihenfolge und Abnahme
+
+| Schritt | Nachweis vor dem nächsten Schritt |
+|---|---|
+| 1. Referenz und Ausgabeziel | Aufgelösten Raster-Stand festhalten. Alte Aufrufe kompilieren und mit expliziten Vorgaben vergleichen. `slope`, dann alle 23 Verfahren über Java und CLI schreiben. Jede Option mit Vorgabe, messbarer Wirkung und Fehlerfall prüfen. |
+| 2. Formate und COG | Classic TIFF, BigTIFF und COG lesen und schreiben. Rechteckige Blöcke, ungerade Abmessungen, einzelne und mehrere Bänder, Masken, endliches NoData, NaN und RGBA abdecken. Direkten und temporären Lauf vergleichen. Ohne Overviews darf keine Basisdatei entstehen. |
+| 3. HTTP(S) und Fehler | `RasterReader.open(URI)` nutzen. Lokalen Range-Server, Teilabrufe und Fehlerfälle prüfen. Quellschutz, konkurrierende Ziele, Schreibabbruch und Aufräumen für beide COG-Wege nachweisen. |
+| 4. Arbeiter und Kacheldateien | Serielle Referenz mit 2 und 4 Arbeitern, verschiedenen Blöcken und versetzten Fenstern wiederholt vergleichen. Kacheldateien und Wiederanlauf prüfen. Migration und Lastmessungen abschliessen. |
+| 5. Distribution und Dokumentation | Auslieferung ausserhalb des Quellbaums ausführen. Handbuch, Hilfe, Beispiele und Prüfprotokoll mit den tatsächlich unterstützten Optionen abschliessen. |
+
+**Korrektheit.** Kleine JUnit-Fälle offline. Analytische Ebene, flache
+Exposition, 359°/1°, Quelle mit ungleichen Zellweiten, Band 1 mit
+Scale/Offset, Hindernis hinter der Fenstergrenze, NoData-Loch und
+Quellrand mit und ohne `--compute-edges` bei passenden Verfahren.
+Bei identischen fachlichen Eingaben exakt gleiche gültige Basiswerte und
+Gültigkeit unabhängig von Block, Threadzahl, Ablage und Transport fordern.
+Mit GDAL die COG-Struktur, Gitter, Typen, Einheiten, Masken, Alpha und
+jede Übersicht lesen. Sollwerte für die Reduktion unabhängig stufenweise
+bilden. Randgruppen und ausschliesslich ungültige Gruppen einschliessen.
+Abweichungen mit Anzahl, Maximum und Position protokollieren.
+
+**Fernzugriff und Fehler.** Ein lokaler Server liefert eine Datei grösser
+als der Lesecache. Für einen kleinen Ausschnitt echte `Range`-Anfragen,
+`206`, Bereiche, Anzahl und übertragene Bytes prüfen. Weniger als die ganze
+Datei übertragen. Ergebnis mit lokaler Quelle vergleichen. HTTPS mit
+geprüftem Zertifikat separat abnehmen. Volle `200`-Antwort, falschen
+`Content-Range`, geänderten ETag, abgeschnittene Antwort, Timeout und
+Abbruch während eines zweiten Passes simulieren. Keine vertraulichen
+URL-Teile in Fehlermeldungen. Bei Fehler Exit-Code 1 und Meldung auf
+stderr prüfen. Keine offenen Reader, Worker, Teilziele oder temporären
+Dateien nach dem Lauf. Auch eine schreibgeschützte bzw. volle Ablage testen.
+
+**Last.** Ein synthetisches unkomprimiertes Float32-Raster von
+8193 × 8195 Zellen blockweise erzeugen. Neigung mit `-Xmx128m` schreiben
+und stichprobenweise samt Rand prüfen. Bei grösserer Fläche und gleichem
+Block den Speicherverlauf vergleichen. Auf grösseren festen Ausschnitten
+von swissALTI3D und swissSURFACE3D Raster zunächst direkt und temporär mit
+einem Arbeiter vergleichen, dann die Arbeiterzahl bei identischem Schreibweg
+variieren. Auch direkt parallel messen. Je Lauf Eingabe mit Prüfsumme,
+Fenster, Auflösung, Parameter, Hardware, JDK, Heap, Block, aktive Threads,
+Cache-Zustand, Aufwärmphase und Wiederholungen festhalten. Lese-, Rechen-
+und Schreibzeit trennen. Median und Streuung, CPU, Zellen/s, Spitzen-RSS,
+gleichzeitig gehaltene Fenster, Verhältnis gelesener zu ausgegebenen Zellen,
+I/O- und HTTP-Bytes, Ergebnisgrösse und temporären Spitzenbedarf berichten.
+Parallelität nur mit reproduzierbarem Zeitgewinn bei gleicher Ausgabe und
+begrenztem Speicher ausliefern.
+
+**Auslieferung.** Die vorhandenen Aufgaben in [build.gradle](../build.gradle)
+verwenden. Mit JDK 25 für Java 21 bauen.
+
+```sh
+./gradlew clean check installDist javadoc docImages distZip
+repo="$(mktemp -d)"
+./gradlew publishMavenJavaPublicationToMavenLocal -Dmaven.repo.local="$repo"
+```
+
+- In einem isolierten lokalen Maven-Repository JAR, Quellen, Javadoc,
+  POM, Gradle-Metadaten und ZIP mit Klassifikator `bindist` prüfen.
+  Ein separates Maven-Projekt mit Java 21 und nur `ch.so.agi:terrain-java`
+  als direkter Fachabhängigkeit mit demselben `-Dmaven.repo.local="$repo"`
+  kompilieren und ausführen. Die benötigten
+  Raster- und CRS-Snapshots über das geprüfte Repository auflösen.
+- ZIP in einen frischen Pfad mit Leerzeichen entpacken. Lizenz, Startskripte
+  und Laufzeit-JARs prüfen. Hilfe, Neigung, COG und einen Fehlerfall mit
+  installierter und entpackter CLI ausserhalb des Projekts ausführen.
+  Ergebnisse mit dem Java-Verbraucher vergleichen. Native Image und
+  externe Veröffentlichung bleiben separat.
+- Gemeinsame Optionen einmal im englischen Handbuch dokumentieren und aus
+  den Fachseiten verlinken. Vorhandene Rezepte für Neigung und Occlusion
+  um ausführbare Java- und CLI-Varianten erweitern. Den Vergleich von
+  Basis und Übersicht mit fester Skala aus lokalen Daten bebildern.
+  Pro Algorithmus ein bis drei Beispiele beibehalten. README, Javadoc,
+  CLI-Hilfe und Navigation abgleichen. Alle Bilder zweimal mit
+  `./gradlew docImages` erzeugen, SHA-256 vergleichen und den
+  [Biblios-Build](../README.md#handbuch) prüfen. Ergebnisse und offene
+  Punkte in [implementation-log.md](implementation-log.md) festhalten.
 
 ## T3.1 – Geländeveränderung, Abtrag und Auftrag
 

@@ -40,6 +40,27 @@ image::relief/ambient.png[Surface model beside direct light with the centre pixe
 
 At (145, 121), 61 of the 128 rays reach the sky. The result is 0.4765625.
 
+For a <<output,COG with overviews>>, use four workers and let Terrain store
+the calculated light fractions in a temporary BigTIFF under `build/`.
+This avoids tracing each ray twice. The default nearest filter selects the
+upper left cell of each 2 × 2 group, including missing values.
+
+[source,java]
+----
+include::../../../examples/relief/Occlusion.java[tag=cog,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief ambient-occlusion "$dsm" build/light-cog-cli.tif --radius 10 --cog --tile 128,128 --threads 4 --cog-temp build
+----
+
+.The same light fractions at two resolutions. Narrow shadows can disappear in the overview (©swisstopo).
+image::relief/cog.png[Full resolution and first COG overview on the same zero to one scale,width=100%]
+
+The original values match `direct.tif` exactly. Cell (72, 60) of the first
+overview samples (144, 120) of the original grid. It does not sample (145, 121).
+
 [[recipe-horizon]]
 ==== Compare the horizon approximation
 

@@ -2,12 +2,18 @@ package ch.so.agi.terrain.cli;
 
 import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterReader;
+import ch.so.agi.raster.RasterWriter;
+import ch.so.agi.raster.TiffCompression;
+import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
 import ch.so.agi.terrain.relief.Relief.*;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.URI;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -31,20 +37,35 @@ final class TerrainCli {
             "local-dominance", Set.of("--observer-height", "--radii", "--angular-resolution"),
             "msrm", Set.of("--feature-min", "--feature-max", "--scaling-factor"),
             "mstp", Set.of("--local-scale", "--meso-scale", "--broad-scale", "--color", "--lightness"));
+    private static final Set<String> OUTPUT = Set.of("--format", "--cog", "--compression", "--tile",
+            "--predictor", "--zstd-level", "--overview", "--nodata", "--threads", "--cog-temp",
+            "--tile-files", "--start-tile");
     private static final String COMMON = """
-            terrain <group> <command> <dem.tif> <output.tif> [options]
+            terrain <group> <command> <file-or-url> <output> [options]
 
-            All commands use a local projected metre grid. Missing elevation units imply metres.
+            Local or HTTP(S) GeoTIFF on a projected metre grid. Missing elevation units imply metres.
               --band <index>                         Zero-based elevation band (default 0)
               --bounds <west>,<south>,<east>,<north> Source coordinates with positive cell overlap
               --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
             Choose at most one extent. It limits output only. Default is the whole raster.
-            Writes a new GeoTIFF. Numeric results use Float64 and NaN for missing support.
+            Writes new local files only. Numeric results use Float64 with missing values.
+              --format auto|classic|bigtiff          TIFF container (default auto)
+              --compression none|deflate|lzw|zstd    Lossless codec (default deflate)
+              --predictor 1|2|3                      Default 1. Compressed UInt8 also allows 2, Float64 3.
+              --zstd-level 1|2|3                     ZSTD only (default 3)
+              --tile <width>,<height>                TIFF blocks, multiples of 16 (default 256,256)
+              --cog                                  Cloud optimized TIFF, square blocks up to 1024
+              --overview nearest|average             COG only, default nearest. No average for aspect, normals or RGBA.
+              --cog-temp <directory>                 Stage a single COG with overviews to avoid recomputation
+              --nodata <value>                       Numeric output only, finite or NaN (default NaN)
+              --threads <count>                      Positive worker limit (default 1)
+              --tile-files <width>,<height>          Separate nonempty files in output directory, size in cells
+              --start-tile <id>                      First file ID in row order (default 0), only with --tile-files
             Simple Red Relief and mstp --color use UInt8 RGBA and transparent black for missing support.
             """;
     private static final String MORPHOMETRY_HELP = """
 
-            terrain morphometry slope <dem.tif> <output.tif> [options]
+            terrain morphometry slope <file-or-url> <output> [options]
             Replace slope with aspect, normals, profile-curvature, plan-curvature, tri, tpi or roughness.
 
             slope, aspect, normals
@@ -64,7 +85,7 @@ final class TerrainCli {
             """;
     private static final String RELIEF_HELP = """
 
-            terrain relief hillshade <dem.tif> <output.tif> [options]
+            terrain relief hillshade <file-or-url> <output> [options]
             Choose one relief command from the groups below.
 
             hillshade, multi-hillshade, mean-hillshade produce intensities from 0 to 1.
@@ -79,7 +100,7 @@ final class TerrainCli {
               --directions <count>                  Equal spacing from north (default 16)
               --azimuths <a,b,...>                  Instead of count, distinct angles in given order
               --weights <w1,w2,...>                 Mean only, one per angle (default equal)
-            Use 1 to 65535 directions (at most 4095 for a stack before compression).
+            Use 1 to 65535 directions (stacks must fit one TIFF block when writing).
             Use finite non-negative weights with at least one positive value.
             slrm returns height minus local mean in metres, including the centre.
               --radius <metres>                     Required, must reach a neighbour
@@ -175,6 +196,10 @@ final class TerrainCli {
             return 0;
         } catch (NoSuchFileException e) {
             err.println("terrain: file or directory not found: " + e.getFile());
+        } catch (AccessDeniedException e) {
+            err.println("terrain: access denied: " + e.getFile());
+        } catch (FileAlreadyExistsException e) {
+            err.println("terrain: output already exists: " + e.getFile());
         } catch (IOException | IllegalArgumentException e) {
             err.println("terrain: " + e.getMessage());
         }
@@ -217,7 +242,7 @@ final class TerrainCli {
         for (int i = 4; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
-            boolean commandOption = specific.contains(option);
+            boolean commandOption = specific.contains(option) || OUTPUT.contains(option);
             boolean allowed = commandOption || switch (option) {
                 case "--band", "--window", "--bounds" -> true;
                 case "--method" -> gradient || command.equals("tri");
@@ -237,7 +262,7 @@ final class TerrainCli {
                 default -> false;
             };
             if (!allowed) throw new IllegalArgumentException("Invalid option for " + command + ": " + option);
-            if (option.equals("--compute-shadow") || option.equals("--color")) {
+            if (option.equals("--compute-shadow") || option.equals("--color") || option.equals("--cog")) {
                 options.put(option, "true");
                 continue;
             }
@@ -302,8 +327,8 @@ final class TerrainCli {
         var search = sky ? new SkyViewOptions(directions, noise, factor) : null;
         if (seen.contains("--shape") && radius == null) throw new IllegalArgumentException("--shape requires --radius");
         var ambient = occlusion ? ambientOptions(options) : null;
-        Path target = Path.of(args[3]);
-        try (var source = RasterReader.open(Path.of(args[2]))) {
+        var target = output(Path.of(args[3]), options);
+        try (var source = open(args[2])) {
             var dem = new ElevationBand(source, band);
             var metadata = source.metadata();
             if (bounds != null) window = RasterGrid.from(metadata).snapAndClip(bounds);
@@ -312,14 +337,14 @@ final class TerrainCli {
                 err.println("terrain: no elevation unit for band " + band + ", assuming metres");
             }
             switch (command) {
-                case "slope" -> Morphometry.writeSlope(dem, window, new SlopeOptions(method, unit, factor, edges), target);
-                case "aspect" -> Morphometry.writeAspect(dem, window, method, edges, target);
-                case "normals" -> Morphometry.writeNormals(dem, window, method, factor, edges, target);
-                case "profile-curvature" -> Morphometry.writeProfileCurvature(dem, window, target);
-                case "plan-curvature" -> Morphometry.writePlanCurvature(dem, window, target);
-                case "tri" -> Morphometry.writeTri(dem, window, tri, target);
-                case "roughness" -> Morphometry.writeRoughness(dem, window, target);
-                case "slrm" -> Relief.writeSlrm(dem, window, radius, shape, target);
+                case "slope" -> Morphometry.writeSlope(target, dem, window, new SlopeOptions(method, unit, factor, edges));
+                case "aspect" -> Morphometry.writeAspect(target, dem, window, method, edges);
+                case "normals" -> Morphometry.writeNormals(target, dem, window, method, factor, edges);
+                case "profile-curvature" -> Morphometry.writeProfileCurvature(target, dem, window);
+                case "plan-curvature" -> Morphometry.writePlanCurvature(target, dem, window);
+                case "tri" -> Morphometry.writeTri(target, dem, window, tri);
+                case "roughness" -> Morphometry.writeRoughness(target, dem, window);
+                case "slrm" -> Relief.writeSlrm(target, dem, window, radius, shape);
                 case "sky-illumination" -> {
                     var d = SkyIlluminationOptions.DEFAULT;
                     var light = new SkyIlluminationOptions(
@@ -332,66 +357,118 @@ final class TerrainCli {
                         var shadow = new Shadow(number(options, "--sun-azimuth", sun.sunAzimuth()),
                                 number(options, "--sun-elevation", sun.sunElevation()),
                                 number(options, "--shadow-distance", radius), number(options, "--shadow-weight", sun.weight()));
-                        Relief.writeSkyIllumination(dem, window, radius, light, shadow, target);
+                        Relief.writeSkyIllumination(target, dem, window, radius, light, shadow);
                     } else {
                         for (String key : List.of("--sun-azimuth", "--sun-elevation", "--shadow-distance", "--shadow-weight")) {
                             if (options.containsKey(key)) throw new IllegalArgumentException(key + " requires --compute-shadow");
                         }
-                        Relief.writeSkyIllumination(dem, window, radius, light, target);
+                        Relief.writeSkyIllumination(target, dem, window, radius, light);
                     }
                 }
                 case "local-dominance" -> {
                     var d = LocalDominanceOptions.DEFAULT;
-                    Relief.writeLocalDominance(dem, window, new LocalDominanceOptions(
+                    Relief.writeLocalDominance(target, dem, window, new LocalDominanceOptions(
                             number(options, "--observer-height", d.observerHeightMetres()),
                             radii(options, "--radii", d.radii()),
-                            count(options, "--angular-resolution", d.angularResolution())), target);
+                            count(options, "--angular-resolution", d.angularResolution())));
                 }
                 case "msrm" -> {
                     var d = MsrmOptions.DEFAULT;
-                    Relief.writeMsrm(dem, window, new MsrmOptions(number(options, "--feature-min", d.featureMinMetres()),
+                    Relief.writeMsrm(target, dem, window, new MsrmOptions(number(options, "--feature-min", d.featureMinMetres()),
                             number(options, "--feature-max", d.featureMaxMetres()),
-                            count(options, "--scaling-factor", d.scalingFactor())), target);
+                            count(options, "--scaling-factor", d.scalingFactor())));
                 }
                 case "mstp" -> {
                     var d = MstpOptions.DEFAULT;
                     var scales = new MstpOptions(radii(options, "--local-scale", d.localScale()),
                             radii(options, "--meso-scale", d.mesoScale()), radii(options, "--broad-scale", d.broadScale()));
                     if (options.containsKey("--color")) {
-                        Relief.writeMstpColor(dem, window, scales, number(options, "--lightness", Relief.MSTP_LIGHTNESS), target);
+                        Relief.writeMstpColor(target, dem, window, scales, number(options, "--lightness", Relief.MSTP_LIGHTNESS));
                     } else {
                         if (options.containsKey("--lightness")) throw new IllegalArgumentException("--lightness requires --color");
-                        Relief.writeMstp(dem, window, scales, target);
+                        Relief.writeMstp(target, dem, window, scales);
                     }
                 }
-                case "ambient-occlusion" -> Relief.writeAmbientOcclusion(dem, window, radius, ambient, target);
-                case "svf" -> Relief.writeSvf(dem, window, radius, search, target);
-                case "asvf" -> Relief.writeAsvf(dem, window, radius, search, preferred, level, target);
-                case "positive-openness" -> Relief.writePositiveOpenness(dem, window, radius, search, target);
-                case "negative-openness" -> Relief.writeNegativeOpenness(dem, window, radius, search, target);
+                case "ambient-occlusion" -> Relief.writeAmbientOcclusion(target, dem, window, radius, ambient);
+                case "svf" -> Relief.writeSvf(target, dem, window, radius, search);
+                case "asvf" -> Relief.writeAsvf(target, dem, window, radius, search, preferred, level);
+                case "positive-openness" -> Relief.writePositiveOpenness(target, dem, window, radius, search);
+                case "negative-openness" -> Relief.writeNegativeOpenness(target, dem, window, radius, search);
                 case "vat" -> {
-                    if (opacity == null) Relief.writeVat(dem, window, preset, target);
-                    else Relief.writeVat(dem, window, opacity, target);
+                    if (opacity == null) Relief.writeVat(target, dem, window, preset);
+                    else Relief.writeVat(target, dem, window, opacity);
                 }
-                case "simple-red-relief" -> {
-                    if (radius == null) Relief.writeSimpleRedRelief(dem, window, target);
-                    else Relief.writeSimpleRedRelief(dem, window, radius, target);
-                }
-                case "hillshade" -> Relief.writeHillshade(dem, window, azimuth,
-                        new HillshadeOptions(elevation, method, factor, edges), target);
-                case "multi-hillshade" -> Relief.writeMultiHillshade(dem, window, angles,
-                        new HillshadeOptions(elevation, method, factor, edges), target);
+                case "simple-red-relief" -> Relief.writeSimpleRedRelief(target, dem, window,
+                        radius == null ? Relief.RED_RELIEF_RADIUS : radius);
+                case "hillshade" -> Relief.writeHillshade(target, dem, window, azimuth,
+                        new HillshadeOptions(elevation, method, factor, edges));
+                case "multi-hillshade" -> Relief.writeMultiHillshade(target, dem, window, angles,
+                        new HillshadeOptions(elevation, method, factor, edges));
                 case "mean-hillshade" -> {
                     var light = new HillshadeOptions(elevation, method, factor, edges);
-                    if (weights == null) Relief.writeMeanHillshade(dem, window, angles, light, target);
-                    else Relief.writeMeanHillshade(dem, window, angles, weights, light, target);
+                    if (weights == null) Relief.writeMeanHillshade(target, dem, window, angles, light);
+                    else Relief.writeMeanHillshade(target, dem, window, angles, weights, light);
                 }
                 case "tpi" -> {
-                    if (radius == null) Morphometry.writeTpi(dem, window, target);
-                    else Morphometry.writeTpi(dem, window, radius, shape, target);
+                    if (radius == null) Morphometry.writeTpi(target, dem, window);
+                    else Morphometry.writeTpi(target, dem, window, radius, shape);
                 }
             }
         }
+    }
+
+    private static RasterReader open(String input) throws IOException {
+        if (!input.regionMatches(true, 0, "http://", 0, 7) && !input.regionMatches(true, 0, "https://", 0, 8)) {
+            return RasterReader.open(Path.of(input));
+        }
+        URI uri;
+        try {
+            uri = URI.create(input);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid HTTP(S) input URL");
+        }
+        return RasterReader.open(uri);
+    }
+
+    private static TerrainOutput output(Path path, Map<String, String> args) {
+        var target = TerrainOutput.file(path);
+        if (args.containsKey("--tile-files")) {
+            var size = size(args, "--tile-files");
+            target = TerrainOutput.tileFiles(path, size[0], size[1]);
+        }
+        if (args.containsKey("--start-tile")) target = target.withStartTile(Long.parseLong(args.get("--start-tile")));
+        var defaults = target.writer();
+        boolean cog = args.containsKey("--cog");
+        if (!cog && args.containsKey("--overview")) throw new IllegalArgumentException("--overview requires --cog");
+        var compression = setting(args, "--compression", defaults.compression());
+        if (compression != TiffCompression.ZSTD && args.containsKey("--zstd-level")) {
+            throw new IllegalArgumentException("--zstd-level requires --compression zstd");
+        }
+        int[] tile = args.containsKey("--tile") ? size(args, "--tile")
+                : new int[]{defaults.tileWidth(), defaults.tileHeight()};
+        var writer = new RasterWriter.Options(setting(args, "--format", defaults.container()), cog, compression,
+                count(args, "--predictor", defaults.predictor()), tile[0], tile[1],
+                setting(args, "--overview", defaults.overview()), false,
+                count(args, "--zstd-level", compression == TiffCompression.ZSTD ? 3 : 0));
+        target = target.withWriter(writer).withThreads(count(args, "--threads", target.threads()));
+        if (args.containsKey("--cog-temp")) target = target.withCogTemp(Path.of(args.get("--cog-temp")));
+        if (args.containsKey("--nodata")) {
+            String value = args.get("--nodata");
+            target = target.withNoData(value.equalsIgnoreCase("nan") ? Double.NaN : Double.parseDouble(value));
+        }
+        return target;
+    }
+
+    private static int[] size(Map<String, String> args, String option) {
+        var parts = args.get(option).split(",", -1);
+        if (parts.length != 2) throw new IllegalArgumentException(option + " requires width,height");
+        return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1])};
+    }
+
+    private static <E extends Enum<E>> E setting(Map<String, String> args, String option, E fallback) {
+        if (!args.containsKey(option)) return fallback;
+        return choice(fallback.getDeclaringClass().getEnumConstants(), option,
+                args.get(option).toLowerCase(java.util.Locale.ROOT));
     }
 
     private static double number(Map<String, String> options, String key, double fallback) {

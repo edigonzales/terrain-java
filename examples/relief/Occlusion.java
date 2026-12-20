@@ -1,6 +1,8 @@
 import ch.so.agi.crs.GeoKeys;
 import ch.so.agi.raster.*;
 import ch.so.agi.raster.RasterGrid.Window;
+import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
 import ch.so.agi.terrain.relief.Relief;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +24,15 @@ public class Occlusion {
             // tag::direct[]
             Relief.writeAmbientOcclusion(dsm, window, 10, dir.resolve("direct.tif"));
             // end::direct[]
+
+            // tag::cog[]
+            var writer = new RasterWriter.Options(RasterWriter.Container.AUTO, true,
+                    TiffCompression.DEFLATE, 1, 128, 128, RasterWriter.Overview.NEAREST, false);
+            var output = TerrainOutput.file(dir.resolve("light-cog.tif"))
+                    .withWriter(writer).withThreads(4).withCogTemp(dir);
+            Relief.writeAmbientOcclusion(output, new ElevationBand(dsm, 0), window, 10,
+                    Relief.RaytracingOptions.DEFAULT);
+            // end::cog[]
 
             // tag::horizon[]
             Relief.writeAmbientOcclusion(dsm, window, 10, Relief.HorizonOptions.DEFAULT,

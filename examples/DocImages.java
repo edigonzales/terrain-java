@@ -92,6 +92,8 @@ public final class DocImages {
             Occlusion.run(dir);
             var direct = new Panel("direct", "Raytracing · 128 rays", 0, 1, 0, GREY);
             figure(dir, "relief/ambient", 2, new Panel("surface", "Surface elevation (m)", 440, 484), direct);
+            figure(dir, "relief/cog", 2, new Panel("light-cog", "Original · 0.5 m", 0, 1, 0, GREY),
+                    new Panel("overview", "First overview · 1 m", 0, 1, 0, GREY));
             figure(dir, "relief/horizon", 2, direct, new Panel("horizon", "Horizon · 32 directions", 0, 1, 0, GREY),
                     new Panel("difference", "Horizon minus raytracing", -0.06, 0.06));
             figure(dir, "relief/reflection", 4, new Panel("street-direct", "Direct light", 0, 1, 0, GREY),
@@ -154,6 +156,8 @@ public final class DocImages {
     }
 
     private static void panel(Path dir, int scale, Graphics2D g, int left, Panel panel, String figure) throws IOException {
+        boolean overview = panel.file.equals("overview");
+        if (overview) scale *= 2;
         int columns = WIDTH / scale;
         int x0 = figure.equals("relief/mstp") ? 72 : 0;
         int y0 = figure.equals("relief/mstp") ? 60 : 0;
@@ -161,6 +165,7 @@ public final class DocImages {
         Path input = switch (panel.file) {
             case "surface" -> Occlusion.DSM;
             case "terrain" -> Scales.DEM;
+            case "overview" -> dir.resolve("light-cog.tif");
             case "difference" -> dir.resolve("horizon.tif");
             default -> dir.resolve(panel.file + ".tif");
         };
@@ -187,7 +192,8 @@ public final class DocImages {
                 }
                 return;
             }
-            values = reader.readBand(panel.band, x0, y0, columns, HEIGHT / scale);
+            values = overview ? reader.readOverviewBand(0, panel.band, x0, y0, columns, HEIGHT / scale)
+                    : reader.readBand(panel.band, x0, y0, columns, HEIGHT / scale);
         }
         if (panel.file.equals("difference")) {
             try (var reader = RasterReader.open(dir.resolve("direct.tif"))) {

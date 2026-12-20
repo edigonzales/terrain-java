@@ -4,6 +4,7 @@ import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
+import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.internal.AmbientOcclusion;
 import ch.so.agi.terrain.internal.Archaeology;
 import ch.so.agi.terrain.internal.Horizon;
@@ -20,14 +21,14 @@ import java.util.stream.IntStream;
 /**
  * Relief on north-up projected metre grids. A plain source selects band 0.
  * Supply heights in metres after scale and offset. Keep the source open until return.
- * Windows limit output only. Missing support gives NaN in numeric bands.
+ * Windows limit output only. Missing support gives NaN in memory and by default on disk.
  * Results are caller-owned and pixel-interleaved in row-major order. Numeric results use Float64.
  * Simple Red Relief and MSTP colour use UInt8 RGBA with transparent black for missing support.
  * Writers create new tiled GeoTIFFs. Invalid settings cause IllegalArgumentException.
  * Azimuths point towards the light or preferred sky direction, clockwise from grid north in [0, 360) degrees.
  * Intensities range from 0 to 1 with optional cast shadows for sky illumination.
  * Direction lists accept 1 to 65535 distinct azimuths. A stack must also fit a
- * default Float64 tile (at most 4095 bands before compression).
+ * single TIFF block when writing to disk.
  */
 public final class Relief {
     private Relief() {}
@@ -175,6 +176,20 @@ public final class Relief {
      */
     public static void writeHillshade(ElevationBand dem, Window window,
             double sunAzimuth, HillshadeOptions options, Path target) throws IOException {
+        writeHillshade(TerrainOutput.file(target), dem, window, sunAzimuth, options);
+    }
+
+    /**
+     * Write intensity from one direction.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param sunAzimuth light azimuth in degrees from grid north
+     * @param options illumination and gradient settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeHillshade(TerrainOutput target, ElevationBand dem, Window window,
+            double sunAzimuth, HillshadeOptions options) throws IOException {
         Operation.hillshade(sunAzimuth, options).write(dem, window, target);
     }
 
@@ -275,6 +290,20 @@ public final class Relief {
      */
     public static void writeMultiHillshade(ElevationBand dem, Window window,
             List<Double> azimuths, HillshadeOptions options, Path target) throws IOException {
+        writeMultiHillshade(TerrainOutput.file(target), dem, window, azimuths, options);
+    }
+
+    /**
+     * Write one intensity band per azimuth in the supplied order.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths distinct light directions in degrees, in calculation order
+     * @param options illumination and gradient settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMultiHillshade(TerrainOutput target, ElevationBand dem, Window window,
+            List<Double> azimuths, HillshadeOptions options) throws IOException {
         Operation.multiHillshade(azimuths, options).write(dem, window, target);
     }
 
@@ -375,7 +404,21 @@ public final class Relief {
      */
     public static void writeMeanHillshade(ElevationBand dem, Window window,
             List<Double> azimuths, HillshadeOptions options, Path target) throws IOException {
-        writeMeanHillshade(dem, window, azimuths, Collections.nCopies(azimuths.size(), 1.0), options, target);
+        writeMeanHillshade(TerrainOutput.file(target), dem, window, azimuths, options);
+    }
+
+    /**
+     * Write the equally weighted mean of the individual intensities.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths distinct light directions in degrees, in calculation order
+     * @param options illumination and gradient settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMeanHillshade(TerrainOutput target, ElevationBand dem, Window window,
+            List<Double> azimuths, HillshadeOptions options) throws IOException {
+        writeMeanHillshade(target, dem, window, azimuths, Collections.nCopies(azimuths.size(), 1.0), options);
     }
 
     /**
@@ -435,6 +478,21 @@ public final class Relief {
      */
     public static void writeMeanHillshade(ElevationBand dem, Window window,
             List<Double> azimuths, List<Double> weights, HillshadeOptions options, Path target) throws IOException {
+        writeMeanHillshade(TerrainOutput.file(target), dem, window, azimuths, weights, options);
+    }
+
+    /**
+     * Write the weighted mean of the individual intensities.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths distinct light directions in degrees, in calculation order
+     * @param weights one finite non-negative weight per direction with at least one positive weight
+     * @param options illumination and gradient settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMeanHillshade(TerrainOutput target, ElevationBand dem, Window window,
+            List<Double> azimuths, List<Double> weights, HillshadeOptions options) throws IOException {
         Operation.meanHillshade(azimuths, weights, options).write(dem, window, target);
     }
 
@@ -541,6 +599,20 @@ public final class Relief {
      */
     public static void writeSlrm(ElevationBand dem, Window window,
             double radiusMetres, Shape shape, Path target) throws IOException {
+        writeSlrm(TerrainOutput.file(target), dem, window, radiusMetres, shape);
+    }
+
+    /**
+     * Write height minus the neighbourhood mean including the centre, in metres.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius reaching at least one neighbour
+     * @param shape circle or square with the given radius as half its side
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSlrm(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, Shape shape) throws IOException {
         Operation.slrm(radiusMetres, shape).write(dem, window, target);
     }
 
@@ -755,6 +827,20 @@ public final class Relief {
      */
     public static void writeAmbientOcclusion(ElevationBand dem, Window window,
             double radiusMetres, OcclusionOptions options, Path target) throws IOException {
+        writeAmbientOcclusion(TerrainOutput.file(target), dem, window, radiusMetres, options);
+    }
+
+    /**
+     * Ambient light fraction in [0, 1] on horizontal cell tops.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres horizontal path in metres, reaching inside a neighbouring cell
+     * @param options raytracing or horizon settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAmbientOcclusion(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, OcclusionOptions options) throws IOException {
         AmbientOcclusion.operation(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
                 .write(dem, window, target);
     }
@@ -865,6 +951,20 @@ public final class Relief {
      */
     public static void writeSvf(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        writeSvf(TerrainOutput.file(target), dem, window, radiusMetres, options);
+    }
+
+    /**
+     * Sky-view factor, mean visible fraction in [0, 1].
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSvf(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
         Horizon.svf(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
                 .write(dem, window, target);
     }
@@ -985,6 +1085,22 @@ public final class Relief {
      */
     public static void writeAsvf(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel, Path target) throws IOException {
+        writeAsvf(TerrainOutput.file(target), dem, window, radiusMetres, options, azimuth, anisotropyLevel);
+    }
+
+    /**
+     * Anisotropic sky-view factor in [0, 1].
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @param azimuth preferred bearing in degrees clockwise from north in [0, 360)
+     * @param anisotropyLevel 1 for broad weighting or 2 for stronger concentration
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeAsvf(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel) throws IOException {
         Horizon.asvf(RasterGrid.from(dem.source().metadata()), radiusMetres, options, azimuth, anisotropyLevel)
                 .write(dem, window, target);
     }
@@ -1095,6 +1211,20 @@ public final class Relief {
      */
     public static void writePositiveOpenness(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        writePositiveOpenness(TerrainOutput.file(target), dem, window, radiusMetres, options);
+    }
+
+    /**
+     * Positive openness in degrees, 90 minus mean horizon elevation.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @throws IOException if reading or writing fails
+     */
+    public static void writePositiveOpenness(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
         Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, false)
                 .write(dem, window, target);
     }
@@ -1205,6 +1335,20 @@ public final class Relief {
      */
     public static void writeNegativeOpenness(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options, Path target) throws IOException {
+        writeNegativeOpenness(TerrainOutput.file(target), dem, window, radiusMetres, options);
+    }
+
+    /**
+     * Positive openness of the inverted terrain in degrees.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @param options direction count, noise reduction and vertical exaggeration
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeNegativeOpenness(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, SkyViewOptions options) throws IOException {
         Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, true)
                 .write(dem, window, target);
     }
@@ -1302,7 +1446,20 @@ public final class Relief {
      */
     public static void writeVat(ElevationBand dem, Window window,
             VatPreset preset, Path target) throws IOException {
-        writeVat(dem, window, preset.percent, target);
+        writeVat(TerrainOutput.file(target), dem, window, preset);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param preset lighting, horizon and stretch preset
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(TerrainOutput target, ElevationBand dem, Window window,
+            VatPreset preset) throws IOException {
+        writeVat(target, dem, window, preset.percent);
     }
 
     /**
@@ -1355,6 +1512,19 @@ public final class Relief {
      */
     public static void writeVat(ElevationBand dem, Window window,
             int generalOpacityPercent, Path target) throws IOException {
+        writeVat(TerrainOutput.file(target), dem, window, generalOpacityPercent);
+    }
+
+    /**
+     * Visualisation for Archaeological Topography in [0, 1].
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param generalOpacityPercent integer share of general from 0 to 100, with flat supplying the rest
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeVat(TerrainOutput target, ElevationBand dem, Window window,
+            int generalOpacityPercent) throws IOException {
         Archaeology.vat(RasterGrid.from(dem.source().metadata()), generalOpacityPercent)
                 .write(dem, window, target);
     }
@@ -1453,6 +1623,19 @@ public final class Relief {
      */
     public static void writeSimpleRedRelief(ElevationBand dem, Window window,
             double radiusMetres, Path target) throws IOException {
+        writeSimpleRedRelief(TerrainOutput.file(target), dem, window, radiusMetres);
+    }
+
+    /**
+     * Simple Red Relief from square SLRM and slope.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param radiusMetres finite positive radius in metres
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSimpleRedRelief(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres) throws IOException {
         Archaeology.simpleRedRelief(RasterGrid.from(dem.source().metadata()), radiusMetres)
                 .write(dem, window, target);
     }
@@ -1693,6 +1876,20 @@ public final class Relief {
      */
     public static void writeSkyIllumination(ElevationBand dem, Window window,
             double radiusMetres, SkyIlluminationOptions options, Path target) throws IOException {
+        writeSkyIllumination(TerrainOutput.file(target), dem, window, radiusMetres, options);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface without cast shadows.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options) throws IOException {
         Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, null)
                 .write(dem, window, target);
     }
@@ -1755,6 +1952,21 @@ public final class Relief {
      */
     public static void writeSkyIllumination(ElevationBand dem, Window window,
             double radiusMetres, SkyIlluminationOptions options, Shadow shadow, Path target) throws IOException {
+        writeSkyIllumination(TerrainOutput.file(target), dem, window, radiusMetres, options, shadow);
+    }
+
+    /**
+     * Sky illumination relative to a free horizontal surface.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param radiusMetres positive diffuse horizon range in metres
+     * @param options sampling settings
+     * @param shadow sun direction, range and visibility weight
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeSkyIllumination(TerrainOutput target, ElevationBand dem, Window window,
+            double radiusMetres, SkyIlluminationOptions options, Shadow shadow) throws IOException {
         Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, Objects.requireNonNull(shadow))
                 .write(dem, window, target);
     }
@@ -1855,6 +2067,19 @@ public final class Relief {
      */
     public static void writeLocalDominance(ElevationBand dem, Window window,
             LocalDominanceOptions options, Path target) throws IOException {
+        writeLocalDominance(TerrainOutput.file(target), dem, window, options);
+    }
+
+    /**
+     * Local dominance with bilinearly sampled heights.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeLocalDominance(TerrainOutput target, ElevationBand dem, Window window,
+            LocalDominanceOptions options) throws IOException {
         Landforms.localDominance(RasterGrid.from(dem.source().metadata()), options)
                 .write(dem, window, target);
     }
@@ -1955,6 +2180,19 @@ public final class Relief {
      */
     public static void writeMsrm(ElevationBand dem, Window window,
             MsrmOptions options, Path target) throws IOException {
+        writeMsrm(TerrainOutput.file(target), dem, window, options);
+    }
+
+    /**
+     * Multi-scale relief from nested square means.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMsrm(TerrainOutput target, ElevationBand dem, Window window,
+            MsrmOptions options) throws IOException {
         Landforms.msrm(RasterGrid.from(dem.source().metadata()), options)
                 .write(dem, window, target);
     }
@@ -2055,6 +2293,19 @@ public final class Relief {
      */
     public static void writeMstp(ElevationBand dem, Window window,
             MstpOptions options, Path target) throws IOException {
+        writeMstp(TerrainOutput.file(target), dem, window, options);
+    }
+
+    /**
+     * Maximum absolute standardised deviation retaining its sign.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstp(TerrainOutput target, ElevationBand dem, Window window,
+            MstpOptions options) throws IOException {
         Landforms.mstp(RasterGrid.from(dem.source().metadata()), options)
                 .write(dem, window, target);
     }
@@ -2159,6 +2410,20 @@ public final class Relief {
      */
     public static void writeMstpColor(ElevationBand dem, Window window,
             MstpOptions options, double lightness, Path target) throws IOException {
+        writeMstpColor(TerrainOutput.file(target), dem, window, options, lightness);
+    }
+
+    /**
+     * MSTP magnitude in broad, meso and local RGB order.
+     * @param target destination and TIFF settings
+     * @param dem selected elevation band
+     * @param window output window in source pixels
+     * @param options sampling settings
+     * @param lightness positive colour multiplier, default 0.9
+     * @throws IOException if reading or writing fails
+     */
+    public static void writeMstpColor(TerrainOutput target, ElevationBand dem, Window window,
+            MstpOptions options, double lightness) throws IOException {
         Landforms.mstpColor(RasterGrid.from(dem.source().metadata()), options, lightness)
                 .write(dem, window, target);
     }

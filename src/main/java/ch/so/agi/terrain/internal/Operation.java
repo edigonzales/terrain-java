@@ -4,10 +4,10 @@ import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterMetadata.BandMetadata;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.SampleType;
+import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -20,6 +20,7 @@ public final class Operation {
     final Edges edges;
     final double radius;
     final Cell cell;
+    final long scratchBytes;
     final SampleType type;
     final Padding padding;
 
@@ -35,6 +36,12 @@ public final class Operation {
     }
 
     Operation(List<BandMetadata> bands, Edges edges, double radius, Padding padding, SampleType type, Cell cell) {
+        this(bands, edges, radius, padding, type, 0, cell);
+    }
+
+    Operation(List<BandMetadata> bands, Edges edges, double radius, Padding padding, SampleType type,
+            long scratchBytes, Cell cell) {
+        this.scratchBytes = scratchBytes;
         this.padding = padding;
         this.type = type;
         this.bands = bands;
@@ -47,7 +54,7 @@ public final class Operation {
         return new Terrain(dem, window, this).compute(window);
     }
 
-    public void write(ElevationBand dem, Window window, Path target) throws IOException {
+    public void write(ElevationBand dem, Window window, TerrainOutput target) throws IOException {
         new Terrain(dem, window, this).write(target);
     }
 

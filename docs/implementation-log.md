@@ -4,7 +4,8 @@
 
 [Umfang und Prüffälle](roadmap.md#t0--vom-höhenmodell-zur-hangneigung).
 Die ursprünglichen Aufrufe unten dokumentieren den damaligen Stand.
-Für die aktuelle CLI gelten die [Optionen von T1](roadmap.md#t1--grundlegende-geländeanalyse).
+Für die aktuelle CLI gelten die [Eingabeoptionen](master.adoc#inputs)
+und [Ausgabeoptionen](output.adoc).
 
 Lokale Abnahme unter macOS ARM64 auf Basis von `f2797e3` mit den
 B0-Projektdateien im Arbeitsbaum. Gradle 9.9.3 und Temurin 25.0.5 zum
@@ -617,3 +618,170 @@ waren bytegleich. Zwei Läufe von `docImages` lieferten für alle 28 PNGs
 identische SHA-256-Werte. Die acht neuen Abbildungen visuell geprüft.
 Das [lokale Handbuch](../README.md#handbuch) mit Thoth Biblios `8412bec`
 gebaut und Bilder, Anker, Navigation, Beispiele und Suchindex geprüft.
+
+## T2.5 – Raster-Integration, grosse Daten und Distribution
+
+[Detailplan und Parametertabelle](roadmap.md#t25--raster-integration-grosse-daten-und-distribution).
+Am 20. Dezember 2026 auf Basis von `9c85116` unter macOS 27.0.1 ARM64
+(Apple M5). Gradle 9.9.3, Temurin 25.0.5, Release 21. Nach
+`./gradlew --refresh-dependencies installDist` stimmen Raster-Hilfe,
+API und Laufzeit-JARs mit den lokalen Nachbarprojekten überein.
+Maven löste dieselben Dateien auf.
+
+| Bibliothek | Revision | SHA-256 |
+|---|---|---|
+| raster-java | `cd952ab` | `3fa1d74243e3003e2e8167a0bb19db6d55ec454262dad21c5969b78e1539887f` |
+| crs-java | `df66bd8` | `1a196a75e194fe64cec12c156415a84e959fa050d79bc38d50b377f694197d17` |
+
+### Ergebnisse und Fehlerfälle
+
+`./gradlew clean check installDist javadoc docImages distZip` lief mit
+172 erfolgreichen Tests, ohne übersprungene Fälle und ohne Javadoc-Warnungen.
+Die bisherigen `Path`-Aufrufe bleiben erhalten. Die 26 Schreibpfade
+verwenden [TerrainOutput](../src/main/java/ch/so/agi/terrain/TerrainOutput.java).
+Der synchrone Raster-Callback reicht für R10. Der aufrufende Thread liest das
+gepufferte Fenster, die Rechenaufgaben teilen sich die Daten und schreiben
+disjunkte Zeilen. Jede hat eigene Koordinaten und bei Occlusion eigene
+Säulenhöhen. Kein Änderungsbedarf am Raster-Writer für diese Etappe.
+
+- [TerrainOutputTest](../src/test/java/ch/so/agi/terrain/cli/TerrainOutputTest.java)
+  verglich alle 23 Verfahren auf einem versetzten Fenster mit Hindernis
+  und Lücke. Standarddatei, direktes COG mit zwei und temporär erzeugtes
+  COG mit vier Arbeitern lieferten gleiche Basiswerte und Gültigkeit.
+  Beide COGs waren bytegleich. Jede `nearest`-Stufe einzeln geprüft.
+  Zusätzlich Band 1 mit Maske, Rohwert-NoData, Scale und Offset auf
+  2 × 3 m, ungerade Ränder, ZSTD und `average` geprüft. Eine Kollision
+  erst beim Mitteln von 0 und 45° mit dem Marker 22,5 bricht beide Wege ab.
+  4096 Beleuchtungsrichtungen passen bei 16 × 16 in einen TIFF-Block,
+  bei 256 × 256 überschreiten sie die Arraygrenze.
+- Beim Export von 290 × 242 Zellen in 100er Kernen absichtlich ID 3
+  blockiert. Nach Fortsetzung ab 3 blieb die leere ID 4 frei. ID 8 hatte
+  90 × 42 Zellen. Alle ausgegebenen Werte, Lücken und Ursprünge stimmten.
+  Ein separater MSTP-Lauf mit Alpha 255 und RGB 0 auf einer Rampe blieb
+  erhalten. Die vollständig ungültige Exposition einer Ebene ergab eine
+  vollständige Einzeldatei. Quellpfad, Symlink, Hardlink und konkurrierende
+  Schreiber getestet. Nur einer von zwei Schreibern veröffentlichte das Ziel.
+- Unterbrechung beim Raytracing, schreibgeschütztes Arbeitsverzeichnis und
+  ein auf 16 KiB beschränktes Dateiwachstum (`RLIMIT_FSIZE`) führten zu
+  Exit-Code 1. Keine unvollständigen Ziele oder temporären Dateien.
+  Die Grössenbeschränkung simuliert den Abbruch beim Schreiben, der
+  Datenträger wurde nicht gefüllt.
+- [RangeInputTest](../src/test/java/ch/so/agi/terrain/cli/RangeInputTest.java)
+  las ein lokales BigTIFF mit COG-Aufbau über HTTP. Die 65 × 51 Zellen
+  ergaben lokal und remote bytegleiche COGs. Vollantwort 200, falscher
+  Bereich, verkürzter Body, geänderter ETag auch im zweiten Basispass und
+  Timeout wurden abgelehnt. Separat über Loopback-HTTPS mit eigenem
+  Testzertifikat im temporären Java-Truststore den Ausschnitt
+  `1111,340,67,57` aus swissALTI3D gelesen. 27 Teilabrufe (206) mit
+  217 088 von 14 648 529 Byte. Das COG war bytegleich mit der lokalen Ausgabe.
+
+### GDAL und Migration
+
+GDAL 3.12.3, `validate_cloud_optimized_geotiff.validate(full_check=True)`
+und NumPy prüften sechs COGs in EPSG:2056 ohne Validatorwarnungen oder
+Fehler. Geometrie, Float64 bzw. UInt8, Einheiten, Gültigkeit und jede
+Overview gelesen. Bei Neigung, Raytracing, Normalen, Vierfachschummerung
+und Simple Red Relief entsprach `nearest` exakt der linken oberen Zelle,
+einschliesslich Alpha. Getestet mit NONE, DEFLATE, LZW/Predictor 2 und
+ZSTD/Predictor 3, darunter BigTIFF. Beim HTTPS-Beispiel mit `--nodata -9999`
+die zwei `average`-Stufen unabhängig aus gültigen 2 × 2-Gruppen der vorigen
+Stufe berechnet. Die Toleranz von 3 × 10⁻¹⁴ Grad deckt zwei Float64-ULP
+bei 90° ab. Maxima 1,42 × 10⁻¹⁴ und 7,11 × 10⁻¹⁵ Grad. Keine Überschreitung.
+
+`gdal.DEMProcessing` mit `slope`, `ZevenbergenThorne` und `scale=1` auf der
+ganzen Originalkachel, danach Ausschnitt `500,300,1024,1024`. Alle
+1 048 576 Terrain-Werte auf Float32 gerundet stimmten exakt mit GDAL
+überein. Vor der Rundung maximal 0,000003814° bei Spalte 884, Zeile 439
+im Ausschnitt.
+
+Die Beispiele von `terrainvis@1869a98` mit lokalen Daten statt Platzhalter-URL
+übertragen. Für die ersten vier Zeilen `dem` als `ElevationBand` und
+`w` als Fenster `500,300,543,128` von swissSURFACE3D Raster verwendet.
+In der CLI ergibt `--bounds 2607250,1228786,2607521.5,1228850` denselben
+Ausschnitt. Alle Java-/CLI-Paare waren bytegleich.
+
+| Früher | Java | CLI und Ergebnis |
+|---|---|---|
+| `occlusion exact` | `Relief.writeAmbientOcclusion(TerrainOutput.tileFiles(dir,512,512).withThreads(8), dem, w, 10, RaytracingOptions.DEFAULT)` | `terrain relief ambient-occlusion dsm.tif parts --radius 10 --rays 128 --threads 8 --tile-files 512,512`. Zwei Dateien. Die 10 m sind eine gewählte Reichweite. Der alte 25-m-Lesepuffer definiert sie nicht. |
+| `occlusion horizon` | `Relief.writeAmbientOcclusion(dem, w, 50, HorizonOptions.DEFAULT, path)` | `terrain relief ambient-occlusion dsm.tif horizon.tif --method horizon --directions 32 --radius 50` |
+| `rvt vat` | `Relief.writeVat(dem, w, VatPreset.COMBINED, path)` | `terrain relief vat dsm.tif vat.tif --preset combined` |
+| `rvt mstp --output-data-type uint8` | `Relief.writeMstpColor(dem, w, MstpOptions.DEFAULT, Relief.MSTP_LIGHTNESS, path)` | `terrain relief mstp dsm.tif mstp.tif --color`. Die Skalen sind in Metern definiert. |
+| `render align-grid` | `RasterOperations.align(source, grid, Resampling.MAX, catalog)` | `raster align fine.tif grid.tif out.tif max`. 4 × 4 Zellen mit Werten 1…16, 0,25 auf 0,5 m. Ergebnis 6, 8, 14, 16. Bei 0,5 m Ostversatz 8, NoData, 16, NoData. |
+| `render compose` A–C | Kein allgemeiner Stil- oder Mischbefehl in Terrain Java | Farbverläufe, Vegetations- und Gebäudestile bleiben in terrainvis. Eine entsprechende Erweiterung von Raster Java ist separat zu beauftragen. |
+
+Die Zahlenvergleiche mit den früheren Rechenkernen stehen in T0–T2.4.
+Die alte GeoTools-CLI wurde in T2.5 nicht erneut ausgeführt.
+
+### Laufzeit, I/O und Speicher
+
+Die [beiden Originalkacheln](../examples/fixtures/README.md) mit den dort
+verzeichneten SHA-256-Werten, jeweils 0,5 m und lokaler warmer Dateicache.
+Temurin 21.0.10, `-Xmx256m`. Neigung im obigen 1024er Fenster und
+Raytracing im Fenster `500,300,512,384` mit 10 m, 128 Strahlen und ohne
+Reflexion. Jeweils `--cog --tile 128,128 --overview nearest`, DEFLATE
+ohne Prädiktion. Je Variante ein Prozess, zwei Aufwärmläufe, fünf Messungen
+und ein separater JFR-Durchgang. Zeit vom Öffnen bis zum Schliessen
+einschliesslich Aufräumen. Eine temporär instrumentierte Kopie von `Terrain`
+mass die Lesezugriffe und Zellschleifen. Der Rest umfasst Schreiben,
+Kodierung, Vorbereitung und gegebenenfalls Umpacken. Alle Dateien waren
+je Verfahren bytegleich mit der regulären CLI.
+
+Mediane in ms, Streuung als Minimum und Maximum. CPU laut `ProcessHandle`.
+RSS in MiB laut `/usr/bin/time -l` für den ganzen Prozess einschliesslich JFR.
+
+| Verfahren | Ablage | Arbeiter | Lesen | Rechnen | Rest | Gesamt (Min.–Max.) | CPU | Zellen/s | RSS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neigung | direkt | 1 | 73,5 | 38,4 | 179,8 | 292,3 (287–300) | 307 | 3 587 021 | 234,9 |
+| Neigung | direkt | 4 | 73,0 | 16,2 | 191,3 | 280,3 (275–287) | 353 | 3 740 479 | 236,0 |
+| Neigung | BigTIFF | 1 | 34,5 | 19,0 | 190,7 | 244,5 (242–251) | 252 | 4 288 216 | 239,5 |
+| Neigung | BigTIFF | 4 | 35,6 | 9,5 | 189,5 | 234,0 (234–239) | 272 | 4 480 539 | 237,6 |
+| Raytracing | direkt | 1 | 139,6 | 3476,8 | 56,9 | 3673,3 (3491–3857) | 3688 | 53 523 | 229,5 |
+| Raytracing | direkt | 4 | 159,4 | 1037,0 | 65,7 | 1264,3 (1218–1297) | 4296 | 155 509 | 236,5 |
+| Raytracing | BigTIFF | 1 | 68,5 | 1666,9 | 57,4 | 1793,3 (1775–1833) | 1811 | 109 634 | 237,6 |
+| Raytracing | BigTIFF | 4 | 79,6 | 576,7 | 65,0 | 720,5 (657–746) | 2313 | 272 885 | 237,9 |
+
+Jeweils ein gepuffertes Eingabefenster gleichzeitig. Im separaten
+CLI-Lauf mit vier Arbeitern bis zu 33 Prozess-Threads einschliesslich JVM
+(`ps -M`). JFR `FileRead` und `FileWrite` zählen logische TIFF- und
+Temporärdatei-Bytes, keine physischen SSD-Zugriffe. HTTP-Bytes hier 0.
+Zusatzplatz ist das beobachtete Maximum der Dateigrössen von
+Übersichten und optionaler Basis neben der entstehenden Zieldatei.
+
+| Verfahren | Ablage | Gelesene Zellen je Ausgabezelle | Lesen (Byte) | Schreiben (Byte) | Zusatzplatz (Byte) | Ergebnis (Byte) |
+|---|---|---:|---:|---:|---:|---:|
+| Neigung | direkt | 2,063 | 24 983 493 | 10 174 501 | 2 063 488 | 8 110 990 |
+| Neigung | BigTIFF | 1,032 | 30 253 613 | 18 564 768 | 10 453 760 | 8 110 990 |
+| Raytracing | direkt | 3,445 | 28 184 869 | 398 162 | 81 164 | 316 978 |
+| Raytracing | BigTIFF | 1,723 | 17 272 207 | 1 971 860 | 1 654 868 | 316 978 |
+
+Bei Neigung wächst der Schreibaufwand mit der Zwischenablage. Bei
+Raytracing spart sie einen vollständigen Rechendurchgang. Der Standard
+bleibt direkt und seriell. Die Messungen sind keine allgemeine Prognose.
+
+Mit `-Xmx128m` zwei unkomprimierte Float32-Ostrampen blockweise erzeugt
+und `writeSlope` auf der ganzen Fläche ausgeführt. In den Zeilen 0, 1,
+255, 256, 511 und den letzten zwei Zeilen jede Zelle geprüft. Innen
+exakt 45°, am Rand NaN. Bei 8193 × 8195 Zellen (285 483 828 Byte) betrug
+der Spitzen-RSS 157,2 MiB, bei 12289 × 12291 (629 427 252 Byte) 157,8 MiB.
+
+### Distribution und Handbuch
+
+`./gradlew publishMavenJavaPublicationToMavenLocal -Dmaven.repo.local="$repo"`
+mit isoliertem Verzeichnis. JAR mit Lizenz, Quellen, Javadoc, POM, Modul
+und `bindist` geprüft. Das ZIP war bytegleich mit `distZip`. Ein separates
+Java-21-Projekt mit `ch.so.agi:terrain-java:0.1.0-SNAPSHOT` als einziger
+direkter Abhängigkeit mit Maven kompiliert, auch offline nach dem ersten
+Bezug. Installierte CLI und in einen Pfad mit Leerzeichen entpackte CLI
+ausserhalb des Quellbaums ausgeführt. Hilfe, Neigung, COG mit Mittelwerten
+und ungültige Blockgrösse geprüft. Beide COGs stimmten bytegenau mit dem
+Maven-Verbraucher überein. Geprüft wurde das Unix-Startskript unter macOS.
+Kein externer Upload und kein Native Image.
+
+17 Java-/CLI-Dateipaare aus den Rezepten für
+[Gelände](recipes/morphometry/local-terrain.adoc) und
+[Occlusion](recipes/relief/ambient-occlusion.adoc) waren bytegleich.
+Zwei Läufe von `./gradlew docImages` ergaben identische SHA-256-Werte
+für alle 29 PNGs. [Neue Abbildung](images/relief/cog.png) visuell geprüft.
+Thoth Biblios `8412bec` baute das [Handbuch](../README.md#handbuch) aus
+dem Arbeitsbaum. Alle 29 Bilder und internen Sprungziele vorhanden, keine
+doppelten IDs. Ausgabeoptionen in Navigation und Suchindex geprüft.
