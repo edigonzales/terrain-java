@@ -1,5 +1,6 @@
 """Check the installed CLI with GDAL and NumPy. Add --relief for RVT-Py 2.2.1 or 2.2.3."""
 from argparse import ArgumentParser
+from math import lcm
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -363,7 +364,69 @@ def relief(root, with_rvt):
         print("Simple Red Relief", actual.size, "identical bytes")
 
 
+def visibility(root):
+    """Independent exact check for the two complete 0.5 m Solothurn grids."""
+    a, b = "2607610.25,1228789.75", "2607630.25,1228789.75"
+    # Represent the local Float32 heights and 1.7 m eye height as integers.
+    unit = 10 * 2**16
+    eye = 17 * (unit // 10)
+
+    def sight(x, i, j):
+        dx, dy = i - x, j - 120
+        if dx*dx + dy*dy > 40**2:
+            return -1
+        if dx == dy == 0:
+            return 1
+        # Common denominator for crossings and midpoints, independent of traversal order.
+        n, m = abs(dx) or 1, abs(dy) or 1
+        d = 2 * lcm(n, m)
+        knots = sorted(set(range(0, d+1, d//n)) | set(range(0, d+1, d//m)))
+
+        def excess(k):
+            u, r = divmod(k*dx, d)
+            v, s = divmod(k*dy, d)
+            u += x
+            v += 120
+            top = (d-r)*z[v][u] + r*z[v][u+1]
+            bottom = (d-r)*z[v+1][u] + r*z[v+1][u+1]
+            line = (d-k)*(z[120][x]+eye) + k*z[j][i]
+            return (d-s)*top + s*bottom - d*line
+
+        left = -eye*d*d
+        for p, q in zip(knots, knots[1:]):
+            right = excess(q)
+            middle = excess((p+q)//2)
+            # Fit a quadratic to three samples. Compare its vertex without division.
+            quad = 2*(left + right - 2*middle)
+            slope = right - left - quad
+            if right > 0 or (0 < slope < -2*quad and slope*slope > 4*quad*left):
+                return 0
+            left = right
+        return 1
+
+    for name in ("solothurn", "solothurn-dsm"):
+        source = Path("examples/fixtures", name + ".tif")
+        with gdal.Open(str(source)) as dem:
+            band = dem.GetRasterBand(1)
+            assert band.GetMaskBand().ReadAsArray().all()
+            scaled = band.ReadAsArray().astype(float) * unit
+            np.testing.assert_array_equal(scaled, np.rint(scaled))
+            z = scaled.astype(np.int64).tolist()
+        first, second = (np.array([[sight(x, i, j) for i in range(100, 181)]
+                                  for j in range(80, 161)]) for x in (120, 160))
+        counts = np.where(np.maximum(first, second) < 0, -1, (first == 1).astype(int) + (second == 1))
+        for site, expected in ((a, first), (b, second), (a + "," + b, counts)):
+            output = root / f"{name}-{site}.tif"
+            command, option = ("viewshed", "--xy") if site in (a, b) else ("cumulative-viewshed", "--observers")
+            run([terrain, "visibility", command, source, output, option, site, "--radius", "20",
+                 "--window", "100,80,81,81", "--tile", "16,16", "--threads", "3"], check=True)
+            with gdal.Open(str(output)) as result:
+                np.testing.assert_array_equal(result.ReadAsArray(), expected)
+            print(name, site, expected.size, "identical visibility values")
+
+
 with TemporaryDirectory() as directory:
     derivatives(Path(directory))
     differences(Path(directory))
     relief(Path(directory), args.relief)
+    visibility(Path(directory))

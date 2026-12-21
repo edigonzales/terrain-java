@@ -79,7 +79,7 @@ public record TerrainOutput(Path path, Options writer, OptionalDouble noData, in
 
     /**
      * Set the block layout and encoding.
-     * @param options lossless writer options. Aspect, normals and colour require nearest overviews.
+     * @param options lossless writer options. Aspect, normals, visibility and colour require nearest overviews.
      * @return output with the specified TIFF settings
      */
     public TerrainOutput withWriter(Options options) {

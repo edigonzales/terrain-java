@@ -61,12 +61,14 @@ final class Elevation {
     }
 
     static void checkInterrupted() throws InterruptedIOException {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Measurement interrupted");
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Terrain calculation interrupted");
     }
 
+    // A 257 by 257 Float64 band and mask, including replacement.
+    static final long BLOCK_BUDGET = 2L * 1024 * 1024;
+
     static long resultBudget() {
-        // Reserve space for a 257 by 257 Float64 band and mask, including replacement.
-        return Runtime.getRuntime().maxMemory() / 2 - 2 * 1024 * 1024;
+        return Runtime.getRuntime().maxMemory() / 2 - BLOCK_BUDGET;
     }
 
     static Elevation survey(String name, ElevationBand band, CrsCatalog catalog) {

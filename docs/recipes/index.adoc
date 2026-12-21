@@ -21,6 +21,10 @@ In <<recipes-measurement,Measurement>>, <<recipe-bend,sample a bent line>>,
 <<recipe-wedge,measure a ramp>>, <<recipe-saddle,trace a saddle>> and
 <<recipe-survey,survey the Solothurn terrain>>.
 
+In <<recipes-visibility,Visibility>>, <<recipe-ridge,look across a ridge>>,
+<<recipe-skyline,compare terrain and surface>>, <<recipe-pair,combine two viewpoints>>
+and <<recipe-reach,check curvature over 8 km>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

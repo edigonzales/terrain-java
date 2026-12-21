@@ -10,8 +10,9 @@ include::getting-started.adoc[leveloffset=+1]
 == Command reference
 
 Choose <<morphometry,Morphometry>> to measure shape, <<relief,Relief>> for
-lighting and visualisation, <<change,Change>> to compare two surveys or
-<<measurement,Measurement>> for profiles, areas, volumes and contours.
+lighting and visualisation, <<change,Change>> to compare two surveys,
+<<measurement,Measurement>> for profiles, areas, volumes and contours or
+<<visibility,Visibility>> for horizons and sight lines.
 Run `terrain --help` for all commands or `terrain relief --help` for one group.
 
 [[inputs]]
@@ -67,6 +68,8 @@ import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
 import ch.so.agi.terrain.relief.Relief.*;
+import ch.so.agi.terrain.visibility.Visibility;
+import ch.so.agi.terrain.visibility.Visibility.*;
 import java.util.List;
 ----
 
@@ -165,6 +168,52 @@ include::measurement/surface-area.adoc[leveloffset=+3]
 include::measurement/volume.adoc[leveloffset=+3]
 include::measurement/contours.adoc[leveloffset=+3]
 
+[[visibility]]
+=== Visibility
+
+Use a terrain model for bare ground or a surface model for heights that
+include objects. Add observer and target heights to the chosen surface.
+The CLI reports missing elevation units and vertical CRS on stderr.
+
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--band` |Elevation band |Zero-based input band index |0
+|`--radius` |Horizontal limit per observer (m), inclusive |Positive |Required
+|`--xy` |Single observer easting and northing (m) |One pair within the outer centres |Required except for <<cumulative-viewshed,cumulative viewshed>>
+|`--observer-height` |Eye height above the surface (m) |Nonnegative |1.7
+|`--target-height` |Target height above the surface (m) |Nonnegative, unavailable for horizon |0
+|`--earth-radius` |Enable curvature with a chosen radius R (m) |Positive |Flat geometry
+|`--refraction-coefficient` |Fraction k of curvature cancelled |0 to 1, requires R |0
+|===
+
+In Java keep the source open while using `Visibility.on(dem, radiusMetres)`.
+Pass an `ElevationBand` to select a different band. Use
+`new Observer(new Point(x, y))` or supply the eye height after the point.
+The optional `withCurvature(R)` and `withCurvature(R, k)` return new views.
+The local approximation lowers surface and target by `q s²` at horizontal
+distance s, with `q = (1 − k) / (2R)`. Flat geometry and k = 1 give q = 0.
+This approximation uses grid distances and a fixed atmosphere.
+
+Positions retain their coordinates. The surface interpolates bilinearly
+between cell centres. A ray splits at each centre row and column. Height
+along each section is at most quadratic, so the calculation checks interior
+extrema as well as endpoints. A gap at any required support makes the whole
+ray unknown, even beyond a known obstruction. Only positive interpolation
+weights require valid data. Coordinates beyond the outer centres are invalid.
+
+Reports go to stdout and take no output, window or writer options.
+For raster results, <<inputs,windows and bounds>> select target centres only.
+The observer and all intervening terrain still contribute. Both rasters use
+one Float64 band with unit `1` and <<output,nearest overviews>>. Use a final
+`Path` or a leading `TerrainOutput` when writing from Java. A custom NoData
+marker must differ from −1 and all possible counts including zero.
+
+include::visibility/horizon.adoc[leveloffset=+3]
+include::visibility/line-of-sight.adoc[leveloffset=+3]
+include::visibility/viewshed.adoc[leveloffset=+3]
+include::visibility/cumulative-viewshed.adoc[leveloffset=+3]
+
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
@@ -174,3 +223,4 @@ include::recipes/relief/ambient-occlusion.adoc[leveloffset=+1]
 include::recipes/relief/scales.adoc[leveloffset=+1]
 include::recipes/change/earthworks.adoc[leveloffset=+1]
 include::recipes/measurement/survey.adoc[leveloffset=+1]
+include::recipes/visibility/lookout.adoc[leveloffset=+1]

@@ -27,6 +27,7 @@ Explore <<recipe-scales,Light, height and scale>> for sky illumination, local do
 multi-scale relief and topographic position.
 Use <<recipes-change,Change>> to map height differences and measure cut and fill.
 Try <<recipes-measurement,Measurement>> for profiles, surface area, volume above a plane and contours.
+Use <<recipes-visibility,Visibility>> to check a sight line, find the horizon or count visible observers.
 
 Run `./gradlew docImages` from the repository root to rebuild all figures.
 The task runs the examples in a temporary directory and renders the actual

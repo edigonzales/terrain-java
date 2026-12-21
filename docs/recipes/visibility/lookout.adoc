@@ -1,0 +1,139 @@
+[[recipes-visibility]]
+== Visibility
+
+Run the Java example from the repository root. It creates three test
+rasters under `build/` and reads two local Solothurn crops. Start with
+unused file names. The excerpts use the paths and records in `Lookout.java`.
+
+[source,bash]
+----
+./gradlew installDist
+javac -cp 'build/install/terrain/lib/*' -d build/lookout examples/visibility/Lookout.java
+java -cp 'build/lookout:build/install/terrain/lib/*' Lookout
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-ridge]]
+=== Look across a ridge
+
+How tall must a target be to clear a ridge? The 21 centres are 1 m apart
+at 100 m elevation except for a 110 m crest halfway along the line.
+Put the eye at ground level. Find the <<horizon,horizon>> due east
+and test each <<line-of-sight,sight line>>.
+
+[source,java]
+----
+include::../../../examples/visibility/Lookout.java[tag=ridge,indent=0]
+----
+
+[source,bash]
+----
+$terrain visibility horizon build/ridge.tif --xy 0,0 --observer-height 0 --radius 20 --azimuths 90
+for h in 19 20 21; do
+  $terrain visibility line-of-sight build/ridge.tif --xy 0,0 --observer-height 0 \
+    --radius 20 --target 20,0 --target-height "$h"
+done
+----
+
+The horizon is 45° at 10 m. The 19 m target is blocked by 0.5 m at the
+crest. The 20 m target touches the crest and is visible, as is the 21 m target.
+
+.A 20 m horizontal profile with vertical exaggeration of one half. The green line touches the ridge.
+image::visibility/ridge.png[Elevation in metres and three rays from the ground to targets 20 m east,width=100%]
+
+[[recipe-skyline]]
+=== Compare terrain and surface in Solothurn
+
+How does the choice of model affect the <<horizon,horizon>> and
+<<viewshed,viewshed>> at A? Use the supplied 0.5 m crops of swissALTI3D
+2025 and swissSURFACE3D Raster 2023 (©swisstopo). Set the same 20 m
+radius, default 1.7 m eye and ground targets on each model. The surface
+can include buildings and vegetation. The acquisition years also differ.
+
+[source,java]
+----
+include::../../../examples/visibility/Lookout.java[tag=site,indent=0]
+----
+
+[source,bash]
+----
+a=2607610.25,1228789.75
+angles=$(seq 0 359 | paste -sd, -)
+for name in solothurn solothurn-dsm; do
+  dem=examples/fixtures/$name.tif
+  $terrain visibility horizon "$dem" --xy "$a" --radius 20 --azimuths "$angles"
+  $terrain visibility viewshed "$dem" "build/$name-view.tif" --xy "$a" --radius 20 --window 100,80,81,81
+done
+----
+
+Due east the terrain horizon is −7.426° at 9 m. On the surface model
+it is 66.605° at 3.5 m. Of the 4,075 targets in range inside the same
+window, 2,873 are visible on the terrain and 1,994 on the surface.
+
+.Horizon angles in degrees at 1° intervals and two north-up maps with the same classes. ©swisstopo.
+image::visibility/solothurn.png[Signed terrain and surface horizons with both visibility maps at A,width=100%]
+
+[[recipe-pair]]
+=== Combine two viewpoints
+
+Which targets can both observers see? Use the 81 × 81 grid with 1 m cells.
+A 6 m wall follows x = 40 from y = 0 to 55 m. A sample is missing at
+(30, 46). Compare the two <<viewshed,individual maps>> with the
+<<cumulative-viewshed,combined count>>.
+
+[source,java]
+----
+include::../../../examples/visibility/Lookout.java[tag=pair,indent=0]
+----
+
+[source,bash]
+----
+dem=build/sight-wall.tif
+$terrain visibility viewshed "$dem" build/a.tif --xy 20,40 --radius 35
+$terrain visibility viewshed "$dem" build/b.tif --xy 60,40 --radius 35
+$terrain visibility cumulative-viewshed "$dem" build/both.tif --observers 20,40,60,40 --radius 35
+----
+
+Both observers see the crest at (40, 40). The lower left corner is
+outside both radii. Even one unknown ray in range makes the count
+unknown. Beyond the radius of A, B alone can determine the count.
+
+.The gap affects a wedge beyond the missing sample. Grey cells are out of range.
+image::visibility/pair.png[Single and combined visibility on a one metre grid with a wall and a gap,width=100%]
+
+[[recipe-reach]]
+=== Check curvature over 8 km
+
+Test the <<line-of-sight,sight line>> between two 1 m poles on a level
+surface. At each kilometre, <<cumulative-viewshed,count>> how many poles
+can see a target at the same height. Use a 6,400,000 m Earth radius
+to make the midpoint calculation easy to check.
+
+[source,java]
+----
+include::../../../examples/visibility/Lookout.java[tag=reach,indent=0]
+----
+
+[source,bash]
+----
+dem=build/flat-8km.tif
+check_reach() {
+  name=$1
+  shift
+  $terrain visibility line-of-sight "$dem" --xy 0,0 --target 8000,0 \
+    --radius 8000 --observer-height 1 --target-height 1 "$@"
+  $terrain visibility cumulative-viewshed "$dem" "build/$name-count.tif" \
+    --observers 0,0,8000,0 --radius 8000 --observer-height 1 --target-height 1 "$@"
+}
+check_reach flat
+check_reach curved --earth-radius 6400000
+check_reach air --earth-radius 6400000 --refraction-coefficient 0.25
+----
+
+Flat geometry gives two visible observers everywhere. Curvature raises the
+midpoint relative to the chord by 1.25 m. The endpoints lose sight of
+each other and each counts only itself. With k = 0.25 the rise drops to
+0.9375 m and all nine counts return to two.
+
+.Positive excess blocks the connection. Each strip shows counts from west to east at 1 km intervals.
+image::visibility/reach.png[Height relative to the sight line in metres and counts under three curvature settings,width=100%]

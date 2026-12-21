@@ -991,3 +991,176 @@ vier Rezepte erscheinen unter je einem eigenen Gruppenanker.
 Zwei bebilderte Beispiele je Verfahren. Alle 36 PNGs sind über
 wiederholte Läufe und im gerenderten Handbuch bytegleich.
 Die fünf neuen Abbildungen wurden zusätzlich visuell geprüft.
+
+## T4 – Sichtbarkeit
+
+[Umfang und Parameter](roadmap.md#t4--sichtbarkeit), 21. Dezember 2026,
+Basis `461e888`. Auf macOS ARM64 mit Gradle 9.9.3, Temurin 25.0.5 und
+Release 21 geprüft. Installierte CLI und [Lookout.java](../examples/visibility/Lookout.java)
+mit Temurin 21.0.10 ausgeführt. Keine neue Laufzeitabhängigkeit.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+```
+
+211 JUnit-Tests erfolgreich, keine übersprungen. Die vier Verfahren
+verwenden dieselbe bilineare Oberfläche wie das Profil. Der Durchlauf
+prüft auch Extremwerte zwischen Zentren. Bei Verbindungen von Zentrum
+zu Zentrum bleiben die Nenner der Schnittpunkte bis zur Subtraktion
+erhalten. Das verhindert künstliche Hindernisse auf der geneigten
+Testebene. Die Klassifikation verwendet keine Höhentoleranz.
+
+Geprüft sind unter anderem Grat, Tangente, Sattel, schräge Eckdurchgänge,
+rechteckige Zellen, echter Rand, Lücken hinter Hindernissen, Krümmung,
+variierende Augenhöhen und Standortreihenfolge. Band 1 mit Scale und
+Offset, Maske, NoData, beide Pixelkonventionen, Bounds und Fenster,
+16er-, 64er- und 256er-Blöcke, TIFF, direkte und temporär erzeugte COGs,
+Teilbilder und Start-ID. Die Kontrolle liest die Ausgaben erneut.
+Ungültige Aufrufe der installierten CLI liefern Exit-Code 1 und leeres
+stdout. Eine vorhandene Datei blieb bytegleich. Bei geänderter HTTP-Quelle
+blieben Berichte leer und es entstand kein Viewshed. Ein Interrupt
+bricht die Berechnung ab.
+
+### Realdaten und Gegenrechnung
+
+Die beiden [lokalen Eingaben](../examples/fixtures/README.md) von
+©swisstopo, Standorte, Prüffenster, SHA-256 und Klassenhäufigkeiten
+stehen in der [Roadmap](roadmap.md#t4--sichtbarkeit).
+[`verify.py`](../src/test/reference/verify.py) bildet für jeden Strahl
+alle Schnittpunkte und Mittelpunkte auf einem gemeinsamen Nenner.
+Die Höhen dieser beiden Float32-Ausschnitte und die Augenhöhe sind
+in Einheiten von 1/655360 m exakt darstellbar. Das Skript prüft das
+vorher und vergleicht die quadratischen Maxima ganzzahlig.
+Alle sechs Raster mit je 6561 Werten stimmen zellweise überein.
+GDAL 3.13.3 mit NumPy 2.5.3 sowie der getrennte Lauf mit GDAL 3.12.3
+und RVT-Py 2.2.3 bestanden auch die bisherigen Referenzprüfungen.
+
+Am Ziel 5 m östlich von A ist die Sicht auf dem DTM frei und auf dem
+DOM verdeckt. Alle acht Hauptachsen-Horizonte stimmen mit der separaten
+Rechnung über die 40 Stützen je Richtung überein. Grösste Winkeldifferenz
+unter 7 × 10⁻¹⁴ Grad bei 90° im DTM, alle Distanzen exakt. Die westliche
+DOM-Distanz im Plan war falsch übertragen. Das Maximum liegt 12 m westlich.
+
+### Vergleich mit GRASS GIS 8.6.0
+
+Temporäres Projekt EPSG 2056, Bessel, Meter, Standort A im Zellzentrum.
+Je Eingabe `r.in.gdal -o`, `g.region raster=dem`, dann `r.viewshed`
+gemäss Roadmap und Export mit `r.out.gdal`. Die volle Region bleibt
+während der Berechnung erhalten. Nur Ziele innerhalb der Reichweite
+gehen in den Vergleich ein. Alle dort benötigten Höhen sind gültig.
+
+- Grat auf 41 × 41 Zellen à 1 m, Nullfläche mit 10 m in Spalte 30.
+  Auge 1,7 m, Ziel 0 m, Radius 20 m, wie bei den beiden Solothurner
+  Rastern mit 290 × 242 Zellen à 0,5 m. Dort das Ergebnis auf das
+  81 × 81 Fenster beschränkt.
+- Ebene auf 321 × 321 Zellen à 50 m, Auge und Ziel je 1 m, Radius
+  8000 m. Für `-bc` und `-bcr` R = 6377397,155 m, bei `-bcr` k = 0,13.
+
+Spaltenpaare geben zuerst Terrain, dann GRASS an. 0 bedeutet verdeckt,
+1 sichtbar. Die Achsen durch den Beobachter stimmen überall überein.
+
+| Fall | 0/0 | 0/1 | 1/0 | 1/1 |
+|---|---:|---:|---:|---:|
+| Grat −b | 230 | 0 | 0 | 1027 |
+| Ebene −b | 0 | 0 | 0 | 80381 |
+| Ebene −bc | 16280 | 24 | 0 | 64077 |
+| Ebene −bcr | 6664 | 16 | 0 | 73701 |
+| DTM −b | 1186 | 16 | 0 | 2873 |
+| DOM −b | 2045 | 36 | 4 | 1990 |
+
+Auf der Ebene betreffen die Unterschiede alle Vorzeichen und
+Achsentausch der Offsets (23,141), (33,139), (57,131) bzw. mit
+Refraktion (7,153), (43,147) ab (160,160). Der maximale Überstand
+`(1−k) D²/(8R) − 1` beträgt dort 0,114129 bzw. 0,038667 mm.
+Die kontinuierliche Rechnung klassiert alle als verdeckt.
+
+Abweichende Solothurner Ziele in Quellspalte/Zeile ab 0.
+
+- DTM 0/1 — 109/82, 107/83, 108/84, 131/98, 131/104, 141/130,
+  103/131, 103/133, 104/136, 101/137, 102/138, 106/143, 138/144,
+  145/145, 137/148, 144/148.
+- DOM 0/1 — 117/83, 102/85, 100/86, 119/86, 122/87, 125/101,
+  126/101, 129/101, 125/102, 130/102, 132/103, 129/104, 132/104,
+  126/105, 127/106, 136/109, 133/116, 137/118, 135/119, 136/119,
+  126/123, 131/124, 131/127, 129/128, 130/128, 100/129, 101/129,
+  103/131, 128/135, 104/136, 103/142, 107/146, 108/147, 107/149,
+  131/153, 118/155.
+- DOM 1/0 — 139/103, 135/107, 124/132, 127/142.
+
+Zusätzliche Bruchrechnung für diese 56 Strahlen. Bei 109/82 im DTM
+ragt das Gelände nach 19,6738 m um 0,993 mm über die Gerade, bei 117/83
+im DOM nach 18,4746 m um 16,43 mm. Der kleinste positive Überstand
+beträgt 1,023 µm, der grösste 4,4753 m. Bei den vier umgekehrten Fällen
+sind alle inneren Maxima und Abschnittsgrenzen unter der Sichtlinie.
+Bei 139/103 liegt der höchste dieser Kandidaten 88,2 mm darunter.
+Die Bruchrechnung bestätigt alle Java-Entscheidungen für das vereinbarte
+Modell. Die genaue interne Ursache jeder Abweichung in GRASS bleibt offen.
+
+### Speicher und Laufzeit
+
+Apple M5, Java 21, `-Xmx128m`, lokale Float64-Quelle 4352 × 4096 mit
+1 m Schritt, DEFLATE, 256er-Blöcke. Westlich von Spalte 2200 Höhe 0,
+östlich ab 2200 Höhe `5 sin(0,12 x) + 12 cos(0,08 y)` mit Spalte x und
+Zeile y. Standorte (1024,2048) oder (3072,2048), zweiter Standort
+32 Zellen östlich. Ausgabe über die umschliessenden Quadrate als ein
+unkomprimierter BigTIFF-Block mit 1024er-Kantenlänge. Alle Ergebnisse
+stimmen beim erneuten Lesen mit der seriellen Speicherrechnung überein.
+
+Je Standort und Lauf ein gemeinsames Lesefenster, auch bei vier
+Arbeitern. Je Radius ergeben sich folgende Zahlen, bei zwei Standorten
+jeweils das Doppelte. Für beide von null verschiedenen Indexdifferenzen
+ist die Abschnittszahl die Summe der Beträge abzüglich ihres ggT.
+Auf den Achsen zählt jeder Schritt.
+
+| Radius (Zellen) | Gelesene Werte | Ziele im Kreis | Abschnitte |
+|---:|---:|---:|---:|
+| 64 | 16641 | 12853 | 665580 |
+| 128 | 66049 | 51433 | 5434676 |
+| 256 | 263169 | 205861 | 44036268 |
+
+Ein Warmlauf, dann Median aus drei Läufen in einer temporär
+instrumentierten Kopie. Zeiten in ms für Berechnung einschliesslich
+Lesen / restliche Dateiausgabe einschliesslich Poolaufbau und Abschluss.
+Durchsatz in tausend Zielen pro Sekunde für einen / vier Arbeiter.
+Bei kurzen Läufen war die Streuung gross, etwa 5,36 bis 80,11 ms
+bei 64 m auf der Ebene mit einem Standort und vier Arbeitern.
+
+| Radius | Oberfläche | Standorte | 1 Arbeiter | 4 Arbeiter | Durchsatz |
+|---:|---|---:|---:|---:|---:|
+| 64 | eben | 1 | 26,19 / 2,17 | 5,85 / 2,76 | 490,8 / 2197,1 |
+| 64 | eben | 2 | 28,36 / 2,28 | 9,26 / 2,18 | 906,4 / 2776,0 |
+| 64 | bewegt | 1 | 21,70 / 1,75 | 11,51 / 1,77 | 592,3 / 1116,7 |
+| 64 | bewegt | 2 | 42,78 / 2,44 | 22,94 / 2,02 | 600,9 / 1120,6 |
+| 128 | eben | 1 | 104,66 / 2,20 | 30,39 / 2,30 | 491,4 / 1692,4 |
+| 128 | eben | 2 | 194,09 / 1,99 | 60,90 / 4,44 | 530,0 / 1689,1 |
+| 128 | bewegt | 1 | 116,57 / 2,05 | 38,64 / 1,91 | 441,2 / 1331,1 |
+| 128 | bewegt | 2 | 216,47 / 4,50 | 77,06 / 2,18 | 475,2 / 1334,9 |
+| 256 | eben | 1 | 780,02 / 2,33 | 251,32 / 2,41 | 263,9 / 819,1 |
+| 256 | eben | 2 | 1560,62 / 2,18 | 638,23 / 2,40 | 263,8 / 645,1 |
+| 256 | bewegt | 1 | 837,87 / 2,19 | 276,40 / 2,50 | 245,7 / 744,8 |
+| 256 | bewegt | 2 | 1677,94 / 2,12 | 554,65 / 2,58 | 245,4 / 742,3 |
+
+Spitzen-RSS 230817792 Byte gemäss `/usr/bin/time -l` für den gesamten
+Prozess. Eine Ausgabe aller 17825792 Zellen im Speicher wird unter
+dieser Heapgrenze vor der Allokation abgelehnt.
+
+Separater Lauf mit Lesezählern vom Nordwest- zum Südostzentrum,
+5974,97 m, Radius 6500 m. Das umschliessende Rechteck überschreitet
+das Budget. Die Sichtlinie benötigt 34 Fenster mit 2244383 Werten
+und 120,57 ms. Für die vier Südostziele als 2 × 2 Datei misst ein
+Arbeiter 130 Fenster mit 8582777 Werten in 466,41 ms. Mit vier
+angeforderten und zwei aktiven Arbeitern sind es 132 Fenster mit
+8714362 Werten in 240,75 ms. Alle vier Ziele sind verdeckt. Solche
+langen Strahlen verursachen wiederholte Lesezugriffe. Für grosse
+Radien bleibt die direkt geprüfte Sichtlinie rechenintensiv.
+
+### Handbuch
+
+Alle vier [Rezepte](recipes/visibility/lookout.adoc) mit Java und
+installierter CLI ausgeführt, Berichte und Raster nachgeprüft. Je zwei
+bebilderte Beispiele pro Verfahren. Zwei Läufe von `./gradlew docImages`
+liefern 40 bytegleiche PNGs. Die vier neuen Bilder wurden visuell geprüft.
+Thoth Biblios Build 55 aus dem Arbeitsbaum liefert dieselben 40 Dateien.
+Alle 411 internen Verweise einschliesslich Navigation sind auflösbar.

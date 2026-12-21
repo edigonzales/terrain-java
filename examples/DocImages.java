@@ -102,6 +102,7 @@ public final class DocImages {
             change(dir, "delta", Earthworks.fourCells(dir));
             change(dir, "earthworks", Earthworks.solothurn(dir));
             SurveyImages.run(dir);
+            VisibilityImages.run(dir);
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);

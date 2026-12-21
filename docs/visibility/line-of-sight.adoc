@@ -1,0 +1,45 @@
+[[line-of-sight]]
+= line-of-sight
+
+Check the straight connection between one eye and one target.
+
+.CLI syntax
+[source,text]
+----
+terrain visibility line-of-sight <file-or-url> --xy x,y --target x,y --radius <metres> [options]
+----
+
+Supply one target easting and northing in source metres within the
+outer centres. See <<visibility,common settings>> for both heights.
+
+.Java API
+[source,java]
+----
+var a = new Observer(new Point(2607610.25, 1228789.75));
+var target = new Point(2607615.25, 1228789.75);
+var view = Visibility.on(dem, 20);
+Sight ground = view.lineOfSight(a, target);
+Sight raised = view.lineOfSight(a, target, 2);
+----
+
+.Algorithm and output
+For total distance D, subtract the line between the uncorrected endpoint
+heights from the terrain at distance s and add `q s (D − s)`. Check the ends
+of each section and the vertex of a concave quadratic inside it. Only a
+strictly positive excess blocks the line. Tangency is visible.
+
+The report gives `state` followed by `distanceMetres`, one per line with
+an equals sign. Horizontal distance is retained for every result.
+Apply these checks in order.
+
+[cols="2,2,1,4",options="header"]
+|===
+|Java State |CLI |Map |Condition
+|`OUT_OF_RANGE` |out-of-range |−1 |D exceeds the radius
+|`UNKNOWN` |unknown |NaN |A required height is missing
+|`BLOCKED` |blocked |0 |Terrain rises above the line
+|`VISIBLE` |visible |1 |All other cases, including coincident valid positions
+|===
+
+.Examples
+<<recipe-ridge,Test three heights>> · <<recipe-reach,Check curvature>>

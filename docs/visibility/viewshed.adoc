@@ -1,0 +1,32 @@
+[[viewshed]]
+= viewshed
+
+Map visibility from one observer to each output cell centre.
+
+.CLI syntax
+[source,text]
+----
+terrain visibility viewshed <file-or-url> <output> --xy x,y --radius <metres> [options]
+----
+
+.Java API
+[source,java]
+----
+var a = new Observer(new Point(2607610.25, 1228789.75));
+var view = Visibility.on(dem, 20);
+var classes = view.viewshed(a, window);
+view.writeViewshed(a, window, output);
+----
+
+.Algorithm and output
+The `visibility` band uses the <<line-of-sight,sight line classes>>.
+Each reachable target uses its own ray, including terrain outside output
+tiles. The optional target height applies to every centre. In Java, supply
+it just after the window. See <<visibility,shared options>>.
+
+The work grows with the total number of grid sections crossed.
+Doubling a fully covered radius can cost about eight times as much.
+Use a smaller target window to investigate a particular site.
+
+.Examples
+<<recipe-skyline,Compare models>> · <<recipe-pair,Compare viewpoints>>

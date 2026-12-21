@@ -1,9 +1,9 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1 und T3.2 sind auf der JVM unter macOS ARM64
+**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2 und T4 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
 umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren,
-Höhendifferenz, Volumenbilanz und vier Vermessungsverfahren.
+Höhendifferenz, Volumenbilanz sowie je vier Verfahren für Vermessung und Sichtbarkeit.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -46,7 +46,7 @@ für zusätzliche Klassen oder Module.
 | [T2.5](#t25--raster-integration-grosse-daten-und-distribution) | Grosse Daten, parallele Berechnung, COG und Migrationsabnahme | T0–T2.4 |
 | [T3.1](#t31--geländeveränderung-abtrag-und-auftrag) | DEM of Difference, Abtrag und Auftrag | T0 |
 | [T3.2](#t32--vermessung) | Profile, Flächen, Volumen und Höhenlinien | T1, T3.1 |
-| [T4](#t4--sichtbarkeit) | Horizontprofil, Sichtlinie und Viewshed | T2.2, T2.3 |
+| [T4](#t4--sichtbarkeit) | Horizontprofil, Sichtlinie, einfache und kumulative Sichtbarkeit | T2.2, T2.3, T2.5, T3.2 |
 | [T5.1](#t51--senken-und-abfluss) | Senken, Abflussrichtung und D8-Akkumulation | T0 |
 | [T5.2](#t52--einzugsgebiete-und-gewässernetz) | Einzugsgebiete, Gewässernetz und Nässeindex | T1, T5.1 |
 | [T6.1](#t61--geomorphons-und-geländemassstäbe) | Geomorphons und Mehrskalenanalyse | T1, T2.2 |
@@ -122,7 +122,7 @@ Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T4 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T5.1 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -974,7 +974,7 @@ Vier Messgrössen beschreiben den
 Horizont einer Zelle. Zwei feste Rezepte machen feines Relief sichtbar.
 Alle sechs Verfahren liegen unter `Relief` und `terrain relief`. Für eigene
 Kombinationen bleiben Neigung, Schummerung, SLRM und die vier Messgrössen
-einzeln abrufbar. Ambient Occlusion ist Teil von T2.3, das Horizontprofil folgt in T4.
+einzeln abrufbar. Ambient Occlusion ist Teil von T2.3, das Horizontprofil gehört zu T4.
 
 ### 1. Bestand und fachliche Entscheidungen
 
@@ -3176,26 +3176,490 @@ gehören nicht zu den vier Abnahmefällen dieser Etappe.
 
 ## T4 – Sichtbarkeit
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**[Umgesetzt und geprüft](implementation-log.md#t4--sichtbarkeit).**
+Vier Verfahren in [`Visibility`](../src/main/java/ch/so/agi/terrain/visibility/Visibility.java)
+beantworten vier Fragen.
+
+| Verfahren | Frage | Ergebnis |
 |---|---|---|
-| Horizont und Sichtbarkeit | Beobachterposition, Höhe über DEM in m, Reichweite in m | Beobachter angeben, Höhe ≥ 0, Reichweite > 0. Beim Horizont Azimute angeben. |
-| Sichtlinie und Viewshed | Zielhöhe über DEM in m, Erdkrümmung und Refraktionskoeffizient | Zielhöhe 0 m, ebene Geometrie als Standard. Refraktion nur mit Erdkrümmung. |
+| `horizon` | Wie hoch erscheint das Gelände in jeder gewünschten Richtung und wie weit ist der bestimmende Punkt entfernt? | Liste bzw. CSV |
+| `line-of-sight` | Ist das Ziel von diesem Standort aus sichtbar? | Zustand und horizontale Entfernung |
+| `viewshed` | Welche Zellzentren sind von einem Standort aus sichtbar? | Raster mit Sichtbarkeitsklassen |
+| `cumulative-viewshed` | Von wie vielen Standorten ist jedes Zellzentrum sichtbar? | Raster mit der Anzahl |
 
-1. Ein Horizontprofil je Beobachter mit Azimut, Höhenwinkel und Reichweite
-   liefern. Für die Sichtlinie Beobachter- und Zielhöhe über dem Raster,
-   Abtastung, tangierende Treffer und NoData definieren.
-2. `visibility viewshed` berechnet die sichtbaren Zellen. Unterscheide
-   sichtbar, verdeckt, unbekannt und ausserhalb der Reichweite. Die
-   Horizontnäherung aus T2.3 nur bei belegter Genauigkeit übernehmen.
-3. Kumulative Sichtbarkeit als Anzahl sichtbarer Beobachter berechnen.
-   Minimale sichtbare Zielhöhe und visuelle Exposition sind Erweiterungen
-   für konkrete Planungsfälle.
+Alle vier verwenden dieselbe Geländeoberfläche und dieselbe Geometrie.
+Die Einzelabfrage muss für jedes Zellzentrum die Klasse des Viewsheds
+reproduzieren. Die kumulative Rechnung muss sich aus den Einzelrastern
+erklären lassen. Minimale sichtbare Zielhöhe und visuelle Exposition
+bleiben Erweiterungen für konkrete Planungsfälle. Sonnenstand und
+Schattenmasken gehören zu [T7](#t7--schatten-und-solarenergie).
 
-**Abnahme.** Ein 10 m höheres Hindernis in 10 m horizontaler Distanz
-ergibt 45° Höhenwinkel. Prüfe die Sicht diesseits und jenseits eines
-Kamms, einen Beobachter ausserhalb der Ausgabekachel und ein unbekanntes
-Zwischenstück. Vergleiche mit GRASS GIS bei gleicher Geometrie und
-gleichen Annahmen zu Erdkrümmung und Refraktion.
+### 1. Bestand und Entscheidung für das Geländemodell
+
+- [`Elevation.survey`](../src/main/java/ch/so/agi/terrain/internal/Elevation.java)
+  wie in T3.2 einsetzen. Projektion, metrische Einheiten, Bandrolle und
+  eindeutige Z-Abbildung prüfen. Maske und NoData gelten vor Scale und
+  Offset. Höhen über der lokalen Oberfläche benötigen keinen zweiten
+  Höhenbezug. In der CLI fehlende Einheit und fehlenden Höhenbezug
+  offenlegen. Ein DOM enthält bereits Gebäude und Vegetation.
+- [`Horizon`](../src/main/java/ch/so/agi/terrain/internal/Horizon.java)
+  rundet für Reliefverfahren Richtungsproben auf Zellzentren.
+  [`Columns.horizon`](../src/main/java/ch/so/agi/terrain/internal/Columns.java)
+  verwendet die Eintrittsdistanz in eine Säule und begrenzt negative
+  Steigungen auf null. Ein 10 m höherer Messpunkt in 10 m Abstand
+  auf einem 1-m-Gitter ergibt 45°. Seine Säule beginnt schon bei 9,5 m.
+  Beide Modelle bleiben für ihre bisherigen Produkte unverändert.
+  Aus T2.3 die Idee des schrittweisen Gitterdurchlaufs übernehmen.
+  Keine Sichtentscheidung durch den nächstgelegenen Azimutsektor.
+- Die bilineare Oberfläche zwischen Zentren entspricht der Vorgabe von
+  [`Profile`](../src/main/java/ch/so/agi/terrain/internal/Profile.java).
+  Die Wahl der Stützen und deren Gültigkeit gemeinsam nutzen, soweit
+  die konkrete Implementierung identisch ist. Ein gleichmässig
+  abgetastetes Profil kann einen schmalen Grat zwischen zwei Stationen
+  verfehlen. T4 prüft deshalb jeden durchlaufenen Abschnitt einschliesslich
+  möglicher Extremwerte im Innern. Es gibt keinen Schrittweitenparameter.
+  Das Dreiecksnetz von T3.2 bleibt auf Fläche, Volumen und Höhenlinien
+  beschränkt.
+- [`Calculation`](../src/main/java/ch/so/agi/terrain/internal/Calculation.java),
+  [`TerrainWriter`](../src/main/java/ch/so/agi/terrain/internal/TerrainWriter.java)
+  und [`TerrainOutput`](../src/main/java/ch/so/agi/terrain/TerrainOutput.java)
+  für beide Rasterausgaben verwenden. Der Beobachter bleibt in
+  Quellkoordinaten fest, auch ausserhalb der Ausgabekachel. Eine
+  zellzentrierte `Operation` mit symmetrischem Radiuspuffer würde oft
+  grosse unbenutzte Teile der Quelle einlesen.
+
+### 2. Bedienung und Parameter
+
+Aufrufe für den lokalen Solothurner Ausschnitt und ein Mehrbandraster.
+
+```sh
+dem=examples/fixtures/solothurn.tif
+a=2607610.25,1228789.75
+b=2607630.25,1228789.75
+terrain visibility horizon "$dem" --xy "$a" --radius 20 --azimuths 0,90,180,270
+terrain visibility line-of-sight "$dem" --xy "$a" --target 2607615.25,1228789.75 --radius 20
+terrain visibility viewshed "$dem" visible.tif --xy "$a" --radius 20 --window 100,80,81,81
+terrain visibility cumulative-viewshed "$dem" count.tif --observers "$a,$b" --radius 20 --window 100,80,81,81
+```
+
+```sh
+terrain visibility viewshed stack.tif mast.tif --band 1 --xy "$a" --observer-height 12 \
+  --target-height 2 --radius 8000 --earth-radius 6378137 --refraction-coefficient 0.13 \
+  --bounds 2607600,1228769.5,2607640.5,1228810 --threads 2
+terrain visibility cumulative-viewshed "$dem" towers.tif --observers "$a,$b" \
+  --observer-height 12,8 --target-height 2 --radius 20
+```
+
+Wie bei `Change.between` hält ein kleines unveränderliches Objekt die
+geprüfte Quelle und die gemeinsamen Einstellungen. Der Aufrufer hält
+die Quelle bis zur letzten Berechnung offen und unverändert.
+`Point` ist [`Measurement.Point`](../src/main/java/ch/so/agi/terrain/measurement/Measurement.java),
+`ElevationBand` kommt aus `Morphometry`. Neue Ergebnistypen und
+`Observer` in `Visibility` verschachteln.
+
+```java
+var a = new Observer(new Point(2607610.25, 1228789.75));
+var b = new Observer(new Point(2607630.25, 1228789.75));
+var target = new Point(2607615.25, 1228789.75);
+var window = new Window(100, 80, 81, 81);
+var view = Visibility.on(dem, 20);
+
+List<HorizonPoint> skyline = view.horizon(a, List.of(0.0, 90.0, 180.0, 270.0));
+Sight sight = view.lineOfSight(a, target);
+RasterSamples visible = view.viewshed(a, window);
+RasterSamples count = view.cumulativeViewshed(List.of(a, b), window);
+view.writeViewshed(a, window, Path.of("visible.tif"));
+view.writeCumulativeViewshed(List.of(a, b), window, Path.of("count.tif"));
+```
+
+```java
+var mast = new Observer(a.position(), 12);
+var curved = Visibility.on(new ElevationBand(stack, 1), 8000).withCurvature(6378137, 0.13);
+var elevated = curved.lineOfSight(mast, target, 2);
+var output = TerrainOutput.file(Path.of("mast.tif")).withThreads(2);
+curved.writeViewshed(output, mast, window, 2);
+view.writeCumulativeViewshed(List.of(mast, new Observer(b.position(), 8)),
+        new Window(0, 0, 290, 242), 2, Path.of("towers.tif"));
+```
+
+| Verfahren | Java | CLI | Bedeutung, Gültigkeit und Vorgabe |
+|---|---|---|---|
+| Alle | `Visibility.on(RasterSource, radiusMetres)` oder `on(ElevationBand, radiusMetres)` | `<file-or-url>`, `--band` | Eine lokale oder HTTP(S)-Quelle in Basisauflösung. Höhenband ab 0, Standard 0. |
+| Alle | `double radiusMetres` | `--radius` | Pflicht, endlich und > 0 m. Horizontaler Suchradius um jeden Standort, Rand eingeschlossen. |
+| Einzelstandort | `Observer(Point position)` | `--xy x,y` | Pflicht. Endliche Ost- und Nordkoordinate in m, innerhalb der äussersten Zellzentren. Kein Einrasten. |
+| Kumulativ | `List<Observer>` | `--observers x1,y1,x2,y2,...` | Mindestens ein XY-Paar wie bei `--xy`. Eindeutige Positionen, auch bei abweichender Höhe. Kein zusätzliches `--xy`. |
+| Alle | `Observer(Point position, double heightMetres)` | `--observer-height` | Endliche Augenhöhe ≥ 0 m über dem DEM, Standard 1,7 m wie bei lokaler Dominanz. Kumulativ ein Wert für alle oder je ein Wert pro Standort in Eingabereihenfolge, durch Kommas getrennt. |
+| Sichtlinie | `Point target` | `--target x,y` | Pflicht. Zielposition in m mit denselben Lagegrenzen wie der Standort. |
+| Sichtlinie und beide Raster | `double targetHeightMetres` | `--target-height` | Endlich und ≥ 0 m über der Zieloberfläche, Standard 0. Für alle Zellen und Beobachter gleich. |
+| Horizont | `List<Double> azimuths` | `--azimuths a,b,...` | Pflicht, mindestens ein endlicher, eindeutiger Winkel in [0°, 360°), im Uhrzeigersinn ab Gitternord. Reihenfolge erhalten. |
+| Alle | `withCurvature(double earthRadiusMetres)` | `--earth-radius` | Ohne Angabe ebene Rechnung. Ein endlicher positiver Radius in m aktiviert die Krümmungskorrektur. Keine automatische Ellipsoidwahl. |
+| Alle | `withCurvature(double earthRadiusMetres, double refractionCoefficient)` | `--refraction-coefficient` | Dimensionslos, endlich in [0, 1], Standard 0. Nur mit Erdradius erlaubt. 1 kompensiert die Krümmung vollständig. |
+| Beide Raster | `RasterGrid.Window` | `--window` oder `--bounds` | Java verlangt das Zielfenster, CLI standardmässig ganze Quelle. Höchstens eine Auswahl, BBOX wie bei `raster clip`. |
+| Beide Raster | `Path` oder `TerrainOutput` | `<output>` und [Schreiboptionen](output.adoc) | Neues lokales Ziel erforderlich. Standards wie T2.5. Für beide Raster nur `--overview nearest`. |
+
+Die kurzen Java-Methoden delegieren mit den genannten Vorgaben.
+Bei beiden Rasterverfahren die Zielhöhe nach dem Fenster ergänzen.
+Die einfache Schreibform hat den Pfad zuletzt, die konfigurierbare
+Form `TerrainOutput` zuerst. Die CLI ruft bei fehlenden Angaben die
+kurzen Überladungen auf. `withCurvature` gibt eine neue Sicht auf
+dieselbe Quelle zurück. Im [CRS-Katalog](https://github.com/edigonzales/crs-java/blob/df66bd8cbdd48e504a1a6c6a5541cd9f51c4a1c7/src/main/java/ch/so/agi/crs/CrsCatalog.java#L47)
+ist keine grosse Halbachse Teil von `Definition`. Der explizite
+Erdradius vermeidet eine versteckte Festlegung für alle Projektionen.
+
+Bei [`RasterCli`](https://github.com/edigonzales/raster-java/blob/ba8ecb92335bad54bd3f3643e2f097885fd9e738/src/main/java/ch/so/agi/raster/RasterCli.java)
+und in der lokalen Hilfe sind `--xy`, `--band`, `--window` und
+`--bounds` geprüft. `--azimuths`, `--radius` und `--observer-height`
+folgen den vorhandenen Terrain-Befehlen. [`TerrainCli`](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+muss die beiden Berichte mit einer und die Rasterbefehle mit zwei
+Pfadpositionen erkennen. Die bestehende Optionstabelle enthält bereits
+zehn Einträge. Beim Erweitern `Map.ofEntries` verwenden. Keine zweite
+Kommandozeilenbibliothek. Gruppen- und Befehlshilfe, doppelte Optionen,
+fehlende Werte und ungeeignete Kombinationen prüfen. Keine Überhöhung,
+Randfortsetzung, Sektornäherung oder Glättung.
+
+### 3. Gemeinsame Sichtgeometrie
+
+**Koordinaten.** Mit `RasterGrid` von Weltkoordinaten in lokale
+Zellkoordinaten wechseln. Positive Nordrichtung bedeutet abnehmende
+Rasterzeile. `dx = stepX`, `dy = −stepY` getrennt verwenden. Horizontale
+Abstände in Metern mit `hypot` berechnen. Rasterziele liegen immer auf
+dem Originalzentrum. Bei freier Lage nur Stützen mit positivem bilinearem
+Gewicht verlangen. Auf einer Verbindung zweier Zentren genügen deren
+beide Werte, am Zentrum nur einer. Keine Extrapolation bis zum Pixelrand.
+
+**Durchlauf.** Vom Beobachter bis zum Ziel bzw. Radius entlang einer
+Geraden laufen. Für den Horizont ist der Richtungsvektor in Ost/Nord
+`(sin α, cos α)`. Die vier Hauptachsen exakt setzen. Die Strecke an allen
+durchquerten Zeilen und Spalten des *Zentrenrasters* teilen. Beim
+Eckdurchgang beide Achsen zugleich fortschalten, Berührungen ohne
+Abschnittslänge auslassen. Achsenparallele Strahlen dürfen keine
+seitlichen Stützen mit Gewicht null voraussetzen. Nächsten Schnitt
+aus der ursprünglichen Strecke und dem ganzzahligen Gitterindex bilden.
+Bei Zentrum-zu-Zentrum-Verbindungen die Reihenfolge der Schnittparameter
+über ganzzahlige Kreuzprodukte vergleichen. Bei freier Lage Rundungsfälle
+am Eckdurchgang mit Tests knapp beidseits absichern.
+
+**Höhe.** Die vier Eckhöhen eines Rechtecks liefern für lokale
+Bruchteile u nach Osten und v nach Süden die bilineare Höhe
+
+```text
+z = (1−u)(1−v) NW + u(1−v) NE + (1−u)v SW + uv SE
+```
+
+Entlang der Geraden sind u und v linear. Die Geländehöhe ist deshalb
+pro Abschnitt höchstens quadratisch. In lokalen Distanzen und relativ
+zur Augenhöhe rechnen. Weder alle Schnittpunkte noch ein ganzes Profil
+pro Ziel speichern. Fehlende erforderliche Stützen auf einem Abschnitt
+machen die gesamte Aussage unbekannt, auch hinter einem bekannten
+Hindernis. Ein früher Abbruch allein beim ersten Hindernis wäre falsch.
+
+**Krümmung.** Für die horizontale Entfernung s in Metern vom Beobachter
+`q = (1 − k) / (2R)` setzen, im ebenen Fall `q = 0`.
+Die korrigierte Höhe ist `Z(s) = z(s) − q s²`. Die Korrektur gilt für
+Gelände und Ziel. Die Augenhöhe `H = z(0) + observerHeight` bleibt
+unverändert. Die quadratische Korrektur entspricht der lokalen Näherung in
+[GRASS, adjust_for_curvature](https://github.com/OSGeo/grass/blob/main/raster/r.viewshed/grass.cpp#L44-L70).
+Keine geodätische Fernsicht oder wetterabhängige Strahlverfolgung.
+Nicht darstellbare Strecken, Koeffizienten oder Ergebnisse als Fehler
+melden.
+
+**Sichtlinie.** Für die Strecke D > 0 die Differenz zwischen Oberfläche
+und Verbindungsgerade prüfen. Eine numerisch günstige Form mit `t=s/D`
+lautet
+
+```text
+F(s) = z(s) − ((1−t) H + t (z(D) + targetHeight)) + q s (D−s)
+```
+
+Pro Abschnitt mit lokalem Parameter r von 0 bis 1 ist
+`F = a r² + b r + c`. Die beiden Endwerte und bei `a < 0` den
+Scheitel `−b/(2a)` im offenen Intervall prüfen. Die Differenzen an
+den beiden äusseren Enden sind exakt die negativen Zusatzhöhen.
+Nur ein **positiver** Überstand verdeckt. Eine reine Tangente bleibt
+sichtbar. Bei gleichen XY ist die Entfernung null und die Verbindung
+bei gültiger Höhe sichtbar. Keine frei gewählte Sicherheitshöhe und
+kein Vergleich gerundeter Winkel. Ein Viewshed führt dieselbe Prüfung
+für jedes erreichbare Zielzentrum aus.
+
+**Horizont.** Über `0 < s ≤ radiusMetres` die grösste Steigung
+`(Z(s) − H) / s` bestimmen. Negative Horizonte erhalten. Für
+`Z(s) − H = A s² + B s + C` liegen Kandidaten an den Abschnittsenden
+und bei `s = √(C/A)`, falls A ungleich null, C/A positiv und die
+Entfernung im Abschnitt liegt. Alternativ lokal die Gleichung
+`s Z′(s) − (Z(s) − H) = 0` lösen. Bei s = 0 und positiver Augenhöhe
+ist der Grenzwert negativ unendlich. Bei Augenhöhe null die rechtsseitige
+Steigung als Grenzwert mit Entfernung 0 berücksichtigen. Bei gleicher
+Steigung die kleinste Entfernung wählen. Erst das Ergebnis mit `atan`
+in Grad umrechnen. Die Entfernung bezeichnet den bestimmenden Punkt,
+der angeforderte Radius die geprüfte Strecke. Fehlt ein Teil bis zum
+Radius, sind Winkel und Entfernung dieser Richtung unbekannt. Andere
+Richtungen bleiben davon unabhängig.
+
+### 4. Ergebnis und Gültigkeit
+
+- `horizon` liefert eine unveränderliche Liste von
+  `HorizonPoint(azimuthDegrees, elevationDegrees, distanceMetres)`.
+  CSV-Kopf `azimuthDegrees,elevationDegrees,distanceMetres`. Eine
+  Zeile je Azimut, fehlende Zahlen als `NaN`.
+- `line-of-sight` liefert `Sight(state, distanceMetres)`. Die CLI
+  schreibt zwei Zeilen `state=...` und `distanceMetres=...` wie bei
+  `measurement`. Die horizontale Entfernung bleibt auch für unbekannte
+  oder zu weit entfernte Ziele erhalten.
+- Beide Berichte ohne Ausgabepfad, Ausschnitt, Threads oder TIFF-Optionen.
+  Erst nach erfolgreicher Berechnung und Schliessen der CLI-Quelle
+  ausgeben. Dezimalpunkt, keine Anzeigerundung, Hinweise auf stderr.
+- Beide Raster mit einem Float64-Band, Einheit `1`, Beschreibung
+  `visibility` bzw. `visible_observers`. Horizontales Gitter, Pixelkonvention
+  und Fenster erhalten, vertikales CRS wie bei `Elevation.horizontal`
+  entfernen. Keine Mittelwertpyramiden für Klassen oder Zählwerte.
+
+| Prüfung in dieser Reihenfolge | Java `State` | CLI `state` | Viewshed |
+|---|---|---|---:|
+| D > Radius | `OUT_OF_RANGE` | `out-of-range` | −1 |
+| Erforderliche Höhe am Standort, unterwegs oder am Ziel fehlt | `UNKNOWN` | `unknown` | NaN |
+| Mindestens ein positiver Überstand | `BLOCKED` | `blocked` | 0 |
+| Sonst, auch am Standort selbst | `VISIBLE` | `visible` | 1 |
+
+Koordinaten ausserhalb des Zentrenrechtecks sind Eingabefehler.
+Ein Standort auf einer Datenlücke ist lagegültig, seine Strahlen sind
+unbekannt. Bei einem Horizont am Quellrand fehlt möglicherweise nur
+ein Teil der Richtungen. Eine Ausgabekante ist nie eine Sichtgrenze.
+
+**Kumulativ.** Für jede Zelle nur Beobachter innerhalb des Radius
+berücksichtigen. Ist keiner in Reichweite, lautet das Ergebnis −1.
+Ist wenigstens eine erforderliche Sichtlinie unbekannt, bleibt die
+Gesamtzahl unbekannt. Sonst die sichtbaren Beobachter zählen, einschliesslich
+der möglichen Anzahl null. Beispiele für die Einzelwerte zweier Standorte
+an derselben Zielzelle.
+
+| A | B | Anzahl |
+|---:|---:|---:|
+| −1 | −1 | −1 |
+| −1 | 0 | 0 |
+| −1 | 1 | 1 |
+| 0 | 1 | 1 |
+| 1 | 1 | 2 |
+| 1 | NaN | NaN |
+
+NaN ist im Speicher immer unbekannt. Bei Dateiausgabe darf
+`--nodata` nur diesen Wert ersetzen. Marker −1 und ganzzahlige Marker
+zwischen 0 und der maximalen Anzahl einschliesslich vorab ablehnen.
+Gültige reine −1- und Nullkacheln müssen auch bei `--tile-files`
+geschrieben werden. Nur vollständig unbekannte Kacheln entfallen.
+
+### 5. Fenster, Speicher und Laufzeit
+
+1. Für Horizont und Sichtlinie ein festes Lesefenster wie bei
+   `Profile` wiederverwenden. Mit 256 × 256 Zentren plus östlicher
+   und südlicher Stütze beginnen. Keine Allokation über das umschliessende
+   Rechteck einer langen Diagonale. Gitterdurchlauf und Auswertung
+   benötigen pro Strahl nur den laufenden Abschnitt und das Ergebnis.
+2. Für die Raster einen gemeinsamen internen Rechenkern auf
+   `Calculation` aufbauen. Je Ausgabeblock die Beobachter nacheinander
+   abarbeiten und das Ergebnis direkt im selben Array fortschreiben.
+   Startwert −1. Unbekannt bleibt unbekannt. Keine Sammlung vollständiger
+   Einzelviewsheds. Einen Standort überspringen, wenn sein Abstand zum
+   nächsten Punkt des Zielrechtecks den Radius übersteigt. Für verbleibende
+   Ziele die tatsächlichen Distanzen prüfen.
+3. Als ersten einfachen Lesepfad pro aktivem Standort den Ausgabeblock
+   mit dem umschliessenden Quadrat des Suchkreises schneiden. Das
+   benötigte Eingaberechteck umfasst diesen Schnitt und den Beobachter,
+   nach aussen bis zu den bilinearen Stützen erweitert. Alle Verbindungen
+   liegen darin. Einmal pro Block und Standort lesen und zwischen den
+   Zeilenarbeitern teilen. Den Kreis am Quellrand begrenzen, Wege bis zum
+   Beobachter auch ausserhalb von `--bounds` vollständig berücksichtigen.
+4. Vor dem Lesen Dimensionen, Arraygrenzen und Speicher mit geprüfter
+   `long`-Arithmetik prüfen. Ausgabe, Rohband, Maske und etwaige
+   metrische Kopie zusammen auf die halbe Heapgrenze begrenzen. Für
+   lange diagonale Verbindungen, deren Rechteck das Budget überschreitet,
+   denselben fensterweisen Lesepfad wie bei der Sichtlinie einsetzen.
+   Pro aktivem Arbeiter dessen Puffer berücksichtigen. Leseausnahmen
+   aus Arbeitern bis zum Aufrufer weiterreichen. Fehlt schon Platz für
+   Ausgabe und Arbeitspuffer, mit Grössenangabe und Hinweis auf kleinere
+   Ausgabe oder weniger Threads abbrechen. Interrupts auch innerhalb
+   langer Strahlen prüfen. Keine still gekürzte Sichtweite.
+5. Korrektheit zuerst mit einem Arbeiter sichern, danach
+   `Calculation.rows` nutzen. Arbeit pro Sichtlinie proportional zur
+   Zahl durchlaufener Rechtecke. Auf quadratischem Gitter kann bei
+   doppeltem Radius die Zahl der Ziele etwa um Faktor vier und die
+   Arbeit um Faktor acht wachsen. Das ist ein zu messender Aufwand.
+   Keine Winkelquantisierung, globale Indexstruktur oder zweite
+   Sichtmethode ohne Genauigkeits- und Lastvergleich.
+
+### 6. Vorversuch mit den lokalen Realdaten
+
+Am 21. Dezember 2026 separat mit GDAL 3.13.3 und NumPy 2.5.3 gerechnet.
+Beide [Solothurner Ausschnitte](../examples/fixtures/README.md) stammen
+von ©swisstopo. 290 × 242 Werte, EPSG 2056, Schritt 0,5 m, Band 0,
+keine Lücken. Die Datensätze stammen aus verschiedenen Jahren.
+Der Unterschied zeigt die Wirkung der gewählten Oberfläche und erlaubt
+keine isolierte Aussage über die Ursache eines Hindernisses.
+
+| Eingabe | SHA-256 |
+|---|---|
+| `solothurn.tif`, swissALTI3D | `9bb8459a28eefa01d4ccaa105d389433fef634da416c69495303e034940e1569` |
+| `solothurn-dsm.tif`, swissSURFACE3D Raster | `45f344fc8c58c6e8b6d06a98fffa6906da6b0a4e2800ce161cc3c312864d4807` |
+
+A liegt in Spalte 120, Zeile 120, B in Spalte 160, Zeile 120.
+Koordinaten wie in Abschnitt 2. Augenhöhe 1,7 m, Zielhöhe 0 m,
+Radius 20 m, ebene Geometrie. `raster sample` bestätigt für A
+454,0329 bzw. 454,04 m in der Float32-Textausgabe.
+
+**Unabhängige Rechnung.** Für Verbindungen zwischen Zentren alle
+Schnittparameter als Brüche mit gemeinsamem Nenner aus den beiden
+ganzzahligen Indexdifferenzen bilden, sortieren und Duplikate entfernen.
+Auf jedem Teilstück die Geländehöhe am Anfang, in der Mitte und am Ende
+bilinear bestimmen. Die Differenzen zur Sichtlinie seien L, M und U.
+Das Vergleichspolynom hat `a = 2(L + U − 2M)`, `b = U − L − a`,
+`c = L`. Endwerte und inneres Maximum auswerten. Für die vier
+achsparallelen Horizonte genügen in der ebenen Rechnung die 40
+Zentren je Richtung, da die Höhe dazwischen linear verläuft.
+
+| Azimut ab A | Geländemodell, Winkel / Distanz | Oberflächenmodell, Winkel / Distanz |
+|---:|---:|---:|
+| 0° | −4,113117258166° / 20 m | 24,998927865779° / 17,5 m |
+| 90° | −7,425833120916° / 9 m | 66,605047432087° / 3,5 m |
+| 180° | −5,221363177264° / 19,5 m | −5,215671892396° / 19,5 m |
+| 270° | −5,105922093867° / 20 m | 31,971044187214° / 12 m |
+
+Das Ziel in Spalte 130, Zeile 120 liegt 5 m östlich von A. Auf dem
+Geländemodell ist das Ziel sichtbar. Auf dem Oberflächenmodell ragt
+die Oberfläche bei 3,5 m um 8,873987426758 m über die Sichtlinie.
+Die Verbindung A–B ist auf beiden Modellen verdeckt und liegt genau
+auf der Radiusgrenze.
+
+**Sollzahlen für `--window 100,80,81,81`.** Jede Zeile umfasst
+6561 Zielzentren einschliesslich des jeweiligen Standorts. Die
+BBOX in Abschnitt 2 wählt dieselben Zellen aus. Kein unbekanntes Ziel.
+
+| Raster | Standort | Ausserhalb | 0 | 1 | 2 |
+|---|---|---:|---:|---:|---:|
+| Geländemodell | A | 2486 | 1202 | 2873 | – |
+| Geländemodell | B | 2486 | 1670 | 2405 | – |
+| Geländemodell | A und B | 380 | 929 | 5226 | 26 |
+| Oberflächenmodell | A | 2486 | 2081 | 1994 | – |
+| Oberflächenmodell | B | 2486 | 2499 | 1576 | – |
+| Oberflächenmodell | A und B | 380 | 2614 | 3564 | 3 |
+
+[`verify.py`](../src/test/reference/verify.py) prüft alle 39 366 Rasterwerte
+gegen eine unabhängige Rechnung mit ganzzahligen Zählern und Nennern.
+Die Abnahme korrigiert die westliche Horizontdistanz des DOM auf 12 m.
+
+### 7. Umsetzung und Abnahme
+
+Die Schritte bauen innerhalb von T4 aufeinander auf. Je Schritt zuerst
+den analytischen Test, dann Java, CLI und das passende Rezept ergänzen.
+
+1. **Sichtlinie.** Lage, Einheiten, Höhen und Bereich prüfen. Mit
+   geraden Profilen starten, den Durchlauf für schräge Strecken und die
+   quadratische Prüfung ergänzen. Krümmung und Refraktion anschliessen.
+   Vor dem Rasterlauf das Verhalten bei fehlenden Stützen festschreiben.
+2. **Horizont.** Den gleichen Durchlauf mit Steigungsmaximum auswerten.
+   Azimutfolge, negative Winkel, gleiche Maxima, echte Quellränder und
+   den Grenzwert am Standort prüfen. CSV nach dem Muster von T3.2.
+3. **Viewshed.** Rasterziele an dieselbe Sichtlinie anschliessen.
+   Zunächst fensterweise im Speicher, dann als Datei mit den Schreibwegen
+   von T2.5. Jeder Klassenwert muss mit dem Einzelaufruf übereinstimmen.
+4. **Kumulative Sichtbarkeit.** Dieselbe Schleife für mehrere Beobachter
+   verwenden. Die Reihenfolge darf keine Zelle ändern. Bei einem Standort
+   muss das Ergebnis einschliesslich der Gültigkeit dem Viewshed entsprechen.
+5. **Gesamtabnahme.** [Gemeinsame Abnahme](#gemeinsame-abnahme),
+   Referenzvergleich, Last, Handbuch und [Protokoll](implementation-log.md).
+   Erst dann den Stand oben anpassen.
+
+| Analytischer Prüffall | Erwartung |
+|---|---|
+| Ebene, Radius 10 m, Augenhöhe 1,7 m | Horizont `atan(−1,7/10)` in Grad am Radius. Alle gültigen Ziele im Kreis sichtbar. Bei Augenhöhe 0 ergibt sich 0° mit Grenzdistanz 0. |
+| Auge bei 100 m, Grat bei 110 m in 10 m Entfernung, sonst 100 m | 45° bei 10 m. Diesseits und auf dem Grat sichtbar, dahinter am Boden verdeckt. In 20 m Abstand Zielhöhe 20 m tangierend sichtbar, 19 m verdeckt, 21 m sichtbar. |
+| Zwei gleich hohe Winkel bei 5 und 10 m | Der nähere Punkt bestimmt die Horizontdistanz. Bei verkürztem Radius nur das erreichte Teilstück verwenden. |
+| Einheitsquadrat mit Nordwest und Südost 0 m, übrige Ecken 2 m | Auf der Diagonale ist `z(t) = 4t(1−t)`. Zwei Endhöhen von 0,75 m sind trotz tiefer Eckwerte verdeckt. Bei 1 m reine Tangente. |
+| Ebene, beide Endhöhen 1 m, D = 8000 m, R = 6 400 000 m | Eben sichtbar. Mit k = 0 beträgt die Wölbung in der Mitte 1,25 m, verdeckt. Mit k = 0,25 sind es 0,9375 m, sichtbar. Mit k = 1 wie eben. |
+| Dieselbe Ebene, Horizont bis 8000 m bei k = 0 | Das Maximum liegt bei `√(2R)` = 3577,708764 m und −0,032029311117°. Es muss auch zwischen zwei Zentren gefunden werden. |
+| 2 × 3 m Zellschritte, je ein Schritt nach Osten und Norden | Zielentfernung `√13` m, Azimut `atan2(2,3)`. Genau auf dem Radius eingeschlossen, unmittelbar darunter ausser Reichweite. |
+| Lücke am Auge, unterwegs, hinter einem Grat, am Ziel oder neben einer Achse | Innerhalb des Radius unbekannt bei benötigter Stütze. Eine seitliche Lücke mit Gewicht null bleibt wirkungslos. Ausserhalb des Radius stets −1. |
+| Teilfenster rechts eines ausserhalb liegenden Beobachters und Kamms | Bitgleich zum Ausschnitt des Vollrasters. Die Kachelung darf den Kamm nicht entfernen. |
+| Zwei Standorte mit ungleichen Höhen | Einzelkarten von Hand zusammenzählen. Alle Fälle aus Abschnitt 4 und eine Umkehr der Standortreihenfolge prüfen. |
+
+**Toleranzen vorab.** Klassen, Zählwerte, Gültigkeit, Reihenfolge
+und ganzzahlige Abstände der Achsentests exakt. Für Winkel 10⁻⁹ Grad,
+für interpolierte Entfernungen `10⁻⁹ × max(1, D in m)` Meter.
+Die Toleranzen decken Rundung der Referenztabellen und die Auswertung
+in Float64 ab. Keine Toleranz zur Änderung einer Sichtklasse.
+Fälle mit knapper Entscheidung zusätzlich über lokal verschobene
+Koordinaten und eine hochpräzise Rechnung prüfen.
+
+**Parameter und Dateipfade.** Je Verfahren Standardaufruf, explizite
+Vorgaben, Varianten mit messbarer Wirkung und Fehler in Java und
+installierter CLI prüfen. Insbesondere freie Positionen, ein und mehrere
+Azimute, 0°/360°, negative oder nicht endliche Höhen und Radien,
+Refraktion ohne Krümmung, doppelte Standorte, falsche Höhenanzahl,
+Bandgrenzen und unerlaubte Optionen. Skaliertes zweites Band, beide
+Pixelkonventionen, interne Masken und unterschiedliche NoData-Marker.
+`--bounds` gegen `--window`, TIFF-Blöcke mit 16, 64 und 256 Pixeln,
+ungerade Teilfenster, mehrere Threadzahlen, COG direkt und mit
+`--cog-temp`, Einzelkacheln und Wiederaufnahme. Alle Bänder, CRS,
+Einheiten, Marker und Werte erneut lesen. Geänderte HTTP-Quelle,
+Abbruch und bestehendes Ausgabeziel wie in T3.2 absichern.
+
+**GRASS GIS.** Separater Vergleich mit
+[`r.viewshed`](https://grass.osgeo.org/grass-stable/manuals/r.viewshed.html).
+Der [Vergleich mit GRASS 8.6.0](implementation-log.md#t4--sichtbarkeit)
+dokumentiert Abweichungen bei schrägen Sichtlinien. GRASS-Version,
+Projekt-CRS, Region, Auflösung und tatsächliche Optionen protokollieren.
+Ein quadratisches, lückenloses Raster in Metern mit Standort im Zentrum
+einer Zelle verwenden. Die Region bleibt für alle Läufe auf der vollen
+Quelle. Erst nach der Rechnung den gemeinsamen Ausschnitt auswerten.
+
+```sh
+g.region raster=dem
+r.viewshed -b input=dem output=flat coordinates=2607610.25,1228789.75 \
+  observer_elevation=1.7 target_elevation=0 max_distance=20
+r.viewshed -bcr input=dem output=curved coordinates=2607610.25,1228789.75 \
+  observer_elevation=1 target_elevation=1 max_distance=8000 refraction_coeff=0.13
+```
+
+Für den zweiten Lauf vorab ein ausreichend grosses Testgitter um denselben
+Standort als `dem` laden und `g.region raster=dem` wiederholen. Dieselbe grosse Halbachse als `--earth-radius`
+angeben. Zusätzlich nur Krümmung mit `-bc` prüfen. Beim binären
+Vergleich die gemeinsame Reichweite und Gültigkeit separat maskieren.
+Zuerst die nicht tangierenden Achsenfälle auf Ebene und Kamm exakt
+prüfen. Bei schrägen Strahlen auf Realdaten die vollständige
+Kreuztabelle, Anzahl und Position abweichender Zellen berichten.
+Unterschiede durch Interpolation oder Gleichstandsregeln an den
+konkreten Strahlen nachrechnen. Offene Abweichungen benennen.
+
+**Last.** Auf einem lokal erzeugten grösseren Float64-Gitter unter
+`-Xmx128m` eine lange diagonale Sichtlinie und einen
+entfernten Beobachter ausserhalb des Kerns prüfen. Für Radien 64, 128
+und 256 Zellen mit einem und zwei Beobachtern auf ebenem und bewegtem
+Gelände messen. Rechenzeit und Schreiben getrennt, je ein Warmlauf und
+drei Wiederholungen. Zahl der Ziele im Radius, durchlaufene Abschnitte,
+logische Lesefenster und Werte, Durchsatz, Heap und Spitzen-RSS angeben.
+Fensterwechsel und Laufzeit für einen und mehrere Arbeiter vergleichen.
+Bei wiederholten Fernzugriffen erst messen, dann über weitere gepufferte
+Fenster entscheiden. Keine Laufzeitabhängigkeit von GRASS oder GDAL.
+
+### 8. Handbuch und Beispiele
+
+Englische Referenz pro Verfahren unter `docs/visibility/`, gemeinsame
+Regeln unter `[[visibility]]` und Aufgaben unter
+`docs/recipes/visibility/`. Referenz und Rezepte gegenseitig verlinken.
+`docs/master.adoc`, `docs/recipes/index.adoc`, `docs/getting-started.adoc`,
+`docs/output.adoc`, README, Javadoc und CLI-Hilfe gemeinsam nachführen.
+Java unter `examples/visibility/` mit denselben Eingaben wie die CLI.
+Die folgenden vier Rezepte ergeben je zwei Anwendungen pro Verfahren.
+
+| Aufgabe | Verfahren und Abbildung aus dem tatsächlichen Lauf |
+|---|---|
+| Über den Kamm blicken | Horizont und Sichtlinie. Profil mit Auge, 45°-Hindernis, verdecktem und tangierendem Ziel. Winkel und Entfernungen beschriften. |
+| Gelände und Oberfläche in Solothurn vergleichen | Horizont und Viewshed ab A. Gleiche Achsen für beide Horizontkurven, dieselbe Klassenlegende für beide Karten. ©swisstopo, beide Aufnahmejahre und Modellarten angeben. |
+| Zwei Standorte beurteilen | Viewshed und kumulative Sichtbarkeit. Karten A, B und Summe nebeneinander. Standorte markieren, unbekannt und ausser Reichweite separat darstellen. |
+| Reichweite und Erdkrümmung prüfen | Sichtlinie und kumulative Sichtbarkeit. Auf dem 8-km-Testgitter den Höhenunterschied zur Sichtlinie und die Zählwerte für ebene und korrigierte Geometrie zeigen. |
+
+Alle Abbildungen mit `./gradlew docImages` aus lokalen Eingaben erzeugen.
+Zwei Läufe über SHA-256 und die mit Thoth Biblios gerenderte Seite auf
+identische Bilddateien, Anker, Navigation, Beschriftungen und Einheiten
+prüfen. Für T4 waren keine Änderungen an Nachbarprojekten nötig.
 
 ## T5.1 – Senken und Abfluss
 

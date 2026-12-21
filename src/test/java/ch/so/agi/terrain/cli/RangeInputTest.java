@@ -141,19 +141,32 @@ class RangeInputTest {
     }
 
     @Test
-    void measurementOnlyPrintsAfterSuccessfulRemoteRead() {
-        for (String command : List.of("profile %s --line 2600001,1199999,2600510,1199490 --spacing 2",
-                "surface-area %s", "volume %s --reference-height 4 --vertical-epsg 5728", "contours %s --interval 128")) {
+    void reportsOnlyPrintAfterSuccessfulRemoteRead() {
+        for (String command : List.of("measurement profile %s --line 2600001,1199999,2600510,1199490 --spacing 2",
+                "measurement surface-area %s", "measurement volume %s --reference-height 4 --vertical-epsg 5728", "measurement contours %s --interval 128",
+                "visibility horizon %s --xy 2600256.5,1199743.5 --radius 10 --azimuths 90",
+                "visibility line-of-sight %s --xy 2600256.5,1199743.5 --radius 10 --target 2600257,1199744")) {
             for (String mode : List.of("ok", "changed")) {
                 var report = new ByteArrayOutputStream();
                 var errors = new ByteArrayOutputStream();
-                String args = "measurement " + command.formatted(url + "/" + mode + "?key=secret");
+                String args = command.formatted(url + "/" + mode + "?key=secret");
                 int result = TerrainCli.run(args.split(" "), new PrintStream(report), new PrintStream(errors));
                 assertEquals(mode.equals("ok") ? 0 : 1, result, errors.toString());
                 assertEquals(mode.equals("ok"), report.size() > 0);
                 assertFalse(errors.toString().contains("secret"));
             }
         }
+    }
+
+    @Test
+    void changedSourceLeavesNoViewshed() {
+        var errors = new ByteArrayOutputStream();
+        var destination = dir.resolve("incomplete.tif");
+        String[] args = {"visibility", "viewshed", url + "/changed?key=secret", destination.toString(),
+                "--xy", "2600256.5,1199743.5", "--radius", "10", "--threads", "2"};
+        assertEquals(1, TerrainCli.run(args, System.out, new PrintStream(errors)));
+        assertFalse(errors.toString().contains("secret"));
+        assertFalse(Files.exists(destination));
     }
 
     @Test

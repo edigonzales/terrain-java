@@ -36,7 +36,7 @@ abstract class Calculation {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
     }
 
-    interface Rows { void accept(int from, int to); }
+    interface Rows { void accept(int from, int to) throws IOException; }
 
     static void rows(ExecutorService pool, int count, int y0, int y1, Rows task)
             throws IOException, InterruptedException {
@@ -48,7 +48,7 @@ abstract class Calculation {
                 for (int i = 0; i < count; i++) {
                     int from = y0 + (int) ((long) (y1 - y0) * i / count);
                     int to = y0 + (int) ((long) (y1 - y0) * (i + 1) / count);
-                    done.submit(() -> task.accept(from, to), null);
+                    done.submit(() -> { task.accept(from, to); return null; });
                 }
                 for (int i = 0; i < count; i++) done.take().get();
             } catch (InterruptedException e) {
@@ -56,6 +56,7 @@ abstract class Calculation {
                 throw e;
             } catch (ExecutionException e) {
                 pool.shutdownNow();
+                if (e.getCause() instanceof IOException cause) throw cause;
                 if (e.getCause() instanceof RuntimeException cause) throw cause;
                 if (e.getCause() instanceof Error cause) throw cause;
                 throw new IOException(e.getCause());

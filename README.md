@@ -6,6 +6,7 @@ Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
 Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
+Für einen oder mehrere Standorte berechnet Terrain Horizont, Sichtlinien und Sichtbarkeitskarten.
 Für zwei Aufnahmen berechnet Terrain die Höhenänderung sowie Abtrag und Auftrag.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
@@ -14,7 +15,7 @@ GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfa
 
 Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die
 [Kommandoreferenz](https://edigonzales.github.io/terrain-java/terrain/main/#command-reference)
-mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen und Vermessung sowie
+mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen, Vermessung und Sichtbarkeit sowie
 [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
 [swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
@@ -211,6 +212,32 @@ Ausschnitts. Jedes Rechteck braucht vier gültige Höhen. Für das Volumen
 gilt der Höhenbezug des DEM, hier LN02 laut Originalkachel. Die
 [Beispiele](docs/recipes/measurement/survey.adoc) zeigen auch eine
 angeschnittene Rampe und einen Sattel.
+
+## Sichtbarkeit
+
+```sh
+dem=examples/fixtures/solothurn.tif
+a=2607610.25,1228789.75
+b=2607630.25,1228789.75
+terrain visibility horizon "$dem" --xy "$a" --radius 20 --azimuths 0,90,180,270
+terrain visibility line-of-sight "$dem" --xy "$a" --target "$b" --radius 20
+terrain visibility viewshed "$dem" visible.tif --xy "$a" --radius 20 --window 100,80,81,81
+terrain visibility cumulative-viewshed "$dem" count.tif --observers "$a,$b" --radius 20 --window 100,80,81,81
+```
+
+[`Visibility.on(dem, 20)`](src/main/java/ch/so/agi/terrain/visibility/Visibility.java)
+prüft bis einschliesslich 20 m auf der bilinearen Oberfläche zwischen Zellzentren.
+Die Augenhöhe beträgt 1,7 m, die Zielhöhe 0 m über der Oberfläche.
+`--observer-height` und `--target-height` ändern diese Höhen in Metern.
+Die Rechnung ist eben. `--earth-radius` aktiviert die Krümmungskorrektur,
+`--refraction-coefficient` kompensiert einen Anteil davon.
+Die [Beispiele](docs/recipes/visibility/lookout.adoc) vergleichen unter anderem
+Gelände- und Oberflächenmodell am selben Standort.
+
+Horizont und Sichtlinie liefern CSV bzw. einen Bericht auf stdout.
+Die Karten zählen sichtbare Beobachter. 0 bedeutet verdeckt, −1 ausser
+Reichweite und NoData unbekannt. Das Fenster beschränkt nur die Ziele.
+Für Klassen und Anzahlen gilt `--overview nearest`.
 
 ## Verfahren und Optionen
 

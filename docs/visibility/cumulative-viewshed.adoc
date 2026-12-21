@@ -1,0 +1,35 @@
+[[cumulative-viewshed]]
+= cumulative-viewshed
+
+Count observers with a clear view of each output cell centre.
+
+.CLI syntax
+[source,text]
+----
+terrain visibility cumulative-viewshed <file-or-url> <output> --observers x1,y1,x2,y2,... --radius <metres> [options]
+----
+
+Give at least one distinct XY pair in source metres within the outer
+centres. Omit `--xy`. Use one `--observer-height` for all sites or a
+comma-separated value per site in input order. Radius and target height
+are shared. See <<visibility,common settings>>.
+
+.Java API
+[source,java]
+----
+var a = new Observer(new Point(2607610.25, 1228789.75));
+var b = new Observer(new Point(2607630.25, 1228789.75), 8);
+var view = Visibility.on(dem, 20);
+var counts = view.cumulativeViewshed(List.of(a, b), window);
+view.writeCumulativeViewshed(TerrainOutput.file(output).withThreads(2), List.of(a, b), window);
+----
+
+.Algorithm and output
+Accumulate one observer at a time into the `visible_observers` band.
+Ignore locations beyond the radius. If none are in range, return −1.
+If any in-range sight line is unknown, return NoData. Otherwise count
+visible observers, including a possible count of zero. Pass a target
+height after the window in Java to raise all targets.
+
+.Examples
+<<recipe-pair,Combine two sites>> · <<recipe-reach,Change the refraction coefficient>>

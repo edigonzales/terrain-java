@@ -1,9 +1,6 @@
 package ch.so.agi.terrain.internal;
 
-import static ch.so.agi.terrain.internal.Operation.finite;
-
 import ch.so.agi.crs.CrsCatalog;
-import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.terrain.measurement.Measurement.Interpolation;
 import ch.so.agi.terrain.measurement.Measurement.Point;
 import ch.so.agi.terrain.measurement.Measurement.Station;
@@ -16,12 +13,12 @@ import java.util.List;
 public final class Profile {
     private final Elevation dem;
     private final boolean bilinear;
-    private Window window;
-    private Elevation.Block block;
+    private final Surface surface;
 
     private Profile(ElevationBand band, Interpolation interpolation) throws IOException {
         dem = Elevation.survey("DEM", band, CrsCatalog.load());
         bilinear = interpolation == Interpolation.BILINEAR;
+        surface = new Surface(dem);
     }
 
     public static List<Station> sample(ElevationBand band, List<Point> line, double spacing,
@@ -96,24 +93,6 @@ public final class Profile {
             if (x != left) u = (x - left) / (grid.centerX(col + 1) - left);
             if (y != top) v = (top - y) / (top - grid.centerY(row + 1));
         }
-        int west = col / 256 * 256, north = row / 256 * 256;
-        if (window == null || west != window.column() || north != window.row()) {
-            int size = bilinear ? 257 : 256;
-            window = new Window(west, north, Math.min(size, grid.width() - west), Math.min(size, grid.height() - north));
-            block = dem.read(window);
-        }
-        int index = (row - north) * window.width() + col - west;
-        double upper = across(index, u);
-        return v == 0 ? upper : mix(upper, across(index + window.width(), u), v);
-    }
-
-    private double across(int i, double u) {
-        double left = block.sample(i);
-        return u == 0 ? left : mix(left, block.sample(i + 1), u);
-    }
-
-    private static double mix(double a, double b, double t) {
-        if (Double.isNaN(a) || Double.isNaN(b)) return Double.NaN;
-        return finite((1 - t) * a + t * b);
+        return surface.sample(col, row, u, v);
     }
 }

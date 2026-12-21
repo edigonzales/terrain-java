@@ -1,0 +1,36 @@
+[[horizon]]
+= horizon
+
+Find the highest apparent terrain along each requested bearing.
+
+.CLI syntax
+[source,text]
+----
+terrain visibility horizon <file-or-url> --xy x,y --radius <metres> --azimuths a,b,... [options]
+----
+
+Supply one or more distinct angles in degrees clockwise from grid north,
+including 0 and excluding 360. See <<visibility,common settings>> for
+eye height and curvature.
+
+.Java API
+[source,java]
+----
+var a = new Observer(new Point(2607610.25, 1228789.75));
+List<HorizonPoint> sky = Visibility.on(dem, 20).horizon(a, List.of(90.0, 270.0));
+----
+
+.Algorithm and output
+Maximise the corrected height difference above the eye divided by horizontal
+distance s. For a difference of `A s² + B s + C`, check the endpoints and
+any interior maximum at `sqrt(C/A)`. At zero eye height include the initial
+slope at distance zero. The nearest maximum wins. Its arctangent in degrees
+can be negative. A ray leaving the centre rectangle before the radius or
+crossing missing data yields `NaN` for both angle and distance.
+
+The immutable list and CSV preserve input order. The columns are
+`azimuthDegrees,elevationDegrees,distanceMetres`. The last value locates
+the maximum along the ray.
+
+.Examples
+<<recipe-ridge,Find a ridge>> · <<recipe-skyline,Compare two skylines>>

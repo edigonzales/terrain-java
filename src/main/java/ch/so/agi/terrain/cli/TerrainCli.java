@@ -12,6 +12,8 @@ import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
 import ch.so.agi.terrain.relief.Relief.*;
+import ch.so.agi.terrain.visibility.Visibility;
+import ch.so.agi.terrain.visibility.Visibility.Observer;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
@@ -34,19 +36,24 @@ final class TerrainCli {
             "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
             "sky-illumination", "local-dominance", "msrm", "mstp");
     private static final List<String> CHANGE = List.of("difference", "cut-fill");
-    private static final Map<String, Set<String>> OPTIONS = Map.of(
-            "profile", Set.of("--line", "--spacing", "--interpolation"),
-            "volume", Set.of("--reference-height", "--plane", "--vertical-epsg"),
-            "contours", Set.of("--interval", "--base"),
-            "difference", Set.of("--old-band", "--new-band", "--vertical-epsg"),
-            "cut-fill", Set.of("--old-band", "--new-band", "--vertical-epsg", "--threshold"),
-            "ambient-occlusion", Set.of("--method", "--bias", "--z-factor", "--directions",
-                    "--rays", "--bounces", "--reflectance"),
-            "sky-illumination", Set.of("--sky-model", "--directions", "--z-factor", "--method", "--compute-shadow",
-                    "--sun-azimuth", "--sun-elevation", "--shadow-distance", "--shadow-weight"),
-            "local-dominance", Set.of("--observer-height", "--radii", "--angular-resolution"),
-            "msrm", Set.of("--feature-min", "--feature-max", "--scaling-factor"),
-            "mstp", Set.of("--local-scale", "--meso-scale", "--broad-scale", "--color", "--lightness"));
+    private static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
+            Map.entry("horizon", Set.of("--xy", "--azimuths")),
+            Map.entry("line-of-sight", Set.of("--xy", "--target", "--target-height")),
+            Map.entry("viewshed", Set.of("--xy", "--target-height")),
+            Map.entry("cumulative-viewshed", Set.of("--observers", "--target-height")),
+            Map.entry("profile", Set.of("--line", "--spacing", "--interpolation")),
+            Map.entry("volume", Set.of("--reference-height", "--plane", "--vertical-epsg")),
+            Map.entry("contours", Set.of("--interval", "--base")),
+            Map.entry("difference", Set.of("--old-band", "--new-band", "--vertical-epsg")),
+            Map.entry("cut-fill", Set.of("--old-band", "--new-band", "--vertical-epsg", "--threshold")),
+            Map.entry("ambient-occlusion", Set.of("--method", "--bias", "--z-factor", "--directions",
+                    "--rays", "--bounces", "--reflectance")),
+            Map.entry("sky-illumination", Set.of("--sky-model", "--directions", "--z-factor", "--method", "--compute-shadow",
+                    "--sun-azimuth", "--sun-elevation", "--shadow-distance", "--shadow-weight")),
+            Map.entry("local-dominance", Set.of("--observer-height", "--radii", "--angular-resolution")),
+            Map.entry("msrm", Set.of("--feature-min", "--feature-max", "--scaling-factor")),
+            Map.entry("mstp", Set.of("--local-scale", "--meso-scale", "--broad-scale", "--color", "--lightness")));
+    private static final Set<String> SIGHT = Set.of("--radius", "--observer-height", "--earth-radius", "--refraction-coefficient");
     private static final Set<String> OUTPUT = Set.of("--format", "--cog", "--compression", "--tile",
             "--predictor", "--zstd-level", "--overview", "--nodata", "--threads", "--cog-temp",
             "--tile-files", "--start-tile");
@@ -69,7 +76,7 @@ final class TerrainCli {
               --zstd-level 1|2|3                     ZSTD only (default 3)
               --tile <width>,<height>                TIFF blocks, multiples of 16 (default 256,256)
               --cog                                  Cloud optimized TIFF, square blocks up to 1024
-              --overview nearest|average             COG only, default nearest. No average for aspect, normals or RGBA.
+              --overview nearest|average             COG only, default nearest. No average for visibility, aspect, normals or RGBA.
               --cog-temp <directory>                 Stage a single COG with overviews to avoid recomputation
               --nodata <value>                       Numeric output only, finite or NaN (default NaN)
               --threads <count>                      Positive worker limit (default 1)
@@ -198,8 +205,44 @@ final class TerrainCli {
               --vertical-epsg <code>                 Confirm common height CRS if missing (up, metres)
             No alignment or height transformation. Options for writing apply only to difference.
             """;
+    private static final List<String> VISIBILITY = List.of("horizon", "line-of-sight", "viewshed", "cumulative-viewshed");
+
+    private static boolean sightReport(String command) {
+        return command.equals("horizon") || command.equals("line-of-sight");
+    }
+
+    private static String visibilityHelp(String command) {
+        StringBuilder help = new StringBuilder();
+        for (String name : VISIBILITY) {
+            if (!command.isEmpty() && !command.equals(name)) continue;
+            help.append("terrain visibility ").append(name).append(" <file-or-url> ");
+            help.append(switch (name) {
+                case "horizon" -> "--xy x,y --radius <metres> --azimuths a,b,...\n"
+                        + "  Distinct degrees clockwise from grid north [0,360). CSV azimuthDegrees,elevationDegrees,distanceMetres.\n";
+                case "line-of-sight" -> "--xy x,y --target x,y --radius <metres>\n"
+                        + "  Reports state (visible, blocked, unknown, out-of-range) and distanceMetres. Tangents are visible.\n";
+                case "viewshed" -> "<output> --xy x,y --radius <metres>\n";
+                default -> "<output> --observers x1,y1,x2,y2,... --radius <metres>\n"
+                        + "  Distinct positions. Supply one observer height or a comma-separated height per observer.\n";
+            });
+        }
+        help.append("""
+                Local or HTTP(S) DEM. XY in projected metres between outer centres. Positive horizontal radius, inclusive.
+                  --band <index>                        Zero-based elevation band (default 0)
+                  --observer-height <metres>            Nonnegative height above surface (default 1.7)
+                  --earth-radius <metres>               Positive radius enables curvature (default flat)
+                  --refraction-coefficient <k>          In [0,1], requires --earth-radius (default 0)
+                """);
+        if (!command.equals("horizon")) help.append("  --target-height <metres>              Nonnegative, default 0 (except horizon)\n");
+        if (!sightReport(command)) {
+            help.append("Raster values: visible observer count, -1 beyond all radii, NoData if unknown. Nearest overviews only.\n");
+            help.append(EXTENT).append(WRITING);
+        }
+        return help.toString();
+    }
+
     private static final String HELP = COMMON + EXTENT + WRITING + MORPHOMETRY_HELP + RELIEF_HELP
-            + "\n" + DIFFERENCE + CUT_FILL + PAIR + "\n" + measurementHelp("");
+            + "\n" + DIFFERENCE + CUT_FILL + PAIR + "\n" + measurementHelp("") + "\n" + visibilityHelp("");
 
     private static String measurementHelp(String command) {
         String text = "";
@@ -245,6 +288,7 @@ final class TerrainCli {
             case "morphometry" -> MORPHOMETRY;
             case "relief" -> RELIEF;
             case "change" -> CHANGE;
+            case "visibility" -> VISIBILITY;
             case "measurement" -> List.of("profile", "surface-area", "volume", "contours");
             default -> List.<String>of();
         };
@@ -256,7 +300,9 @@ final class TerrainCli {
         }
         if ((args.length == 2 && knownGroup || args.length == 3 && knownCommand)
                 && args[args.length - 1].equals("--help")) {
-            if (group.equals("measurement")) {
+            if (group.equals("visibility")) {
+                out.print(visibilityHelp(knownCommand ? args[1] : ""));
+            } else if (group.equals("measurement")) {
                 out.print(measurementHelp(knownCommand ? args[1] : ""));
             } else if (group.equals("change")) {
                 if (!args[1].equals("cut-fill")) out.print(DIFFERENCE);
@@ -269,7 +315,7 @@ final class TerrainCli {
             return 0;
         }
         if (!knownCommand || args.length < 3
-                || args[2].startsWith("-") || !group.equals("measurement") && (args.length < 4 || args[3].startsWith("-"))
+                || args[2].startsWith("-") || !group.equals("measurement") && !sightReport(args[1]) && (args.length < 4 || args[3].startsWith("-"))
                 || args[1].equals("difference") && (args.length < 5 || args[4].startsWith("-"))) {
             err.print("Usage: " + HELP);
             return 1;
@@ -284,7 +330,7 @@ final class TerrainCli {
         } catch (FileAlreadyExistsException e) {
             err.println("terrain: output already exists: " + e.getFile());
         } catch (IOException | IllegalArgumentException e) {
-            err.println("terrain: " + (group.equals("measurement") ? "measurement " + args[1] + ": " : "") + e.getMessage());
+            err.println("terrain: " + (group.equals("measurement") || group.equals("visibility") ? group + " " + args[1] + ": " : "") + e.getMessage());
         }
         return 1;
     }
@@ -324,15 +370,16 @@ final class TerrainCli {
         var seen = new HashSet<String>();
         boolean paired = args[0].equals("change");
         boolean measure = args[0].equals("measurement");
-        boolean report = measure || command.equals("cut-fill");
-        int firstOption = measure ? 3 : command.equals("difference") ? 5 : 4;
+        boolean report = measure || sightReport(command) || command.equals("cut-fill");
+        int firstOption = measure || sightReport(command) ? 3 : command.equals("difference") ? 5 : 4;
         for (int i = firstOption; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
-            boolean commandOption = specific.contains(option) || !report && OUTPUT.contains(option);
+            boolean commandOption = specific.contains(option) || !report && OUTPUT.contains(option)
+                    || args[0].equals("visibility") && SIGHT.contains(option);
             boolean allowed = commandOption || switch (option) {
                 case "--band" -> !paired;
-                case "--window", "--bounds" -> !command.equals("profile");
+                case "--window", "--bounds" -> !command.equals("profile") && !sightReport(command);
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
@@ -403,6 +450,10 @@ final class TerrainCli {
             }
         }
         if (bounds != null && window != null) throw new IllegalArgumentException("Choose --bounds or --window");
+        if (args[0].equals("visibility")) {
+            visibility(args, band, options, window, bounds, out, err);
+            return;
+        }
         if (measure) {
             measurement(args, band, options, window, bounds, out, err);
             return;
@@ -517,6 +568,81 @@ final class TerrainCli {
         var m = source.metadata();
         if (bounds != null) return RasterGrid.from(m).snapAndClip(bounds);
         return new RasterGrid.Window(0, 0, m.width(), m.height());
+    }
+
+    private static List<Observer> observers(Map<String, String> options, boolean cumulative) {
+        String key = cumulative ? "--observers" : "--xy";
+        var xy = numbers(required(options, key), key);
+        if (xy.size() % 2 != 0 || !cumulative && xy.size() != 2) {
+            throw new IllegalArgumentException(key + " requires " + (cumulative ? "x,y pairs" : "one x,y pair"));
+        }
+        var heights = options.containsKey("--observer-height")
+                ? numbers(options.get("--observer-height"), "--observer-height") : List.<Double>of();
+        if (heights.size() > 1 && heights.size() != xy.size() / 2) {
+            throw new IllegalArgumentException("Expected one --observer-height or one value per observer");
+        }
+        var result = new ArrayList<Observer>();
+        for (int i = 0; i < xy.size(); i += 2) {
+            var point = new Point(xy.get(i), xy.get(i + 1));
+            result.add(heights.isEmpty() ? new Observer(point)
+                    : new Observer(point, heights.get(heights.size() == 1 ? 0 : i / 2)));
+        }
+        return result;
+    }
+
+    private static void visibility(String[] args, int band, Map<String, String> options, RasterGrid.Window window,
+            RasterGrid.Bounds bounds, PrintStream out, PrintStream err) throws IOException {
+        boolean cumulative = args[1].equals("cumulative-viewshed");
+        var observers = observers(options, cumulative);
+        var observer = observers.getFirst();
+        double radius = decimal(required(options, "--radius"), "--radius");
+        Double height = options.containsKey("--target-height") ? decimal(options.get("--target-height"), "--target-height") : null;
+        Runnable print;
+        try (var source = open(args[2])) {
+            var dem = new ElevationBand(source, band);
+            var view = Visibility.on(dem, radius);
+            if (options.containsKey("--earth-radius")) {
+                double earth = decimal(options.get("--earth-radius"), "--earth-radius");
+                view = options.containsKey("--refraction-coefficient")
+                        ? view.withCurvature(earth, decimal(options.get("--refraction-coefficient"), "--refraction-coefficient"))
+                        : view.withCurvature(earth);
+            } else if (options.containsKey("--refraction-coefficient")) {
+                throw new IllegalArgumentException("--refraction-coefficient requires --earth-radius");
+            }
+            assumptions("DEM", dem, null, err);
+            switch (args[1]) {
+                case "horizon" -> {
+                    var skyline = view.horizon(observer, numbers(required(options, "--azimuths"), "--azimuths"));
+                    print = () -> {
+                        out.println("azimuthDegrees,elevationDegrees,distanceMetres");
+                        for (var p : skyline) out.println(p.azimuthDegrees() + "," + p.elevationDegrees() + "," + p.distanceMetres());
+                    };
+                }
+                case "line-of-sight" -> {
+                    var xy = numbers(required(options, "--target"), "--target");
+                    if (xy.size() != 2) throw new IllegalArgumentException("--target requires one x,y pair");
+                    var point = new Point(xy.get(0), xy.get(1));
+                    var sight = height == null ? view.lineOfSight(observer, point) : view.lineOfSight(observer, point, height);
+                    print = () -> {
+                        out.println("state=" + sight.state().name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'));
+                        out.println("distanceMetres=" + sight.distanceMetres());
+                    };
+                }
+                default -> {
+                    window = extent(source, window, bounds);
+                    var destination = output(Path.of(args[3]), options);
+                    if (cumulative) {
+                        if (height == null) view.writeCumulativeViewshed(destination, observers, window);
+                        else view.writeCumulativeViewshed(destination, observers, window, height);
+                    } else {
+                        if (height == null) view.writeViewshed(destination, observer, window);
+                        else view.writeViewshed(destination, observer, window, height);
+                    }
+                    return;
+                }
+            }
+        }
+        print.run();
     }
 
     private static void measurement(String[] args, int band, Map<String, String> options, RasterGrid.Window window,
