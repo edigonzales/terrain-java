@@ -1,10 +1,11 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4 und T5.1 sind auf der JVM unter macOS ARM64
+**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1 und T5.2 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
 umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren,
 Höhendifferenz, Volumenbilanz, je vier Verfahren für Vermessung und Sichtbarkeit
-sowie fünf Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss).
+sowie acht Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss),
+[Einzugsgebiete, Gewässernetz und Nässeindex](#t52--einzugsgebiete-und-gewässernetz).
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -123,7 +124,7 @@ Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T5.2 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T6.1 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -3685,7 +3686,7 @@ Für einen begrenzten Eingriff die **tatsächlichen** Höhenänderungen
 summieren. Keine automatische Korrektur vor D8, kein implizites
 Auffüllen nach einem Durchbruch. Abfluss über die Geländeoberfläche
 beschreibt weder Wassermengen noch Überflutungstiefen. Einzugsgebiete,
-Netze und TWI folgen in [T5.2](#t52--einzugsgebiete-und-gewässernetz),
+Netze und TWI behandelt [T5.2](#t52--einzugsgebiete-und-gewässernetz),
 verteilte Abflüsse in [T6.2](#t62--erweiterte-hydrologie).
 
 ### 1. Bedienung und Parameter
@@ -4170,23 +4171,400 @@ Laufzeitabhängigkeiten oder Änderungen in Nachbarprojekten.
 
 ## T5.2 – Einzugsgebiete und Gewässernetz
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
-|---|---|---|
-| Einzugsgebiet | Auslasspunkte und Suchdistanz in m | Standard 0 m, Auslass bleibt am angegebenen Ort. |
-| Gewässernetz | Mindestfläche in m² | Positive Schwelle erforderlich, Gleichheit einschliessen. |
-| TWI | Spezifische Einzugsfläche und Neigung mit dokumentierten Einheiten | Eingaberaster erforderlich. Formel und Verhalten bei Neigung null festlegen. |
+**[Umgesetzt und geprüft](implementation-log.md#t52--einzugsgebiete-und-gewässernetz).** Drei neue
+Befehle in `terrain hydrology` und eine weitere Einheit für
+`flow-accumulation`. Ausgangspunkt ist das vollständige D8-Netz aus
+[T5.1](#t51--senken-und-abfluss). Ob das DEM zuvor aufbereitet wird,
+entscheiden die Aufrufenden. Kein automatisches Füllen oder Durchbrechen.
 
-- Auslasspunkte einem Rasterfeld zuordnen und deren Einzugsgebiet
-  abgrenzen. Ein Verschieben auf das Gewässernetz erfordert eine
-  explizite Suchdistanz. Gewässer über eine Mindestfläche ableiten.
-- Topografischen Nässeindex (TWI) aus spezifischer Einzugsfläche und
-  Neigung berechnen. Bezugsbreite, Logarithmus und Umgang mit ebenen
-  Zellen dokumentieren. Die Daten erlauben keine Überflutungsprognose.
+| Verfahren | Eingabe | Ergebnisband | Einheit |
+|---|---|---|---|
+| `watershed` | D8-Richtungen und ein oder mehrere Auslässe | `watershed_id` — Index des zuerst erreichten Auslasses, −1 ausserhalb | 1 |
+| `streams` | Horizontale Einzugsfläche A und Mindestfläche | `stream` — 1 auf dem potenziellen Gewässernetz, sonst 0 | 1 |
+| `flow-accumulation --unit m` | D8-Richtungen | `specific_contributing_area` — spezifische Einzugsfläche a = A / b | m |
+| `twi` | Spezifische Einzugsfläche a und lokale Hangneigung β | `topographic_wetness_index` — natürlicher Logarithmus des normierten Quotienten | 1 |
 
-**Abnahme.** Vergleiche die Fläche des abgegrenzten Gebiets mit der
-Akkumulation am Auslass. Prüfe zwei benachbarte Gebiete, einen Auslass am
-Rand und den Beginn des Gewässers genau an der Schwelle. Vergleiche TWI
-mit einer Handrechnung und vergleichbare Netze mit WhiteboxTools.
+Das Netz ist ein Raster potenzieller Abflusswege. Die Schwelle entscheidet,
+wo ein Gerinne beginnt. Der TWI beschreibt die topografische Neigung zur
+Vernässung. Daraus lassen sich weder Abflussmengen noch Überflutungstiefen
+ableiten. Gewässerlinien, Strahler-Ordnung, HAND und Mehrfachabfluss
+gehören nicht zu T5.2.
+
+### 1. Aufrufe und Parameter
+
+Die beiden Auslässe liegen am Südrand des lokalen Beispiels. Für die
+Abflusswege das gefüllte Modell wählen. Für die lokale Neigung das
+Original verwenden, damit die Füllung keine künstlichen Ebenen in die
+Neigung einführt. Die Wahl beider Grundlagen im Rezept ausweisen.
+
+```sh
+dem=examples/fixtures/solothurn.tif
+terrain hydrology fill-depressions "$dem" filled.tif
+terrain hydrology flow-direction filled.tif d8.tif
+terrain hydrology watershed d8.tif basin.tif --xy 2607655.25,1228729.25
+terrain hydrology watershed d8.tif pair.tif --outlets 2607655.25,1228729.25,2607581.25,1228729.25
+terrain hydrology flow-accumulation d8.tif area.tif --unit m2
+terrain hydrology streams area.tif network.tif --min-area 100
+terrain hydrology watershed d8.tif upstream.tif --xy 2607622.75,1228789.25 --snap-distance 5 --min-area 100
+terrain hydrology flow-accumulation d8.tif sca.tif --unit m
+terrain morphometry slope "$dem" slope.tif
+terrain hydrology twi sca.tif slope.tif wetness.tif
+```
+
+Java-Aufrufe mit [`Hydrology`](../src/main/java/ch/so/agi/terrain/hydrology/Hydrology.java),
+`Measurement.Point`, einem offenen DEM, einem geöffneten Neigungsraster
+und einem Ausgabefenster auf demselben Gitter.
+
+```java
+var filled = Hydrology.on(dem).fillDepressions();
+var d8 = Hydrology.on(filled).flowDirection();
+var south = new Point(2607655.25, 1228729.25);
+var west = new Point(2607581.25, 1228729.25);
+var pair = Hydrology.watershed(d8, List.of(south, west));
+pair.basins().write(Path.of("pair.tif"));
+var area = Hydrology.flowAccumulation(d8, Unit.M2);
+var network = Hydrology.streams(area, window, 100);
+var sca = Hydrology.flowAccumulation(d8, Unit.M);
+var wetness = Hydrology.twi(sca, slope, window);
+```
+
+```java
+var survey = new Point(2607622.75, 1228789.25);
+var snapped = Hydrology.watershed(d8, List.of(survey), new Snap(5, 100));
+var selected = snapped.outlets().getFirst();
+var wider = Hydrology.specificContributingArea(d8, 1.0);
+Hydrology.writeTwi(TerrainOutput.file(output), wider, slope, 0, window);
+```
+
+| Verfahren | Java | CLI | Werte, Einheit, Kombinationen und Vorgabe |
+|---|---|---|---|
+| `watershed`, `flow-accumulation` | `Result` oder `RasterSource` mit Bandindex | `<d8> --band <index>` | Vollständige unskalierte D8-Codes nach T5.1. Standard Band 0. |
+| `watershed` | `List<Point>` | `--xy x,y` oder `--outlets x1,y1,x2,y2,...` | Genau eine Angabe. Ein Punkt mit `--xy`, mindestens zwei mit `--outlets`. Endliche Ost- und Nordwerte in m im Quell-CRS. Listenposition ab 0 bestimmt die ID. |
+| `watershed` | ohne `Snap` oder `Snap.distanceMetres()` | `--snap-distance` | Endlicher Suchradius ≥ 0 m. Standard 0 behält die getroffene Zelle. Ein explizites `Snap` beschreibt eine aktive Suche und verlangt > 0 m. |
+| `watershed` mit Suche | `Snap.minAreaM2()` | `--min-area` | Pflicht genau bei positiver Suchdistanz. Endlich > 0 m², dieselbe inklusive Schwelle wie bei `streams`. |
+| `streams` | `Result` aus `Unit.M2` oder `RasterSource` mit Bandindex | `<area> --band <index>` | Horizontale Fläche in m² einschliesslich der Zelle selbst. Standard Band 0. |
+| `streams` | `double minAreaM2` | `--min-area` | Endlich > 0 m², Pflicht. A ≥ Mindestfläche. |
+| `flow-accumulation` | `Unit.CELLS`, `Unit.M2`, neu `Unit.M` | `--unit cells\|m2\|m` | Standard `cells`. Nur `m` liefert die spezifische Einzugsfläche. |
+| `flow-accumulation` mit `m` | `specificContributingArea(..., double flowWidthMetres)` | `--flow-width` | Endlich > 0 m. Ohne Angabe mittlere Zellweite. Bei `cells` oder `m2` unzulässig. |
+| `twi` | `Result` aus `Unit.M` oder `RasterSource` mit `int scaBand` | `<sca> --sca-band <index>` | Spezifische Einzugsfläche in m, Pflichtquelle, Band 0 als Vorgabe. |
+| `twi` | `RasterSource` mit `int slopeBand` | `<slope> --slope-band <index>` | Neigung aus T1 in Grad oder Prozent gemäss Bandeinheit. Pflichtquelle, Band 0 als Vorgabe. Kein gemeinsames `--band`. |
+| Alle | `Window`, `Path`, `TerrainOutput` | `<output>`, `--window` oder `--bounds`, [Schreiboptionen](output.adoc) | Neue lokale Ausgabe. Ohne Auswahl ganze Quelle. Für IDs, Netz und Akkumulation nur nächste Nachbarn. TWI erlaubt zusätzlich gemittelte Übersichten. |
+
+Für neue Aufrufe mit einer Rasterquelle die Kurzform ohne Index für
+Band 0 anbieten. Für `flowAccumulation(source, band, unit)` die vorhandene
+Signatur und die bisherigen Kurzformen beibehalten.
+Bei `twi` die zwei Dateiindizes jeweils direkt hinter ihre Quelle setzen.
+Ein fertiges `Result` hat genau ein Band und braucht keinen Index.
+`watershed` liefert `Watershed(Result basins, List<Outlet> outlets)`.
+`Outlet` hält angefragten Punkt, gewählte Quellspalte und -zeile sowie
+die Verschiebung in m fest. Liste unveränderlich in Eingabereihenfolge.
+Bei aktiver Suche die Entscheidung pro ID mit Zielzentrum und Distanz
+auf stderr melden. Das Raster behält auch beim Ausschnitt die ursprünglichen IDs.
+
+Für `streams` und `twi` dem Muster von `Morphometry` folgen.
+Berechnung als `RasterSamples` für ein Fenster, `writeStreams` und
+`writeTwi` mit abschliessendem `Path` im Standardfall bzw. führendem
+`TerrainOutput` für explizite Optionen. Dasselbe Verfahren für ein
+geöffnetes Band und für eine fertige Akkumulation. Keine temporäre
+Datei für den Übergang von T5.1. Das Neigungsraster bleibt eine eigene
+Eingabe. Weder Gradientenverfahren noch Randoptionen im TWI duplizieren.
+
+### 2. Einzugsgebiet und Auslasssuche
+
+1. **Gebiet prüfen.** Die vollständige gewählte D8-Karte lesen. Wie bei
+   T5.1 alle Codes, Marker, Pfeilziele und Zyklen prüfen, auch ausserhalb
+   des Ausgabefensters und abseits der verlangten Auslässe. Für eine
+   abgeschnittene Richtungskarte sind fehlende Zuflüsse nicht rekonstruierbar.
+   Eine gültige Auslasszelle darf selbst weiterfliessen oder Code 0 haben.
+2. **Punkte zuordnen.** Für jeden Punkt `RasterGrid.column(x)` und
+   `row(y)` benutzen. West und Nord gehören dazu, Ost und Süd liegen
+   ausserhalb. Innere Kanten gehen nach Osten bzw. Süden. Das gilt
+   nach Normalisierung auf Aussenkanten auch für PixelIsPoint. Punkte
+   ausserhalb immer ablehnen. Ohne Suche muss die getroffene Zelle
+   gültig sein. Keine Verschiebung zum nächsten Zentrum, Distanz 0.
+3. **Auf Wunsch suchen.** Bei positivem Radius aus genau dieser D8-Karte
+   einmal die horizontale Akkumulation A bilden. Nur gültige Zentren
+   mit A ≥ Mindestfläche und `hypot(cx − x, cy − y) ≤ Radius` sind
+   Kandidaten. Suche vom Originalpunkt in einem je Achse begrenzten
+   Rechteck, dann exakter Kreistest. Auch der Punkt in einer Lücke
+   darf so eine gültige Zelle erreichen. Kleinste Distanz gewinnt,
+   bei Gleichstand grösste Fläche, danach kleinste Zeile und Spalte.
+   Die Suche ist rein geometrisch und kann eine Wasserscheide überqueren.
+   Kein Treffer, leere Punktliste oder zwei auf dieselbe Zelle
+   fallende Auslässe ergeben einen Fehler mit den betroffenen IDs.
+4. **Zellen beschriften.** Die ausgewählten Zellen mit ihrer ID markieren.
+   Die topologische Reihenfolge aus T5.1 rückwärts durchlaufen. Eine
+   gesetzte ID bleibt stehen. Jede übrige gültige Zelle übernimmt die
+   bereits bekannte ID ihres Ziels, ein unmarkiertes Ende erhält −1.
+   Lücken bleiben NaN. Jeder Auslass zählt sich selbst mit. Ein
+   einzelnes Gebiet hat innen den Wert 0 und aussen −1.
+5. **Verschachtelung offenlegen.** Bei mehreren Auslässen erhält jede
+   Zelle die erste ID auf ihrem Weg flussabwärts. Liegt Auslass A vor B,
+   enthält die Klasse B nur den zusätzlichen Zustrom. Für das gesamte
+   Gebiet von B diesen allein auswählen. Bei getrennten Gebieten und
+   jedem Einzelauslass gilt `Anzahl × Zellfläche = A am Auslass`.
+   Bei verschachtelten Auslässen zählt dafür die Vereinigung der zu B
+   entwässernden Teilgebiete. Ein Tausch der Listenreihenfolge ändert
+   ausschliesslich die IDs. Fenster oder Dateikacheln erst danach auswählen.
+
+### 3. Gewässernetz, Bezugsbreite und Nässeindex
+
+**Gewässernetz.** Ein gültiger Flächenwert A > 0 ergibt genau dann 1,
+wenn A ≥ `--min-area`, sonst 0. Die Schwelle direkt in m² vergleichen,
+ohne Rundung auf ganze Zellzahlen oder Toleranz. Dieselbe Prüfung bei
+der Auslasssuche verwenden. Null im Ergebnis ist gültiger Hintergrund.
+Eine fehlende Eingabe bleibt NoData. Keine Linienbildung, Glättung oder
+Verbindung über Lücken. Bei einer T5.1-Akkumulation wächst A entlang
+jedes Pfeils. Ab der ersten Gewässerzelle bleibt der Weg im Netz bis
+zum Ende. Diese Eigenschaft als Test verwenden.
+
+**Spezifische Einzugsfläche.** Aus den bestehenden T5.1-Zählern n je
+Zelle mit positiven Zellweiten dx und dy berechnen. Die Zielzelle
+ist enthalten, auch an einer Endzelle oder bei diagonalem Abfluss.
+
+```text
+A = n × (dx × dy)              [m²]
+b = (dx + dy) / 2              [m]   oder explizite Abflussbreite
+a = A / b                      [m]
+```
+
+Die konstante Breite ist eine Näherung, auch für rechteckige Zellen.
+Die Vorgabe entspricht [WhiteboxTools D8FlowAccumulation 2.4.0](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/d8_flow_accum.rs).
+Eine Verdopplung der Breite halbiert a. Die Gewässerschwelle bezieht
+sich immer auf A. Bei Bedarf kann ein extern berechnetes Raster a mit
+örtlich variabler Breite direkt in `twi` eingehen. Die vorhandenen
+Ergebnisse `cells` und `m2` samt Reihenfolge der Multiplikation erhalten.
+Die Umrechnung in m am Ende im selben Zählerarray vornehmen.
+
+**TWI.** a > 0 in m und β in Grad mit 0 ≤ β < 90 oder Steigung p ≥ 0
+in Prozent. Der Bezugswert 1 m legt die Zahlenskala im Logarithmus fest.
+
+```text
+g   = tan(toRadians(β))        bei Grad
+g   = p / 100                  bei Prozent
+TWI = ln((a / 1 m) / g)        für g > 0
+```
+
+Natürlicher Logarithmus. In Java als Differenz der Logarithmen
+auswerten, um Überlauf des Quotienten zu vermeiden. Bei Prozent direkt
+`log(p) − log(100)` für den zweiten Term verwenden. Exakt horizontale
+Zellen ergeben NoData. Keinen Mindestwinkel und kein Epsilon einsetzen.
+Eine sehr kleine positive Neigung bleibt positiv. Unterlauf bei der
+Umrechnung in Radiant erkennen. Negative und verschwindende Indexwerte
+sind gültig. Negative Neigungen, Winkel ab 90°, nichtpositive gültige
+Flächen, nicht deklarierte unendliche Eingaben und nicht darstellbare
+Rechenergebnisse mit Quelle und Quellposition ablehnen.
+
+**Rastervertrag.** Für A, a und Neigung numerische Bänder mit
+ausgewiesenen Einheiten `m2`, `m` bzw. `degree` oder `percent`
+verlangen. Fehlende oder widersprüchliche Einheiten melden. So scheitert
+die versehentliche Eingabe von Zellzahlen oder m² als a. Bei
+`Hydrology.Result` die Ergebnisart direkt prüfen. Bei Dateien zuerst
+Maske, NoData und NaN am Rohwert beachten, dann endliche Band-Skalierung
+und Offset genau einmal anwenden. Eine fehlende Stütze in einem der
+beiden TWI-Raster ergibt NoData. Das horizontale projizierte CRS in
+Metern, Pixelkonvention, Dimensionen, West, Nord und beide Zellschritte
+müssen vor der Fensterwahl übereinstimmen. Keine Höhenbezugskorrektur
+für diese abgeleiteten Grössen, keine implizite Neuausrichtung.
+
+### 4. Anschluss an T5.1 und Verarbeitung
+
+- **D8 einmal ordnen.** In [`D8`](../src/main/java/ch/so/agi/terrain/internal/D8.java)
+  hält das bestehende FIFO-Array am Ende bereits alle gültigen Indizes
+  in Zuflussreihenfolge. Die Prüfung und diese Reihenfolge aus
+  `accumulation` für beide Aufrufer nutzbar machen. Nur den belegten
+  Teil durchlaufen. Für `watershed` ohne Suche genügen die Reihenfolge
+  und das ID-Raster. Mit Suche die Flächen in Vorwärtsrichtung bestimmen.
+  Erst alle Ziele auflösen, dann den Flächenpuffer für die IDs
+  wiederverwenden. Kein zweiter Graph, keine Rückwärtslisten, keine
+  Rekursion. Die Prüfung der Endsumme bei der Akkumulation erhalten.
+- **Globaler Speicher.** In [`Drainage`](../src/main/java/ch/so/agi/terrain/internal/Drainage.java)
+  den Richtungsleser, `capacity`, `Map` und die Ausgabe des fertigen
+  Rasters mitbenutzen. Für N Quellzellen mit 8 N Byte Richtungen,
+  1 N Zuflusszahlen, 4 N Reihenfolge und 8 N Flächen oder IDs
+  kalkulieren. Zusätzlich die gewählten Auslasspositionen und die
+  Ergebnisliste vorab berücksichtigen. Höchstens N verschiedene
+  Zielzellen. Geprüfte `long`-Arithmetik, dieselbe Heap- und
+  Arraygrenze wie T5.1. Laufzeit O(N + Summe der geprüften Suchfenster).
+  Bei grossem Radius Fenster ans Raster begrenzen, ohne überlaufende
+  Indexarithmetik. Interrupts auch bei der Suche und beim Rücklauf prüfen.
+- **Lokale Berechnung.** Für `streams` und `twi` nur die angeforderten
+  Zellen lesen. Kein Puffer um das Fenster. Für ein fertiges Ergebnis
+  den entsprechenden Ausschnitt verwenden. Die Quellen bei Dateiübergabe
+  bis zum Ende des Schreibens offen halten. Wie bei
+  [`Difference`](../src/main/java/ch/so/agi/terrain/internal/Difference.java)
+  auf `Calculation.rows` und `TerrainWriter` aufbauen. Die Gitterprüfung
+  für das zweite Band auf den horizontalen Teil begrenzen.
+  `Elevation.checkNumericBand`, `projected` und `horizontal` nutzen.
+  `Elevation.survey` würde hier fälschlich Höhen voraussetzen.
+  Eingabebänder, Masken, Ausgabewerte und Kopien je Fenster budgetieren.
+  Keine neue allgemeine Raster- oder Pipeline-API.
+- **Ausgabe.** Je ein Float64-Band mit horizontalem CRS und ursprünglicher
+  Pixelkonvention. Fehlende Werte intern NaN. Für IDs alle Werte von
+  −1 bis zur letzten ID und für die Gewässermaske 0 und 1 als
+  NoData-Marker ausschliessen, selbst wenn der Wert im Fenster fehlt.
+  Gültige reine Hintergrundkacheln schreiben. TWI-Kollisionen wie bei
+  anderen kontinuierlichen Ausgaben behandeln. Bei Einzeldateien
+  jedes Teilbild atomar publizieren und bei Fehlern die Kachel-ID
+  für die Wiederaufnahme nennen. COG, `--tile-files` und `--start-tile`
+  dürfen die globale Berechnung je Aufruf nur einmal auslösen.
+- **CLI.** [`TerrainCli`](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+  an vier Stellen prüfen. Gruppe und Einzelhilfe ergänzen, Position
+  des Ziels und erste Option für `twi` wie bei `difference` festlegen,
+  zulässige Optionen je Befehl erfassen und an die API übergeben.
+  Bei `twi` zwei Quellen öffnen, ohne den Zweig für Höhenänderungen
+  auszulösen. Die aktuelle Aussage zum vollständigen Raster in
+  `hydrologyHelp` auf globale Verfahren beschränken. In der Hilfe für
+  `flow-accumulation` und im Handbuch alle drei Einheiten erläutern.
+  `Unit.M` bei der Ausgabewahl in `Drainage` explizit zuordnen. Die
+  aktuelle Unterscheidung zwischen `M2` und allen anderen Werten würde
+  sonst eine spezifische Fläche fälschlich als Zellzahl beschriften.
+  `--xy`, `--band`, `--bounds` und `--window` mit lokaler Hilfe und
+  [RasterCli bei `ba8ecb9`](https://github.com/edigonzales/raster-java/blob/ba8ecb92335bad54bd3f3643e2f097885fd9e738/src/main/java/ch/so/agi/raster/RasterCli.java)
+  abgeglichen. Optionen mit zwei Bindestrichen, alle Indizes ab 0.
+  Keine Kurzformen, Unterstriche oder doppelte Angaben.
+
+### 5. Handfälle und Grenzwerte
+
+| Fall | Erwartung |
+|---|---|
+| Fünf Zellen mit Codes `2,2,2,2,0`, 2 × 3 m | A = 6, 12, 18, 24, 30 m². Auslass 4 umfasst alle fünf, Auslass 2 nur die ersten drei. Beide in Reihenfolge 2,4 ergeben `0,0,0,1,1`. |
+| Zwei parallele Zeilen derselben Kette | Auslässe in der letzten Spalte liefern zwei getrennte Gebiete à 30 m². Mit nur dem unteren Punkt bleibt die obere Zeile vollständig −1. |
+| Y aus dem [T5.1-Rezept](recipes/hydrology/runoff.adoc) | Auslass 1/2 umfasst fünf Zellen, seine beiden Zuflüsse je zwei. Bei 12 m² entstehen drei Gewässerzellen. Lücken bleiben NaN. |
+| Schwelle 12 m² auf der Fünferkette | `0,1,1,1,1`. Bei `nextUp(12.0)` erst ab der dritten Zelle. Bei `nextDown(12.0)` wie auf Gleichheit. Über 30 m² alle gültigen Werte 0. |
+| Punkt auf Innenkante, Nordwestecke, Ost- oder Südrand | Zelle östlich bzw. südlich der Innenkante, erste Zelle, zweimal Fehler. Mit Suchdistanz 0 auch knapp neben der Kante die getroffene Zelle behalten. |
+| Punkt im Zentrum der ersten Kettenzelle, Schwelle 12 m² | Mit 2 m Radius zur zweiten Zelle. Unmittelbar darunter kein Treffer. Bei Radius 0 ohne Schwelle zur ersten Zelle. Bei 3 m vertikalem Abstand reicht eine Suche von 2 m nicht. |
+| Gleich weit entfernte Gewässerzentren | Grössere Fläche gewinnt. Bei gleicher Fläche erst kleinere Zeile, dann kleinere Spalte. Suchkreis um den tatsächlichen Punkt auch abseits des Zellzentrums prüfen. |
+| Kette mit zwei identischen Zielen, Zyklus im anderen Gebiet oder Pfeil in Lücke | Fehler vor dem ersten Schreiben. Auch Zusammenfallen nach der Suche und Zyklus ausserhalb des Fensters prüfen. |
+| 30 m² auf 2 × 3 m Raster | Vorgabe b = 2,5 m, a = 12 m. Bei b = 5 m sind es 6 m. Für 45° bzw. 100 % TWI = ln(12) ≈ 2,484906649788 oder ln(6) ≈ 1,791759469228. |
+| a = 1 m und 100 %, a = 0,5 m und 100 %, Neigung 0 | TWI 0, −ln(2), NoData. Bei a = 10 m und 50 % ist TWI ln(20). Sehr kleines positives Gefälle bleibt auswertbar. |
+| Zwei Eingabebänder mit Scale, Offset, Maske und Rohmarker | Physische Werte genau einmal umrechnen. Lücken aus beiden Quellen vereinigen. Versetzte Pixel, andere Auflösung, CRS oder Pixelkonvention bereits vor dem Lesen ablehnen. |
+
+Die [gemeinsame Abnahme](#gemeinsame-abnahme) gilt für jede Option.
+In Java und installierter CLI Kurzform, explizite Vorgabe, wirksame
+Variante und Fehlereingabe testen. Dazu gehören insbesondere fehlende
+oder zusätzliche Schwelle, Radius 0 mit Schwelle, ungültige Breite,
+NaN, Unendlich, falsche Einheiten, vertauschte Quellen und ein
+unzulässiger Bandindex je Quelle. Masken, Klassencodes und Zellzahlen
+exakt vergleichen. Schwellen und Auswahl ohne Epsilon. Für abgeleitete
+Float64-Werte höchstens `1e-12 × max(1, |Referenz|)` in der jeweiligen
+Einheit, sofern eine andere Rechenreihenfolge vorliegt.
+
+### 6. Vorversuch und unabhängige Sollwerte
+
+Am 21. Dezember 2026 mit dem [Solothurner DTM aus T5.1](#6-vorversuch-am-solothurner-geländemodell)
+und der installierten T5.1-CLI geprüft. EPSG 2056, 290 × 242 gültige
+Zellen, 0,5 m Zellweite, Band 0. Unbegrenzt auffüllen, D8 mit `route`,
+A in m². Neigung aus dem Original mit den T1-Vorgaben in Grad.
+Quellpositionen als Spalte/Zeile ab 0. **Die folgenden Werte stammen
+aus der Vorrechnung mit Python, NumPy 2.5.3 und GDAL 3.13.3.** Das
+[Etappenprotokoll](implementation-log.md#t52--einzugsgebiete-und-gewässernetz)
+belegt den Vergleich mit den Java-Ergebnissen.
+
+| Prüfung | Sollwert |
+|---|---|
+| Zwei Auslässe 210/241 und 62/241 | ID 0 hat 35 280 Zellen (8820 m²), ID 1 hat 6676 (1669 m²). 28 224 übrige gültige Zellen tragen −1. |
+| 100 m² Mindestfläche | 2178 Gewässerzellen, davon drei genau an der Schwelle bei 202/93, 228/139 und 46/205. |
+| 500 m² Mindestfläche | 821 Gewässerzellen, alle auch im Netz ab 100 m². |
+| Ausgangspunkt 145/121, Suche bis 5 m auf dem 100-m²-Netz | Von 2607622,75 / 1228789,25 nach 2607626,25 / 1228792,25 bei 152/115. Abstand √21,25 ≈ 4,609772229 m. Zweiter Kandidat 153/116 bei 4,716990566 m. |
+| Derselbe Punkt ohne Suche und mit Suche | 1 Zelle (0,25 m²) bzw. 3239 Zellen (809,75 m²). Bei 4,6 m kein Treffer. |
+| Verschachtelte Auslässe 152/115 und 210/241 | 3239 und 32 041 Zellen, zusammen 35 280. Die übrigen 34 900 Zellen liegen ausserhalb. |
+| a und TWI bei 145/121 | 0,5 m, 51,71761552115285° und −0,9298151178387196. |
+| a und TWI bei 152/115 | 1619,5 m, 4,993632872539615° und 9,827399513330768. |
+| TWI insgesamt | 69 120 gültige Zellen und 1060 fehlende Randwerte. Minimum −2,5205581630938663, Maximum 15,869991924901216. |
+
+Für jede Startzelle den D8-Weg einzeln bis zum ersten ausgewählten
+Punkt oder Ende verfolgen. Die Suche zum Vergleich über alle gültigen
+Zentren ausführen. Für TWI einmal den Tangens aus dem Neigungsraster
+und einmal direkt den Betrag des zentralen Gradienten aus dem DTM
+verwenden. Die beiden Float64-Rechnungen weichen höchstens um
+1,78 × 10⁻¹⁵ bei 118/3 voneinander ab. [`verify.py`](../src/test/reference/verify.py)
+prüft die vollständigen Raster samt Metadaten gegen die unabhängigen
+Rechnungen.
+
+**WhiteboxTools 2.4.0.** Vorversuch lokal mit `--max_procs=1` und
+unkomprimierten Float64-Kopien auf dem Originalgitter. Bei fehlenden
+Werten −9999 als Rohmarker. Die Vergleiche wurden mit den
+tatsächlichen Java-Ausgaben wiederholt.
+
+- [Watershed](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/watershed.rs)
+  mit `--d8_pntr` in Standardbelegung und `--pour_pts` als Raster der
+  gewählten Zellen mit IDs 1 und 2, Hintergrund 0. Nach Umkodierung auf
+  0 und 1 sowie −1 ausserhalb stimmen beide Gebietspaare überall überein.
+  Die Positionen vorher festlegen, damit der Vergleich nur die Abgrenzung prüft.
+- [ExtractStreams](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/stream_network_analysis/extract_streams.rs)
+  mit `--flow_accum` in m² und `--zero_background` verwendet eine
+  strikte Grenze. `--threshold=100` liefert 2175 Zellen. Der Unterschied
+  betrifft genau die drei genannten Zellen. Bei dieser Zellfläche
+  liegen alle A auf Vielfachen von 0,25 m². Mit 99,875 m² stimmen
+  alle 2178 Zellen überein. Bei 500 m² gibt es keine Gleichstände.
+  Die Vergleichsschwelle gilt allein für diesen Referenzlauf.
+- `D8FlowAccumulation --pntr --out_type="specific contributing area"`
+  ohne Logarithmus oder Clipping entspricht an allen 70 180 Stellen A / 0,5.
+- [WetnessIndex](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/terrain_analysis/wetness_index.rs)
+  mit `--sca` in m und `--slope` in Grad liefert Float32. Masken identisch.
+  Grösste Abweichung zur Float64-Vorrechnung 4,7644 × 10⁻⁷ bei 98/18.
+  Nach Rundung der Referenz auf Float32 stimmen alle Werte exakt überein.
+- Zusatztest für die Bezugsbreite mit zwei parallelen Fünferketten
+  auf Zellen von 2 × 3 m. WhiteboxTools liefert je Zeile die spezifischen
+  Flächen 2,4 / 4,8 / 7,2 / 9,6 / 12 m. Mit Neigungen von 45° an den
+  ersten vier Stellen entspricht der Index dem Logarithmus dieser
+  Zahlen. Bei 0° an der letzten Stelle liefert das Werkzeug NoData.
+
+### 7. Reihenfolge und Abnahme
+
+1. **Flächen und Netz.** Mit der Fünferkette beginnen. Neue Einheit
+   samt Breite an die Akkumulation anschliessen. Dann `streams` mit
+   Pflichtgrenze, Bandprüfung und Fensterweg. Die bisherigen T5.1-Karten
+   müssen unverändert bleiben.
+2. **Gebiete.** Einzelpunkt und mehrere Punkte auf der vollständigen
+   geprüften Karte beschriften. Danach die explizite Suche mit demselben
+   Flächentest ergänzen. Einzel- und Mehrfachgebiete sowie Verschachtelung
+   gegen die unabhängige Wegverfolgung prüfen.
+3. **TWI.** Beide Eingaberaster prüfen, physische Einheiten und
+   Nullneigung testen. Erst nach den Handrechnungen den Vergleich mit
+   Solothurn und WhiteboxTools durchführen.
+4. **Integration und Last.** Je Schritt API, CLI, Hilfe und Tests
+   gemeinsam liefern. Prüfen mit 16er-, 64er- und 256er-TIFF-Blöcken,
+   ungeraden Randfenstern, Bounds, 1 und 4 Workern, direktem und
+   temporärem COG, Einzelkacheln und Wiederaufnahme. Ein Auslass
+   ausserhalb des Ausgabefensters muss weiterwirken. Lokale und
+   veränderte HTTP-Quellen, Unterbrechung und vorhandenes Ziel prüfen.
+   Das globale Ergebnis genau einmal berechnen. Bei `streams` und
+   `twi` die gelesenen Fenster auf den Zielbereich begrenzen.
+5. **Messung.** Dieselben Quellen wie in T5.1 und ein künstliches
+   1024²-Netz mit langem Weg über Kachelgrenzen verwenden. Einen und
+   mehrere Auslässe ohne Suche und mit verschieden grossen Suchkreisen
+   messen. Unter `-Xmx128m` zusätzlich ein 2000²-D8-Raster prüfen.
+   21 Byte pro Zelle überschreiten dort das Budget. Ein kleiner
+   Ausschnitt aus bereits vorliegenden A-, a- und Neigungsdateien
+   derselben Grösse muss dagegen lokal funktionieren. Nach einem
+   Warmlauf dreimal Lesen, Rechnung und Schreiben messen. Median,
+   Spannweite, Zellen/s, Heap, Spitzen-RSS, gelesene Werte und geprüfte
+   Kandidaten festhalten. Keine räumliche Indexstruktur auf Vorrat.
+6. **Dokumentation.** Englische Befehlsreferenzen unter `docs/hydrology/`
+   samt Erweiterung von `flow-accumulation.adoc`, README, Javadoc,
+   CLI-Hilfe, Einstieg, Ausgabe, `docs/master.adoc` und Rezeptindex
+   nachführen. Vier Aufgaben in `docs/recipes/hydrology/` mit
+   ausführbarem Java unter `examples/hydrology/` und passender CLI.
+   Gegenseitige Links, Bildlegenden, Einheiten und Alt-Texte prüfen.
+
+| Bebildertes Rezept | Prüffrage und Darstellung |
+|---|---|
+| Zwei Gebiete trennen | Zwei Abflussketten mit D8-Pfeilen, gewählten Punkten, IDs und Flächen. Daneben die verschachtelte Auswahl. |
+| Das Gewässernetz eingrenzen | Solothurn mit 100 und 500 m² auf derselben Grundlage. Eine Zelle genau an der Schwelle markieren. |
+| Einen Auslass aufs Netz setzen | Ausgangspunkt 145/121, Suchkreis, Ziel 152/115 und Gebiet vor und nach der Suche mit identischer Ausdehnung. |
+| Vernässung einordnen | Spezifische Fläche, Neigung und TWI. Auf einem kleinen Testfeld den Einfluss von Breite und Nullneigung zeigen, in Solothurn die beiden Kontrollzellen markieren. |
+
+Das letzte Rezept ist zugleich das dritte Beispiel für
+`flow-accumulation` nach den beiden aus T5.1. In den Netzrezepten die
+Flächenkarte einmal als gemeinsame Eingabe vorbereiten.
+Die [vier Rezepte](recipes/hydrology/catchments.adoc) verwenden
+[Catchments.java](../examples/hydrology/Catchments.java) und den
+Solothurner Ausschnitt ©swisstopo 2025. `./gradlew docImages` erzeugt
+alle Bilder aus den tatsächlichen Läufen. Build, Distribution, Referenzen,
+Last und Handbuchprüfung stehen im
+[Etappenprotokoll](implementation-log.md#t52--einzugsgebiete-und-gewässernetz).
 
 ## T6.1 – Geomorphons und Geländemassstäbe
 

@@ -470,23 +470,32 @@ def hydrology(root):
         if command in ("fill-depressions", "breach-depressions"):
             print(name, "changed", np.count_nonzero(expected != z), "volume", abs(expected-z).sum()*.25)
         target = root / ("hydro-" + name + ".tif")
-        run([terrain, "hydrology", command, path, target, *flags], check=True)
+        inputs = path if command == "twi" else (path,)
+        run([terrain, "hydrology", command, *inputs, target, *flags], check=True)
         with gdal.Open(str(target)) as result:
             assert result.GetGeoTransform() == transform and result.GetSpatialRef().IsSame(crs)
             band = result.GetRasterBand(1)
             assert result.RasterCount == 1 and band.DataType == gdal.GDT_Float64
-            assert band.GetMaskBand().ReadAsArray().all() and np.isnan(band.GetNoDataValue())
+            assert np.isnan(band.GetNoDataValue())
+            np.testing.assert_array_equal(band.GetMaskBand().ReadAsArray().ravel() != 0, np.isfinite(expected))
             assert band.GetDescription() == description and band.GetUnitType() == unit
             assert band.GetScale() is None and band.GetOffset() is None
             actual = band.ReadAsArray().ravel()
-            different = np.flatnonzero(actual != expected)
+            if command == "twi":
+                diff = abs(actual-expected)
+                peak = np.nanargmax(diff)
+                print(name, "different", np.count_nonzero(diff > 0), "max", diff[peak], "at", peak%cols, peak//cols)
+                np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))
+                different = np.flatnonzero(diff > 1e-12*np.maximum(1, abs(expected)))
+            else:
+                different = np.flatnonzero(actual != expected)
             if different.size:
                 i = different[0]
                 diff = abs(actual-expected)
-                peak = np.argmax(diff)
+                peak = np.nanargmax(diff)
                 raise AssertionError((name, different.size, "first", i%cols, i//cols,
                                       "maximum", diff[peak], peak%cols, peak//cols))
-            print("hydrology", name, actual.size, "identical", flush=True)
+            print("hydrology", name, actual.size, "within tolerance" if command == "twi" else "identical", flush=True)
         return target
 
     def flow(heights, route=True):
@@ -520,10 +529,59 @@ def hydrology(root):
                 counts[i] += 1
                 i = targets[i]
         assert counts[codes == 0].sum() == z.size
-        return codes, counts, distance < 0
+        return codes, counts, distance < 0, targets
+
+    def catchments(arrows, targets, counts, area_file):
+        area = counts*.25
+        for threshold, size in [(100, 2178), (500, 821)]:
+            streams = (area >= threshold).astype(float)
+            assert streams.sum() == size
+            assert all(targets[i] < 0 or streams[targets[i]] for i in np.flatnonzero(streams))
+            check("streams"+str(threshold), "streams", area_file, streams, "stream", "1",
+                  "--min-area", str(threshold))
+
+        # Exhaustive centre search and separate path walk from each cell.
+        origin = 121*cols + 145
+        nearest = min(np.flatnonzero(area >= 100),
+                      key=lambda i: (hypot(i%cols-145, i//cols-121), -area[i], i))
+        assert nearest == 115*cols+152
+        south, west = 241*cols+210, 241*cols+62
+        for name, outlets, sizes in [("pair", [south, west], [35280, 6676]),
+                                     ("nested", [nearest, south], [3239, 32041]),
+                                     ("direct", [origin], [1]), ("snap", [nearest], [3239])]:
+            labels = np.full(z.size, -1)
+            for i in range(z.size):
+                j = i
+                while j >= 0 and j not in outlets:
+                    j = targets[j]
+                if j >= 0:
+                    labels[i] = outlets.index(j)
+            assert np.bincount(labels[labels >= 0]).tolist() == sizes
+            points = [origin] if name == "snap" else outlets
+            xy = ",".join(f"{transform[0]+(i%cols+.5)*.5},{transform[3]-(i//cols+.5)*.5}" for i in points)
+            options = ["--snap-distance", "5", "--min-area", "100"] if name == "snap" else []
+            check(name, "watershed", arrows, labels, "watershed_id", "1",
+                  "--xy" if len(points) == 1 else "--outlets", xy, *options)
+
+        sca = check("specific", "flow-accumulation", arrows, area/.5, "specific_contributing_area",
+                    "m", "--unit", "m")
+        check("wide", "flow-accumulation", arrows, area, "specific_contributing_area",
+              "m", "--unit", "m", "--flow-width", "1")
+        slope = root / "hydro-slope.tif"
+        run([terrain, "morphometry", "slope", source, slope], check=True)
+        # Central differences span exactly one metre. Avoid the round trip via degrees.
+        dem = z.reshape(rows, cols)
+        gradient = np.hypot(dem[1:-1, 2:]-dem[1:-1, :-2], dem[:-2, 1:-1]-dem[2:, 1:-1])
+        twi = np.full_like(dem, np.nan)
+        twi[1:-1, 1:-1] = np.log((area.reshape(dem.shape)[1:-1, 1:-1]/.5) / gradient)
+        with gdal.Open(str(slope)) as grade:
+            angles = grade.ReadAsArray()
+        from_slope = np.log(area.reshape(dem.shape) / .5 / np.tan(np.deg2rad(angles)))
+        np.testing.assert_allclose(twi, from_slope, rtol=1e-12, atol=1e-12)
+        check("twi", "twi", (sca, slope), twi.ravel(), "topographic_wetness_index", "1")
 
     def network(name, path, heights, route=True):
-        codes, counts, closed = flow(heights, route)
+        codes, counts, closed, targets = flow(heights, route)
         end = np.argmax(counts)
         print(name, "ends", (codes == 0).sum(), "interior", (codes == 0).sum() - (codes[edge] == 0).sum(),
               "peak", counts[end], "at", end%cols, end//cols)
@@ -531,7 +589,9 @@ def hydrology(root):
                        *([] if route else ["--flats", "stop"]))
         for mode, values, band, unit in [("cells", counts, "contributing_cells", "1"),
                                          ("m2", counts*.25, "contributing_area", "m2")]:
-            check(name+mode, "flow-accumulation", arrows, values, band, unit, "--unit", mode)
+            result = check(name+mode, "flow-accumulation", arrows, values, band, unit, "--unit", mode)
+            if name == "filled-route" and mode == "m2":
+                catchments(arrows, targets, counts, result)
         if name == "filled-route":
             for key, value in [("--window", "210,241,1,1"), ("--bounds", "2607655,1228729,2607655.5,1228729.5")]:
                 target = root / (name + key + ".tif")

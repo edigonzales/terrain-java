@@ -6,7 +6,9 @@ import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.hydrology.Hydrology.*;
 import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
+import ch.so.agi.terrain.measurement.Measurement.Point;
 import java.io.IOException;
+import java.util.List;
 import java.util.OptionalDouble;
 import java.util.concurrent.ExecutorService;
 import java.util.function.IntToDoubleFunction;
@@ -42,7 +44,7 @@ public final class Drainage {
         return new Window(0, 0, grid.width(), grid.height());
     }
 
-    private static RasterGrid subset(RasterGrid grid, Window w) {
+    static RasterGrid subset(RasterGrid grid, Window w) {
         return RasterGrid.of(w.width(), w.height(), grid.edgeX(w.column()), grid.edgeY(w.row()),
                 grid.reference().stepX(), grid.reference().stepY(), grid.geoKeys());
     }
@@ -63,7 +65,7 @@ public final class Drainage {
         return (int) n;
     }
 
-    private interface Blocks {
+    interface Blocks {
         IntToDoubleFunction read(Window window) throws IOException;
     }
 
@@ -112,7 +114,14 @@ public final class Drainage {
         return new Map(Kind.DIRECTION, horizontal, horizontal, edge, surface.directions(flats));
     }
 
-    public static Map accumulate(RasterSource source, int band, Unit unit) throws IOException {
+    // Codes, inflow, FIFO and one shared accumulation/ID buffer. Reserve outlet
+    // records plus references in both the working list and its immutable copy.
+    private static int networkSize(RasterGrid grid, int outlets) throws IOException {
+        if (outlets > (long) grid.width()*grid.height()) throw new IllegalArgumentException("More outlets than cells");
+        return capacity(grid, outlets == 0 ? "flow-accumulation" : "watershed", 21, 80L*outlets);
+    }
+
+    public static Map directions(RasterSource source, int band, int outlets) throws IOException {
         var m = source.metadata();
         if (band < 0 || band >= m.bandCount()) throw new IllegalArgumentException("Direction band outside raster");
         Elevation.checkNumericBand(m, band);
@@ -124,7 +133,7 @@ public final class Drainage {
         var crs = Elevation.projected(m, CrsCatalog.load());
         var original = RasterGrid.from(m);
         var grid = Elevation.horizontal(original, full(original), crs.horizontal().orElseThrow().epsg());
-        int n = capacity(grid, "flow-accumulation", 21, 0);
+        int n = networkSize(grid, outlets);
         double[] codes = read(grid, n, w -> {
             var raw = source.readBand(band, w.column(), w.row(), w.width(), w.height());
             byte[] mask = source.hasMask() ? source.readMask(w.column(), w.row(), w.width(), w.height()) : null;
@@ -133,24 +142,13 @@ public final class Drainage {
                 return (mask != null && mask[i] == 0) || m.isNoData(value) ? Double.NaN : value;
             };
         });
-        return accumulate(grid, codes, unit);
-    }
-
-    public static Map accumulate(Map source, Unit unit) throws IOException {
-        if (source.kind != Kind.DIRECTION) throw new IllegalArgumentException("Expected D8 directions");
-        capacity(source.grid, "flow-accumulation", 21, 0);
-        return accumulate(source.grid, source.values, unit);
-    }
-
-    private static Map accumulate(RasterGrid grid, double[] codes, Unit unit) throws IOException {
-        var d8 = new D8(grid, codes, NoDataEdge.BARRIER);
-        return new Map(unit == Unit.M2 ? Kind.AREA : Kind.CELLS, grid, grid, NoDataEdge.BARRIER,
-                d8.accumulation(unit));
+        return new Map(Kind.DIRECTION, grid, grid, NoDataEdge.BARRIER, codes);
     }
 
     private enum Kind {
         DEPTH("depression_depth", "m"), FILLED("filled_elevation", "m"), BREACHED("breached_elevation", "m"),
-        DIRECTION("d8_direction", "1"), CELLS("contributing_cells", "1"), AREA("contributing_area", "m2");
+        DIRECTION("d8_direction", "1"), CELLS("contributing_cells", "1"), AREA("contributing_area", "m2"),
+        SPECIFIC("specific_contributing_area", "m"), BASINS("watershed_id", "1");
 
         final String name, unit;
 
@@ -166,8 +164,14 @@ public final class Drainage {
         private final RasterGrid grid, horizontal;
         private final NoDataEdge edge;
         private final double[] values;
+        private final int outletCount;
 
         private Map(Kind kind, RasterGrid grid, RasterGrid horizontal, NoDataEdge edge, double[] values) {
+            this(kind, grid, horizontal, edge, values, 0);
+        }
+
+        private Map(Kind kind, RasterGrid grid, RasterGrid horizontal, NoDataEdge edge, double[] values, int outlets) {
+            outletCount = outlets;
             this.kind = kind;
             this.grid = grid;
             this.horizontal = horizontal;
@@ -177,6 +181,32 @@ public final class Drainage {
 
         public RasterGrid grid() { return grid; }
         public NoDataEdge edge() { return edge; }
+
+        private D8 network(int outlets) throws IOException {
+            if (kind != Kind.DIRECTION) throw new IllegalArgumentException("Expected D8 directions");
+            networkSize(grid, outlets);
+            return new D8(grid, values, edge);
+        }
+
+        public Map accumulate(Unit unit, OptionalDouble width) throws IOException {
+            Kind result = switch (unit) {
+                case CELLS -> Kind.CELLS;
+                case M2 -> Kind.AREA;
+                case M -> Kind.SPECIFIC;
+            };
+            return new Map(result, grid, grid, edge, network(0).accumulation(unit, width));
+        }
+
+        public Map watershed(List<Point> points, Snap snap, List<Outlet> outlets) throws IOException {
+            double[] ids = network(points.size()).watershed(points, snap, outlets);
+            return new Map(Kind.BASINS, grid, grid, edge, ids, points.size());
+        }
+
+        Blocks contributions(boolean specific) {
+            Kind required = specific ? Kind.SPECIFIC : Kind.AREA;
+            if (kind != required) throw new IllegalArgumentException("Expected " + required.name);
+            return w -> i -> values[(w.row()+i/w.width())*grid.width()+w.column()+i%w.width()];
+        }
 
         private void check(Window w) {
             if (w.right() > grid.width() || w.bottom() > grid.height()) {
@@ -193,12 +223,15 @@ public final class Drainage {
         public void save(TerrainOutput target, Window w) throws IOException {
             check(w);
             var writer = target.writer();
-            if ((kind == Kind.DIRECTION || kind == Kind.CELLS || kind == Kind.AREA)
+            if (kind != Kind.DEPTH && kind != Kind.FILLED && kind != Kind.BREACHED
                     && writer.overview() != RasterWriter.Overview.NEAREST) {
-                throw new IllegalArgumentException("D8 directions and accumulation require --overview nearest");
+                throw new IllegalArgumentException("D8 directions, accumulation and watersheds require --overview nearest");
             }
             double marker = target.noData().orElse(Double.NaN);
             if (kind == Kind.DIRECTION) D8.checkMarker(marker);
+            if (kind == Kind.BASINS && marker >= -1 && marker < outletCount && marker == (int) marker) {
+                throw new IllegalArgumentException("NoData marker conflicts with watershed ID or background");
+            }
             long copies = (long) Math.min(w.width(), writer.tileWidth()) * Math.min(w.height(), writer.tileHeight());
             if (target.parts().isPresent()) {
                 var parts = target.parts().get();

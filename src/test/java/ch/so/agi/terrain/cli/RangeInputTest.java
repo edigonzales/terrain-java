@@ -187,4 +187,33 @@ class RangeInputTest {
         assertEquals(-1, Files.mismatch(dir.resolve("local.tif"), dir.resolve("ok.tif")));
         assertFalse(Files.exists(dir.resolve("changed.tif")));
     }
+
+    @Test
+    void localHydrologyReadsOnlyTheWindowAndDetectsSourceChanges() throws IOException {
+        var log = new ByteArrayOutputStream();
+        var stream = new PrintStream(log);
+        String input = dir.resolve("source.tif").toString();
+        for (String unit : List.of("m","m2")) {
+            var path = dir.resolve("area-"+unit+".tif");
+            var d8 = dir.resolve("d8-"+unit+".tif");
+            assertEquals(0,TerrainCli.run(new String[]{"hydrology","flow-direction",input,d8.toString()},stream,stream));
+            assertEquals(0,TerrainCli.run(new String[]{"hydrology","flow-accumulation",d8.toString(),path.toString(),
+                    "--unit",unit,"--compression","none","--tile","64,64"},stream,stream));
+            data = Files.readAllBytes(path);
+            boolean wet = unit.equals("m");
+            var slope = dir.resolve("slope.tif");
+            if (wet) assertEquals(0,TerrainCli.run(new String[]{"morphometry","slope",input,slope.toString()},stream,stream));
+            for (String mode : List.of("local","ok","changed")) {
+                bytes.set(0);
+                var source = mode.equals("local") ? path.toString() : url+"/"+mode;
+                var target = dir.resolve(unit+mode+".tif");
+                var args = wet ? new String[]{"hydrology","twi",source,slope.toString(),target.toString(),"--window","129,257,17,19"}
+                        : new String[]{"hydrology","streams",source,target.toString(),"--min-area","10","--window","129,257,17,19"};
+                assertEquals(mode.equals("changed") ? 1 : 0,TerrainCli.run(args,stream,stream),log.toString());
+                if (mode.equals("ok")) assertTrue(bytes.get() > 0 && bytes.get() < data.length);
+                if (mode.equals("changed")) assertFalse(Files.exists(target));
+            }
+            assertEquals(-1,Files.mismatch(dir.resolve(unit+"local.tif"),dir.resolve(unit+"ok.tif")));
+        }
+    }
 }

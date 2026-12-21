@@ -1,0 +1,36 @@
+[[streams]]
+= streams
+
+Mark potential stream cells using an inclusive horizontal area threshold.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology streams <area> <output> --min-area <m2> [options]
+----
+
+.Java API
+[source,java]
+----
+var d8 = Hydrology.on(dem).flowDirection();
+var area = Hydrology.flowAccumulation(d8, Unit.M2);
+var mask = Hydrology.streams(area, window, 100);
+Hydrology.writeStreams(area, window, 100, output);
+----
+
+Use a completed area result or an open source with declared unit `m2`.
+The optional band index follows the source in Java and defaults to 0
+(`--band`). Use <<flow-accumulation,flow-accumulation --unit m2>> to
+include each cell in its own area.
+
+.Algorithm and output
+Both the area A and the required `--min-area` must be positive and
+finite in m². The dimensionless `stream` band is 1 wherever A meets or
+exceeds the threshold and 0 below it. The comparison uses physical
+values directly, without rounding. Neither class can serve as NoData.
+Missing cells remain missing. No smoothing or gap filling takes place.
+The mask identifies possible flow paths within the source. Use the
+same threshold to <<watershed,locate an outlet>>.
+
+.Example
+<<recipe-streams,Choose where a stream starts>>.

@@ -8,6 +8,7 @@ Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
 Für einen oder mehrere Standorte berechnet Terrain Horizont, Sichtlinien und Sichtbarkeitskarten.
 Die Hydrologie ermittelt Senkentiefen, füllt oder durchbricht Senken und berechnet D8-Richtung und Abflussakkumulation.
+Sie grenzt Einzugsgebiete ab und liefert ein potenzielles Gewässernetz sowie den topografischen Nässeindex (TWI).
 Für zwei Aufnahmen berechnet Terrain die Höhenänderung sowie Abtrag und Auftrag.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
@@ -155,7 +156,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 
 ## Voraussetzungen und Ergebnis
 
-- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit einem numerischen Höhenband oder für die Akkumulation einem D8-Richtungsband.
+- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit numerischem Höhenband. Je nach Hydrologieverfahren dienen D8-Richtungen, Flächen oder Neigungen als Eingabe.
   Das projizierte CRS muss im Katalog von `crs-java` als metrisch bekannt
   sein, etwa EPSG:2056. Ein deklarierter Höhenbezug muss auflösbar sein
   und Meter verwenden. Terrain setzt diese Einheiten voraus.
@@ -223,7 +224,12 @@ terrain hydrology fill-depressions "$dem" filled.tif
 terrain hydrology breach-depressions "$dem" breached.tif --max-depth 0.25 --max-length 2
 terrain hydrology flow-direction filled.tif direction.tif
 terrain hydrology flow-accumulation direction.tif cells.tif
-terrain hydrology flow-accumulation direction.tif area.tif --unit m2 --window 210,241,1,1
+terrain hydrology flow-accumulation direction.tif area.tif --unit m2
+terrain hydrology streams area.tif streams.tif --min-area 100
+terrain hydrology watershed direction.tif basins.tif --outlets 2607655.25,1228729.25,2607581.25,1228729.25
+terrain hydrology flow-accumulation direction.tif specific.tif --unit m
+terrain morphometry slope "$dem" grade.tif
+terrain hydrology twi specific.tif grade.tif wetness.tif
 ```
 
 Die [Java-API](src/main/java/ch/so/agi/terrain/hydrology/Hydrology.java)
@@ -239,11 +245,21 @@ Die Codes beginnen im Nordosten bei 1 und verdoppeln sich im Uhrzeigersinn
 bis 128 im Norden. 0 ist ein gültiges Ende. Jede Zelle zählt sich selbst mit.
 Am Beispielauslass sind es 35 280 Zellen oder 8820 m² innerhalb der Quelle.
 
-Das ganze Quellraster muss in den Speicher passen. Fenster und Kacheln
-begrenzen nur die Ausgabe. Die globale Rechnung läuft einmal pro Aufruf.
-Für Richtung und Akkumulation gilt `--overview nearest`.
-Die [vier Rezepte](docs/recipes/hydrology/runoff.adoc) zeigen, wie die Wahl
-des Höhenmodells den Abflussweg beeinflusst.
+`watershed` vergibt ab 0 die ID des ersten erreichten Auslasses, sonst −1.
+Für einen Punkt genügt `--xy x,y`. Mit `--snap-distance 5 --min-area 100`
+zählt das nächste Zellzentrum innerhalb von 5 m mit mindestens 100 m²
+Einzugsfläche. Dieselbe inklusive Schwelle gilt für `streams`.
+
+Für `twi` teilt `flow-accumulation --unit m` die horizontale Fläche durch
+die mittlere Zellweite oder eine explizite `--flow-width` in Metern.
+Die Neigung stammt hier aus dem ursprünglichen DTM. Auf ebenen Zellen
+ist der Index undefiniert.
+
+Nur `streams` und `twi` lesen ihre Eingaben fensterweise. Die übrigen
+Hydrologieverfahren benötigen das ganze Quellraster im Speicher.
+Für D8, Akkumulation, Gebiete und Gewässermasken gilt `--overview nearest`.
+Die Rezepte zeigen [Senken und Abfluss](docs/recipes/hydrology/runoff.adoc)
+sowie [Einzugsgebiete und Vernässung](docs/recipes/hydrology/catchments.adoc).
 
 ## Sichtbarkeit
 

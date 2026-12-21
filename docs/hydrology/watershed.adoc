@@ -1,0 +1,60 @@
+[[watershed]]
+= watershed
+
+Assign every cell to the first selected outlet along its downstream path.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology watershed <d8> <output> (--xy x,y | --outlets x,y,x,y,...) [--snap-distance <m> --min-area <m2>] [options]
+----
+
+.Java API
+[source,java]
+----
+var d8 = Hydrology.on(dem).flowDirection();
+var point = new Point(2607622.75, 1228789.25);
+var direct = Hydrology.watershed(d8, List.of(point));
+var snapped = Hydrology.watershed(d8, List.of(point), new Snap(5, 100));
+var selected = snapped.outlets().getFirst();
+snapped.basins().write(window, output);
+----
+
+Pass a completed direction result or an open source with an optional
+band index immediately after it (default 0). Use the same complete
+<<flow-accumulation,D8 input>> as for accumulation. Terrain checks all
+links and cycles even when writing only a small window.
+
+[cols="2,5,2",options="header"]
+|===
+|Option |Meaning and limits |Default
+|`--xy` |One easting,northing pair in source metres |Choose one point option
+|`--outlets` |Two or more pairs in input order, separated by commas |Choose one point option
+|`--snap-distance` |Nonnegative search radius in metres |0, keep the containing cell
+|`--min-area` |Positive horizontal area in m², inclusive |Required only for a positive radius
+|===
+
+.Outlet selection
+Every point must lie inside the source. West and north edges are
+included, east and south edges excluded. Internal edges select the
+cell to the east or south. With no search the cell must be valid,
+and the reported displacement is zero. An outlet may still flow onwards.
+
+For a positive radius (`Snap` in Java), compute area from the supplied
+directions. Consider centres within the closed circle around the original
+point that meet the <<streams,stream threshold>>. A point in a gap
+can reach a valid cell this way. Choose the closest centre, breaking ties
+by larger contributing area, then smaller row and column. This geometric
+search can cross a divide. No match or two outlets on one cell is an error.
+The CLI reports each search result on stderr. The immutable Java list
+retains the requested point, source column and row and displacement in metres.
+
+.Output
+The dimensionless `watershed_id` band uses input positions starting at 0.
+An outlet includes itself. A downstream outlet receives only the additional
+area below upstream outlets. Select it alone for the whole catchment.
+A valid cell reaching no selected outlet gets −1. Gaps remain missing.
+Reserve −1 and every ID even if absent from the output window.
+
+.Examples
+<<recipe-chains,Separate two catchments>> and <<recipe-snap,move a survey point to a stream>>.

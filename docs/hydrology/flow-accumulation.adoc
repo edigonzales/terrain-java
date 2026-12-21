@@ -6,7 +6,7 @@ Count upstream contributions including each target itself.
 .CLI syntax
 [source,text]
 ----
-terrain hydrology flow-accumulation <file-or-url> <output> [--unit cells|m2] [options]
+terrain hydrology flow-accumulation <file-or-url> <output> [--unit cells|m2|m] [--flow-width <m>] [options]
 ----
 
 .Java API
@@ -15,6 +15,8 @@ terrain hydrology flow-accumulation <file-or-url> <output> [--unit cells|m2] [op
 var directions = Hydrology.on(dem).flowDirection();
 var cells = Hydrology.flowAccumulation(directions);
 var area = Hydrology.flowAccumulation(directions, Unit.M2);
+var specific = Hydrology.flowAccumulation(directions, Unit.M);
+var wider = Hydrology.specificContributingArea(directions, 5);
 area.write(window, output);
 ----
 
@@ -35,7 +37,17 @@ count. The sum at all ends equals the number of valid cells.
 `--unit cells` writes `contributing_cells` (unit `1`). With `--unit m2`,
 multiply the final counts by horizontal cell width times height for
 `contributing_area` (m²), also for point sampling. This measures area
-within the source. Discharge requires additional information.
+within the source. Use this band for <<streams,streams>>.
+
+With `--unit m`, divide horizontal area by a constant flow width b
+for `specific_contributing_area` (m). The default b is the arithmetic
+mean of cell width and height, including for diagonal flow. This is an
+approximation. Set `--flow-width` to a positive value in metres only
+with `--unit m`. For a file use
+`Hydrology.specificContributingArea(source, band, widthMetres)`.
+Doubling b halves the specific area used by <<twi,twi>>. Discharge
+requires additional information.
 
 .Examples
-<<recipe-branches,Combine two branches>> and <<recipe-runoff,trace runoff in Solothurn>>.
+<<recipe-branches,Combine two branches>>, <<recipe-runoff,trace runoff in Solothurn>>
+and <<recipe-wetness,interpret a wetness contrast>>.

@@ -1,0 +1,46 @@
+[[twi]]
+= twi
+
+Estimate relative topographic wetness from specific contributing area and local slope.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology twi <sca> <slope> <output> [--sca-band <index>] [--slope-band <index>] [options]
+----
+
+.Java API
+[source,java]
+----
+var d8 = Hydrology.on(dem).flowDirection();
+var sca = Hydrology.flowAccumulation(d8, Unit.M);
+var index = Hydrology.twi(sca, slope, window);
+Hydrology.writeTwi(TerrainOutput.file(output), sca, slope, 0, window);
+----
+
+Use a completed <<flow-accumulation,specific area>> result or an open
+source, and an open <<slope,slope>> raster. Each file has its own
+zero-based band index, default 0. For example, use
+`Hydrology.twi(source, 1, slope, 0, window)`. The entire grids must
+match in horizontal CRS, pixel convention, dimensions, origin and
+spacing. Terrain uses both inputs as supplied.
+
+[cols="2,2,4",options="header"]
+|===
+|Option |Required band unit |Physical values
+|`--sca-band` |`m` |Positive specific contributing area a, including the target
+|`--slope-band` |`degree` or `percent` |Slope β from 0° up to but excluding 90°, or nonnegative grade p in percent
+|===
+
+.Algorithm and output
+The gradient g is tan(β) after conversion to radians, or p / 100.
+The dimensionless `topographic_wetness_index` is
+`ln(a / 1 m) − ln(g)`. Subtracting natural logarithms avoids overflow
+in the quotient. For percent use `ln(p) − ln(100)` for the second term.
+A flat cell or a gap in either input gives NoData. There is no minimum
+slope. A positive angle that underflows to zero in radians is an error.
+Zero and negative indices are valid. Compare sites with the same
+routing, width and slope choices. The index alone cannot predict flooding.
+
+.Example
+<<recipe-wetness,Interpret a wetness contrast>>.

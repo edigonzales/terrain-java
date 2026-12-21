@@ -1,0 +1,149 @@
+[[recipes-catchments]]
+== Catchments and wetness
+
+Start at the repository root with fresh output names. Run the examples
+in order. `Catchments.java` creates two small rasters and reads the
+Solothurn DTM (EPSG 2056, 0.5 m cells, ©swisstopo 2025). The shell
+examples reuse the two small inputs. Map positions are zero-based column
+and row, with north at the top.
+
+[source,bash]
+----
+./gradlew installDist
+javac -cp 'build/install/terrain/lib/*' -d build/catchments examples/hydrology/Catchments.java
+java -cp 'build/catchments:build/install/terrain/lib/*' Catchments
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-chains]]
+=== Separate two catchments
+
+Which outlet receives each cell? Open `build/chains.tif` as `arrows`.
+Each row drains east through five 2 × 3 m cells. Select the two ends,
+then move the first <<watershed,outlet>> upstream of the second.
+
+[source,java]
+----
+include::../../../examples/hydrology/Catchments.java[tag=chains,indent=0]
+----
+
+[source,bash]
+----
+$terrain hydrology watershed build/chains.tif build/separate.tif --outlets 9,98.5,9,95.5
+$terrain hydrology watershed build/chains.tif build/nested.tif --outlets 5,98.5,9,98.5
+----
+
+The two independent outlets each collect 30 m². In the second run,
+ID 0 collects 18 m². Only 12 m² reach ID 1 without crossing ID 0.
+Select the northern end alone to recover its full 30 m². The southern
+row remains valid and receives −1.
+
+.Rings identify the selected cells. Each row ends at a dot.
+image::hydrology/catchments.png[D8 paths and first downstream outlet IDs for two separate and two nested outlets,width=100%]
+
+[[recipe-streams]]
+=== Choose where a stream starts
+
+How much of the network remains if a channel needs five times as much
+contributing area? Open `examples/fixtures/solothurn.tif` as `dem`.
+Fill depressions once and prepare one area map for both <<streams,masks>>.
+Keep the full D8 file for the next two examples.
+
+[source,java]
+----
+include::../../../examples/hydrology/Catchments.java[tag=network,indent=0]
+----
+
+[source,bash]
+----
+dem=examples/fixtures/solothurn.tif
+$terrain hydrology fill-depressions "$dem" build/site-fill.tif
+$terrain hydrology flow-direction build/site-fill.tif build/site-d8.tif
+$terrain hydrology flow-accumulation build/site-d8.tif build/site-area.tif --unit m2
+$terrain hydrology streams build/site-area.tif build/net100.tif --min-area 100
+$terrain hydrology streams build/site-area.tif build/net500.tif --min-area 500
+----
+
+All 821 cells at 500 m² belong to the 2178 cells at 100 m².
+Three cells collect exactly 100 m². Terrain includes all three.
+A strict greater-than comparison would give 2175 cells.
+
+.The ring marks one of the three ties. Both panels cover the same 145 × 121 m. ©swisstopo 2025.
+image::hydrology/streams.png[Potential stream cells in blue at minimum areas of 100 and 500 square metres,width=100%]
+
+[[recipe-snap]]
+=== Move a survey point to a stream
+
+How sensitive is a <<watershed,catchment>> to the outlet location?
+Use the point as recorded, then search up to 5 m for the nearest cell
+centre on the 100 m² network. The search derives area from the directions.
+
+[source,java]
+----
+include::../../../examples/hydrology/Catchments.java[tag=snap,indent=0]
+----
+
+[source,bash]
+----
+point=2607622.75,1228789.25
+$terrain hydrology watershed build/site-d8.tif build/direct.tif --xy "$point"
+$terrain hydrology watershed build/site-d8.tif build/snapped.tif --xy "$point" --snap-distance 5 --min-area 100
+----
+
+Cell (145, 121) receives only its own 0.25 m². The selected centre
+(2607626.25, 1228792.25) lies 4.610 m away at (152, 115).
+Its 3239 cells cover 809.75 m². A 4.6 m search would fail.
+Check that the selected branch matches the surveyed feature.
+
+.The same circle surrounds the original point in both panels. The dot follows the selected outlet. ©swisstopo 2025.
+image::hydrology/outlet.png[Original and relocated outlets on a stream mask with the contributing catchment in teal,width=100%]
+
+[[recipe-wetness]]
+=== Interpret a wetness contrast
+
+Why does the <<twi,wetness index>> increase between the two outlets?
+Route on the filled surface as above. Measure <<slope,slope>> on the
+original DTM to avoid creating artificial flats. Use the default width
+of 0.5 m for <<flow-accumulation,specific contributing area>>.
+
+[source,java]
+----
+include::../../../examples/hydrology/Catchments.java[tag=wetness,indent=0]
+----
+
+[source,bash]
+----
+$terrain hydrology flow-accumulation build/site-d8.tif build/site-sca.tif --unit m
+$terrain morphometry slope "$dem" build/cli-grade.tif
+$terrain hydrology twi build/site-sca.tif build/cli-grade.tif build/site-twi.tif
+----
+
+A has little contributing area (0.5 m specific area) and a steep slope
+(51.72°). B has both a larger specific area (1619.5 m) and a gentler
+slope (4.99°). Both effects raise the index, from −0.930 to 9.827.
+The default slope needs neighbours on all sides, leaving 1060 edge
+cells missing and 69 120 valid values.
+
+Isolate the effect of width on the two chains. Open `build/angles.tif`
+as `slope`. Its northern row slopes at 45° and its southern row is flat.
+
+[source,java]
+----
+include::../../../examples/hydrology/Catchments.java[tag=width,indent=0]
+----
+
+[source,bash]
+----
+$terrain hydrology flow-accumulation build/chains.tif build/normal.tif --unit m
+$terrain hydrology flow-accumulation build/chains.tif build/wide.tif --unit m --flow-width 5
+for width in normal wide; do
+  $terrain hydrology twi build/$width.tif build/angles.tif build/$width-twi.tif
+done
+----
+
+At the northern end, 30 m² divided by 2.5 m gives 12 m. Doubling
+the width halves this to 6 m. The index drops by ln(2).
+The entire flat row has undefined wetness.
+
+.A and B mark the original and selected outlets. Grey denotes missing data. The last line uses the synthetic chains. Solothurn DTM ©swisstopo 2025.
+image::hydrology/wetness.png[Logarithmic specific area in metres and linear slope in degrees and dimensionless TWI at both sites,width=100%]

@@ -6,6 +6,7 @@ import ch.so.agi.crs.GeoKeys;
 import ch.so.agi.raster.*;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.measurement.Measurement.Point;
 import ch.so.agi.terrain.hydrology.Hydrology.*;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -312,6 +313,118 @@ class HydrologyTest {
                 try (var input = RasterReader.open(path)) {
                     assertArrayEquals(counts.samples().doubles(), Hydrology.flowAccumulation(input).samples().doubles());
                 }
+            }
+        }
+    }
+
+    @Test
+    void nestedWatershedsIncludeTheOutletAndPreserveInputOrder() throws IOException {
+        var middle = new Point(5,98.5);
+        var last = new Point(9,98.5);
+        var row = new Window(0,0,5,1);
+        try (var input = open(5,2,3,new double[]{2,2,2,2,0,2,2,2,2,0})) {
+            var pair = Hydrology.watershed(input, List.of(middle,last));
+            assertArrayEquals(new double[]{0,0,0,1,1,-1,-1,-1,-1,-1}, pair.basins().samples().doubles());
+            assertThrows(UnsupportedOperationException.class, () -> pair.outlets().clear());
+            assertEquals(new Outlet(middle,2,0,0), pair.outlets().getFirst());
+            var reverse = Hydrology.watershed(input,0,List.of(last,middle));
+            assertArrayEquals(new double[]{1,1,1,0,0}, reverse.basins().samples(row).doubles());
+            var both = Hydrology.watershed(input,List.of(last,new Point(9,95.5)));
+            assertArrayEquals(new double[]{0,0,0,0,0,1,1,1,1,1}, both.basins().samples().doubles());
+            var one = Hydrology.watershed(input,List.of(last)).basins();
+            assertArrayEquals(new double[5],one.samples(row).doubles());
+            assertEquals(30, Hydrology.flowAccumulation(input,0,Unit.M2).samples().value(4));
+            for (int marker : new int[]{-1,0,1}) {
+                var target = TerrainOutput.file(dir.resolve("ids.tif")).withNoData(marker);
+                assertThrows(IllegalArgumentException.class, () -> pair.basins().write(target, new Window(0,0,1,1)));
+            }
+            for (var points : List.of(List.<Point>of(),List.of(last,last), List.of(new Point(10,99)),
+                    List.of(new Point(0,94)), List.of(new Point(-1,99)))) {
+                assertThrows(IllegalArgumentException.class, () -> Hydrology.watershed(input,points));
+            }
+            var edges = Hydrology.watershed(input,List.of(new Point(0,100),new Point(2,97)));
+            assertEquals(0,edges.outlets().getFirst().column());
+            assertEquals(new Outlet(new Point(2,97),1,1,0),edges.outlets().getLast());
+        }
+    }
+
+    @Test
+    void snappedOutletUsesTrueCentreDistanceThenAreaThenRowAndColumn() throws IOException {
+        var first = new Point(1,98.5);
+        try (var input = open(5,2,3,new double[]{2,2,2,2,0})) {
+            var chosen = Hydrology.watershed(input,List.of(first),new Snap(2,12));
+            assertEquals(new Outlet(first,1,0,2),chosen.outlets().getFirst());
+            assertArrayEquals(new double[]{0,0,-1,-1,-1},chosen.basins().samples().doubles());
+            assertThrows(IllegalArgumentException.class, () ->
+                    Hydrology.watershed(input,List.of(first),new Snap(Math.nextDown(2.0),12)));
+            var between = new Point(2,98.5);
+            assertEquals(new Outlet(between,1,0,1),
+                    Hydrology.watershed(input,List.of(between),new Snap(1,6)).outlets().getFirst());
+            assertThrows(IllegalArgumentException.class, () ->
+                    Hydrology.watershed(input,List.of(first,between),new Snap(2,12)));
+            assertThrows(IllegalArgumentException.class, () ->
+                    Hydrology.watershed(input,List.of(new Point(-1,99)),new Snap(10,1)));
+        }
+        try (var input = open(3,2,3,new double[]{0,X,0,0,X,0})) {
+            var gap = new Point(3,97);
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.watershed(input,List.of(gap)));
+            var snap = Hydrology.watershed(input,0,List.of(gap),new Snap(Double.MAX_VALUE,1));
+            assertEquals(new Outlet(gap,0,0,2.5),snap.outlets().getFirst());
+            assertArrayEquals(new double[]{0,X,-1,-1,X,-1},snap.basins().samples().doubles());
+        }
+        try (var input = open(1,2,3,new double[]{8,0})) {
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.watershed(input,List.of(first),new Snap(2,12)));
+        }
+    }
+
+    @Test
+    void contributingAreaUnitsStreamThresholdAndTypedResults() throws IOException {
+        var row = new Window(0,0,5,1);
+        try (var source = open(5,2,3,new double[]{5,4,3,2,1})) {
+            var directions = Hydrology.on(source).flowDirection();
+            var area = Hydrology.flowAccumulation(directions,Unit.M2);
+            var sca = Hydrology.flowAccumulation(directions,Unit.M);
+            assertArrayEquals(new double[]{6,12,18,24,30},area.samples().doubles());
+            assertArrayEquals(new double[]{2.4,4.8,7.2,9.6,12},sca.samples().doubles());
+            assertArrayEquals(sca.samples().doubles(),Hydrology.specificContributingArea(directions,2.5).samples().doubles());
+            assertEquals(6,Hydrology.specificContributingArea(directions,5).samples().value(4));
+            assertArrayEquals(new double[]{0,1,1,1,1},Hydrology.streams(area,row,12).doubles());
+            assertArrayEquals(new double[]{0,1,1,1,1},Hydrology.streams(area,row,Math.nextDown(12.0)).doubles());
+            assertArrayEquals(new double[]{0,0,1,1,1},Hydrology.streams(area,row,Math.nextUp(12.0)).doubles());
+            assertArrayEquals(new double[5],Hydrology.streams(area,row,31).doubles());
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.streams(sca,row,1));
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.twi(area,source,row));
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.watershed(sca,List.of(new Point(1,99))));
+            var basin = Hydrology.watershed(directions,List.of(new Point(1,99)),new Snap(3,12));
+            assertEquals(1,basin.outlets().getFirst().column());
+            assertArrayEquals(new double[]{0,0,-1,-1,-1},basin.basins().samples().doubles());
+            var file = dir.resolve("network.tif");
+            Hydrology.writeStreams(area,row,12,file);
+            try (var result = RasterReader.open(file)) {
+                assertArrayEquals(new double[]{0,1,1,1,1},result.readBand(0,0,0,5,1).doubles());
+            }
+            for (double bad : new double[]{-1,0,X,Double.POSITIVE_INFINITY}) {
+                assertThrows(IllegalArgumentException.class, () -> Hydrology.specificContributingArea(directions,bad));
+                assertThrows(IllegalArgumentException.class, () -> Hydrology.streams(area,row,bad));
+                assertThrows(IllegalArgumentException.class, () -> new Snap(bad,1));
+                assertThrows(IllegalArgumentException.class, () -> new Snap(1,bad));
+            }
+        }
+    }
+
+    @Test
+    void junctionMaskAndInterruptedTraversal() throws IOException {
+        try (var d8 = open(3,2,3,new double[]{8,X,8,4,X,16,X,0,X})) {
+            var a = Hydrology.flowAccumulation(d8,0,Unit.M2);
+            assertArrayEquals(new double[]{0,X,0,1,X,1,X,1,X},Hydrology.streams(a,new Window(0,0,3,3),12).doubles());
+            var p = List.of(new Point(3,92.5));
+            assertArrayEquals(new double[]{0,X,0,0,X,0,X,0,X},Hydrology.watershed(d8,p).basins().samples().doubles());
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedIOException.class, () -> Hydrology.watershed(d8,p));
+                assertThrows(InterruptedIOException.class, () -> Hydrology.streams(a,new Window(0,0,1,1),1));
+            } finally {
+                Thread.interrupted();
             }
         }
     }

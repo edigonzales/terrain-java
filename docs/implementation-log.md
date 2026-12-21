@@ -1289,3 +1289,115 @@ Lokaler Thoth-Biblios-Build aus dem Arbeitsbaum mit 120 eindeutigen IDs,
 477 internen Sprunglinks ohne fehlende Ziele und 44 eingebundenen Bildern
 identisch zu den Quelldateien. Die JVM meldet beim Start von Biblios
 Warnungen zu JRuby und nativem Zugriff.
+
+## T5.2 – Einzugsgebiete und Gewässernetz
+
+[Verfahren und Parameter](roadmap.md#t52--einzugsgebiete-und-gewässernetz),
+21. Dezember 2026, Basis `78a6dff`. macOS ARM64, Apple M5, Gradle 9.9.3,
+Temurin 25.0.5, Release 21. Installierte CLI, entpackte Distribution
+und [Catchments.java](../examples/hydrology/Catchments.java) mit
+Temurin 21.0.10 geprüft. Gemeinsame Optionen wie in `raster-java`
+bei `ba8ecb9`. Keine neue Abhängigkeit.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline docImages
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+```
+
+### Werte und Dateien
+
+236 JUnit-Tests, alle erfolgreich. Darunter zwei parallele Ketten,
+verschachtelte Auslässe, Verzweigung mit Lücken, exakte Kreis- und
+Flächengrenzen, Reihenfolge bei Gleichstand, Zyklen ausserhalb des
+Fensters, Grad und Prozent, Skalierung, Masken und abweichende Gitter.
+Vergleich eines 277 × 35 grossen Fensters aus 299 × 39 Zellen mit
+16er-, 64er- und 256er-Blöcken, 1 und 4 Workern sowie direktem und
+temporärem COG. Auslass ausserhalb des Fensters. Reine 0- und
+−1-Kacheln, Wiederaufnahme, Unterbrechung und vorhandene Ziele geprüft.
+HTTP-Test mit kleinem Ausschnitt und geändertem ETag für beide lokalen
+Verfahren. Die entpackte CLI erzeugte mit expliziten Standardwerten für
+Bänder, Suchdistanz und Breite dieselben Dateien wie die Kurzformen.
+`--min-area 0` und eine erfolglose Suche bis 4,6 m lieferten Exit 1,
+Diagnose auf stderr und keine Zieldatei.
+
+[Unabhängige Rechnung](../src/test/reference/verify.py) mit NumPy 2.5.3
+und GDAL 3.13.3 auf dem Solothurner DTM ©swisstopo 2025, EPSG 2056,
+290 × 242 Zellen à 0,5 m. Unbegrenzt gefüllt, D8 mit `route`, Neigung
+aus dem Original. Gitter, Band, Einheit, Typ und Gültigkeit stimmen.
+Alle 27 Karten aus T5.1 und acht neue Karten stimmen zellweise exakt
+mit der Gegenrechnung überein. Auch der Lauf mit RVT-Py 2.2.3 bestand.
+
+- Für jede Zelle den Weg bis zum ersten gewählten Auslass oder Ende
+  verfolgt. Getrennte Gebiete mit 35 280 und 6676 Zellen,
+  verschachtelte Gebiete mit 3239 und 32 041 Zellen. Von 145/121
+  findet die Suche über alle Zentren bei 5 m und 100 m² die Zelle
+  152/115 in 4,609772229 m Entfernung. Die Fläche wächst von 0,25
+  auf 809,75 m².
+- 2178 Gewässerzellen ab 100 m², davon 821 auch ab 500 m².
+  Spezifische Fläche bei 0,5 und 1 m Breite jeweils für alle
+  70 180 Zellen geprüft.
+- TWI anhand des zentralen DTM-Gradienten und über den Tangens der
+  Neigung geprüft. 69 120 gültige Zellen, 1060 fehlende Randwerte.
+  Gegenüber dem direkten Gradienten 23 652 Rundungsdifferenzen durch
+  Winkelumrechnung und getrennte Logarithmen. Maximum 1,78 × 10⁻¹⁵
+  bei 57/1. Keine Überschreitung von `1e-12 × max(1, |Referenz|)`.
+
+### WhiteboxTools 2.4.0
+
+[Vergleichsläufe](roadmap.md#6-vorversuch-und-unabhängige-sollwerte)
+mit `--max_procs=1`, denselben D8-Wegen und unkomprimierten
+Float64-Eingaben. `Watershed` für beide Gebietspaare nach Umkodierung
+der IDs und `D8FlowAccumulation` für die spezifische Fläche stimmen
+überall mit Terrain überein. `ExtractStreams --zero_background` zählt
+bei 100 m² nur 2175 Zellen. Genau 202/93, 228/139 und 46/205 liegen
+auf der Grenze. WhiteboxTools verwendet >, Terrain ≥. Bei 99,875 m²
+in WhiteboxTools stimmt die Maske mit Terrain bei 100 m² überein,
+bei 500 m² ohne Anpassung. `WetnessIndex` schreibt Float32. Die
+Masken stimmen überein. Alle 69 120 gültigen Werte unterscheiden
+sich in Float64, maximal um 4,7644 × 10⁻⁷ bei 98/18. Auf Float32
+gerundet sind alle Werte gleich.
+
+### Speicher und Laufzeit
+
+Temporäre Zähler in einer separaten Kopie des Rechenkerns. Pro Fall
+eine JVM mit `-Xmx128m`, ein Worker, ein Warmlauf und drei Messungen
+mit geöffnetem Reader und warmem Dateisystemcache. Jeweils neue
+Deflate-Datei. Mediane in ms je Spalte, Gesamtzeit mit Minimum und
+Maximum, Durchsatz in Millionen Ausgabezellen/s. Spitzen-RSS in MiB
+nach `/usr/bin/time -l` einschliesslich anschliessender Wertkontrolle.
+Bei lokalen Verfahren Lese- und Rechenzeiten je Block summiert,
+Restzeit einschliesslich Einrichtung dem Schreiben zugeordnet.
+Die letzte Spalte zählt alle Zellen in den geprüften Suchrechtecken.
+
+| Fall | Lesen | Rechnen | Schreiben | Gesamt | Mio./s | RSS | Werte / Fenster | Suchzellen |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| Ein Auslass | 7,41 | 12,16 | 14,45 | 33,59 (32,74–41,99) | 31,21 | 120,7 | 1 048 576 / 16 | 0 |
+| Zwei Auslässe | 7,16 | 11,70 | 22,76 | 40,80 (40,23–48,36) | 25,70 | 122,0 | 1 048 576 / 16 | 0 |
+| Zwei, 5 m | 7,01 | 15,01 | 23,02 | 44,78 (43,68–65,66) | 23,42 | 118,1 | 1 048 576 / 16 | 338 |
+| Zwei, 200 m | 7,15 | 16,52 | 23,40 | 48,03 (46,25–57,15) | 21,83 | 119,9 | 1 048 576 / 16 | 324 818 |
+| Solothurn, 5 m | 2,40 | 1,54 | 3,95 | 7,89 (7,43–11,59) | 8,90 | 87,5 | 70 180 / 2 | 529 |
+| Gewässernetz | 10,23 | 2,75 | 24,93 | 37,92 (37,49–43,87) | 27,65 | 115,7 | 1 048 576 / 16 | 0 |
+| TWI | 16,00 | 15,74 | 256,71 | 289,57 (285,86–290,57) | 3,62 | 118,3 | 2 097 152 / 32 | 0 |
+
+Synthetisches Netz auf 1024² Zellen à 1 m². Der Weg beginnt im
+Nordwesten, wechselt zeilenweise die Richtung und endet bei 0/1023.
+Zwei Auslässe bei 512/256 und 512/768. Schwelle 100 m² für Suchen
+und Netz, 1 m Breite und 45° Neigung für TWI. Die Solothurner Messung
+verwendet den Punkt aus dem Rezept.
+
+Bei 2000² Zellen und einem Auslass stehen 84 000 080 Byte Bedarf
+einem Budget von 65 011 712 Byte gegenüber. `watershed` lehnt auch
+`--window 2,3,17,19` vor dem Lesen der Richtungswerte ab. `streams`
+und `twi` lieferten aus den vorbereiteten Dateien derselben Grösse
+alle 323 Werte korrekt, maximaler TWI-Fehler 1,78 × 10⁻¹⁵.
+
+### Handbuch
+
+Alle [vier Rezepte](recipes/hydrology/catchments.adoc) mit Java und
+CLI ausgeführt und die neuen Abbildungen visuell geprüft. Zwei Läufe
+von `./gradlew docImages` lieferten für alle 48 PNGs identische SHA-256.
+Thoth Biblios aus dem Arbeitsbaum mit 128 eindeutigen IDs, 526 internen
+Sprunglinks ohne fehlende Ziele und 48 Bildern identisch zu den Quellen.
+Beim Start von Biblios bleiben die JVM-Warnungen zu JRuby und nativem Zugriff.

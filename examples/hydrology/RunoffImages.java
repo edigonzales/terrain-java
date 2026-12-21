@@ -43,7 +43,7 @@ final class RunoffImages {
         DocImages.save("hydrology/solothurn", maps);
     }
 
-    private static Graphics2D canvas(BufferedImage image) {
+    static Graphics2D canvas(BufferedImage image) {
         var g = image.createGraphics();
         g.setColor(Color.WHITE);
         g.fillRect(0, 0, image.getWidth(), image.getHeight());

@@ -24,6 +24,7 @@ class HydrologyCliTest {
         if (args.length > 3) {
             args[2] = dir.resolve(args[2]).toString();
             args[3] = dir.resolve(args[3]).toString();
+            if (args[1].equals("twi") && args.length > 4) args[4] = dir.resolve(args[4]).toString();
         }
         var log = new ByteArrayOutputStream();
         var stream = new PrintStream(log);
@@ -172,5 +173,103 @@ class HydrologyCliTest {
             run(1, "flow-accumulation stack"+i+" bad --band 1");
         }
         assertFalse(Files.exists(dir.resolve("bad")));
+    }
+
+    private BandMetadata units(String unit, double scale, double offset) {
+        return new BandMetadata(Optional.empty(), OptionalDouble.of(scale), OptionalDouble.of(offset),
+                Optional.of(unit), Optional.empty());
+    }
+
+    @Test
+    void streamsWatershedsAndSpecificArea() throws IOException {
+        stack("d8",5,new double[]{2,2,2,2,0},BandMetadata.EMPTY,-1,-99);
+        run(0,"flow-accumulation d8 area --band 1 --unit m2");
+        run(0,"flow-accumulation d8 sca --band 1 --unit m");
+        run(0,"flow-accumulation d8 same --band 1 --unit m --flow-width 1");
+        run(0,"flow-accumulation d8 half --band 1 --unit m --flow-width 2");
+        assertArrayEquals(read("sca"), read("same"));
+        assertArrayEquals(new double[]{.5,1,1.5,2,2.5},read("half"));
+        run(0,"streams area net --min-area 2");
+        assertArrayEquals(new double[]{0,1,1,1,1},read("net"));
+        run(0,"watershed d8 one --band 1 --xy 2,10");
+        run(0,"watershed d8 other --band 1 --xy 2,10 --snap-distance 0");
+        assertArrayEquals(new double[]{0,0,0,-1,-1},read("one"));
+        assertArrayEquals(read("one"),read("other"));
+        run(0,"watershed d8 pair --band 1 --outlets 2,10,4,10 --window 1,0,3,1");
+        assertArrayEquals(new double[]{0,0,1},read("pair"));
+        String log = run(0,"watershed d8 snap --band 1 --xy 0.5,9.5 --snap-distance 2 --min-area 3 --bounds 0,9,2,10");
+        assertTrue(log.contains("outlet 0 at column 2, row 0, centre 2.5,9.5, distance 2.0 m"));
+        assertArrayEquals(new double[]{0,0},read("snap"));
+        run(0,"watershed d8 parts --band 1 --xy 2,10 --tile-files 2,1");
+        assertArrayEquals(new double[]{0,0},read("parts/00000000_tile_00000_00000.tif"));
+        assertEquals(-1,read("parts/00000002_tile_00002_00000.tif")[0]);
+        run(0,"streams area zero --min-area 6 --tile-files 2,1 --start-tile 1");
+        assertArrayEquals(new double[]{0,0},read("zero/00000001_tile_00001_00000.tif"));
+        assertFalse(Files.exists(dir.resolve("zero/00000000_tile_00000_00000.tif")));
+        run(1,"streams area net --min-area 6");
+        assertArrayEquals(new double[]{0,1,1,1,1},read("net"));
+        try (var input = RasterReader.open(dir.resolve("d8")); var sca = RasterReader.open(dir.resolve("sca"))) {
+            assertArrayEquals(read("half"),Hydrology.specificContributingArea(input,1,2).samples().doubles());
+            assertEquals("m",sca.metadata().bands().getFirst().unit().orElseThrow());
+            assertEquals("specific_contributing_area",sca.metadata().bands().getFirst().description().orElseThrow());
+        }
+    }
+
+    @Test
+    void scaledAreaAndSlopeRespectBothMasksAndFlatCells() throws IOException {
+        stack("sca",9,new double[]{2,0,-1,22,2,-99,2,2,2},units("m",.5,1),6,-99);
+        stack("rise",9,new double[]{50,50,50,50,0,50,50,-99,50},units("percent",2,0),8,-99);
+        stack("degrees",9,new double[]{90,90,90,90,0,90,90,-99,90},units("degree",.5,0),8,-99);
+        double x = Double.NaN;
+        double[] expected = {Math.log(2),0,Math.log(.5),Math.log(12),x,x,x,x,x};
+        for (String slope : List.of("rise","degrees")) {
+            run(0,"twi sca "+slope+" wet-"+slope+" --sca-band 1 --slope-band 1 --threads 3 --cog --overview average");
+            assertArrayEquals(expected,read("wet-"+slope),1e-14);
+            try (var file = RasterReader.open(dir.resolve("wet-"+slope))) {
+                assertEquals("topographic_wetness_index",file.metadata().bands().getFirst().description().orElseThrow());
+                assertFalse(file.metadata().geoKeys().shortValue(4096).isPresent());
+            }
+        }
+        stack("area",4,new double[]{0,2,4,-99},units("m2",.5,1),2,-99);
+        run(0,"streams area selected --band 1 --min-area 2");
+        assertArrayEquals(new double[]{0,1,x,x},read("selected"));
+    }
+
+    @Test
+    void rejectAmbiguousOptionsAndInvalidGlobalGraph() throws IOException {
+        stack("d",4,new double[]{0,2,2,32},BandMetadata.EMPTY,-1,-99);
+        assertTrue(run(1,"watershed d bad --band 1 --xy 0,10 --window 0,0,1,1").contains("cycle"));
+        for (var extra : List.of("", "--outlets 0,10", "--outlets 0,10,2", "--xy 0,10,1,10",
+                "--xy 0,10 --outlets 0,10,2,10", "--xy 0,10 --min-area 1", "--xy 0,10 --snap-distance 1",
+                "--xy 0,10 --snap-distance 0 --min-area 1", "--xy 0,10 --snap-distance -1",
+                "--xy 0,10 --snap-distance 1 --min-area 2", "--xy 0,10 --nodata 0", "--xy 0,10 --nodata -1",
+                "--xy 0,10 --cog --overview average","--xy 0,10 --snap_distance 1")) run(1,"watershed d bad "+extra);
+        for (var extra : List.of("--flow-width 1", "--unit m2 --flow-width 1",
+                "--unit cells --flow-width 1", "--unit m --flow-width 0", "--unit m --flow-width NaN")) {
+            run(1,"flow-accumulation d bad "+extra);
+        }
+        run(0,"flow-accumulation d area --unit m2");
+        run(0,"flow-accumulation d sca --unit m");
+        for (var extra : List.of("", "--min-area -1","--min-area 0", "--min-area 1 --nodata 0",
+                "--min-area 1 --nodata 1","--min-area 1 --cog --overview average","--min-area 1 --band 1")) {
+            run(1,"streams area bad "+extra);
+        }
+        run(1,"streams sca bad --min-area 1");
+        run(1,"streams d bad --min-area 1");
+        stack("angle",4,new double[]{45,45,45,45},units("degree",1,0),-1,-99);
+        for (var extra : List.of("--band 0","--sca-band 1",
+                "--unit degree","--compute-edges","--min-area 1","--slope-band 1")) {
+            run(1,"twi sca angle bad --slope-band 1 "+extra);
+        }
+        run(1,"twi sca angle bad --slope-band 2");
+        run(1,"twi sca angle bad --slope-band -1");
+        run(1,"twi sca angle");
+        run(1,"twi area angle bad --slope-band 1");
+        run(1,"twi sca area bad");
+        run(1,"twi angle sca bad --sca-band 1");
+        assertFalse(Files.exists(dir.resolve("bad")));
+        assertFalse(run(0,"twi --help").contains("--band "));
+        assertTrue(run(0,"streams --help").contains("--min-area"));
+        assertTrue(run(0,"watershed --help").contains("--snap-distance"));
     }
 }

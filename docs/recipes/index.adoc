@@ -29,6 +29,10 @@ In <<recipes-hydrology,Hydrology>>, <<recipe-basin,measure a depression>>,
 <<recipe-dam,compare filling and breaching>>, <<recipe-branches,combine two branches>>
 and <<recipe-runoff,trace runoff in Solothurn>>.
 
+In <<recipes-catchments,Catchments and wetness>>, <<recipe-chains,separate two catchments>>,
+<<recipe-streams,choose where a stream starts>>, <<recipe-snap,move a survey point to a stream>>
+and <<recipe-wetness,interpret a wetness contrast>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

@@ -30,6 +30,7 @@ Try <<recipes-measurement,Measurement>> for profiles, surface area, volume above
 Use <<recipes-visibility,Visibility>> to check a sight line, find the horizon or count visible observers.
 
 Try <<recipes-hydrology,Hydrology>> to measure depressions and trace drainage to an outlet.
+Continue with <<recipes-catchments,Catchments and wetness>> to map potential streams and compare two outlet locations.
 
 Run `./gradlew docImages` from the repository root to rebuild all figures.
 The task runs the examples in a temporary directory and renders the actual

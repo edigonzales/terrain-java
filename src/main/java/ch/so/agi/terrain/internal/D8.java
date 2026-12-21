@@ -4,19 +4,24 @@ import static ch.so.agi.terrain.internal.Operation.finite;
 
 import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.terrain.hydrology.Hydrology.*;
+import ch.so.agi.terrain.measurement.Measurement.Point;
 import java.io.InterruptedIOException;
 import java.util.Arrays;
+import java.util.List;
+import java.util.OptionalDouble;
 
 /** Clockwise from NE. Code 1 << k points to neighbour k. */
 final class D8 {
     private static final int[] DX = {1,1,1,0,-1,-1,-1,0};
     private static final int[] DY = {-1,0,1,1,1,0,-1,-1};
+    private final RasterGrid grid;
     final double[] z;
     private final int width, height;
     private final NoDataEdge edge;
     private final double dx, dy, diagonal;
 
     D8(RasterGrid grid, double[] values, NoDataEdge edge) {
+        this.grid = grid;
         width = grid.width();
         height = grid.height();
         dx = grid.reference().stepX();
@@ -124,7 +129,8 @@ final class D8 {
         return neighbour(i, Integer.numberOfTrailingZeros((int) z[i]));
     }
 
-    double[] accumulation(Unit unit) throws InterruptedIOException {
+    // The FIFO retains the topological order, including the terminal cells.
+    private int[] order() throws InterruptedIOException {
         byte[] inflow = new byte[z.length];
         int valid = 0;
         for (int i = 0; i < z.length; i++) {
@@ -138,23 +144,17 @@ final class D8 {
             }
             inflow[j]++;
         }
-        double[] total = new double[z.length];
-        int[] queue = new int[z.length];
+        int[] queue = new int[valid];
         int tail = 0;
         for (int i = 0; i < z.length; i++) {
             check(i);
-            total[i] = Double.isNaN(z[i]) ? Double.NaN : 1;
             if (inflow[i] == 0 && !Double.isNaN(z[i])) queue[tail++] = i;
         }
-        double ends = 0;
         for (int head = 0; head < tail; head++) {
             check(head);
             int i = queue[head];
-            if (z[i] == 0) {
-                ends += total[i];
-            } else {
+            if (z[i] != 0) {
                 int j = downstream(i);
-                total[j] += total[i];
                 if (--inflow[j] == 0) queue[tail++] = j;
             }
         }
@@ -164,15 +164,101 @@ final class D8 {
                 if (inflow[i] > 0) throw new IllegalArgumentException("D8 cycle at " + location(i));
             }
         }
-        if (ends != valid) throw new IllegalStateException("Incomplete D8 accumulation");
-        if (unit == Unit.M2) {
+        return queue;
+    }
+
+    double[] accumulation(Unit unit, OptionalDouble flowWidth) throws InterruptedIOException {
+        return accumulation(order(), unit, flowWidth);
+    }
+
+    private double[] accumulation(int[] order, Unit unit, OptionalDouble flowWidth) throws InterruptedIOException {
+        double[] total = new double[z.length];
+        for (int i = 0; i < z.length; i++) {
+            check(i);
+            total[i] = Double.isNaN(z[i]) ? Double.NaN : 1;
+        }
+        double ends = 0;
+        for (int k = 0; k < order.length; k++) {
+            check(k);
+            int i = order[k];
+            if (z[i] == 0) ends += total[i];
+            else total[downstream(i)] += total[i];
+        }
+        if (ends != order.length) throw new IllegalStateException("Incomplete D8 accumulation");
+        if (unit != Unit.CELLS) {
             double area = finite(dx*dy);
             if (area == 0) throw new IllegalArgumentException("Unrepresentable cell area");
-            for (int i = 0; i < total.length; i++) {
-                check(i);
-                if (!Double.isNaN(total[i])) total[i] = finite(total[i]*area);
+            double breadth = flowWidth.orElse((dx+dy)/2);
+            for (int k = 0; k < order.length; k++) {
+                check(k);
+                int i = order[k];
+                double a = finite(total[i]*area);
+                if (unit == Unit.M) a = finite(a/breadth);
+                if (a == 0) throw new IllegalArgumentException("Unrepresentable contribution at " + location(i));
+                total[i] = a;
             }
         }
         return total;
+    }
+
+    double[] watershed(List<Point> points, Snap snap, List<Outlet> outlets) throws InterruptedIOException {
+        int[] order = order();
+        double[] ids = snap == null ? new double[z.length] : accumulation(order, Unit.M2, OptionalDouble.empty());
+        for (Point point : points) {
+            check(outlets.size());
+            int x = grid.column(point.x()), y = grid.row(point.y());
+            if (x < 0 || y < 0) throw new IllegalArgumentException("Outlet " + outlets.size() + " outside source");
+            if (snap != null) {
+                outlets.add(nearest(point, x, y, snap, ids, outlets.size()));
+            } else {
+                if (Double.isNaN(z[y*width+x])) {
+                    throw new IllegalArgumentException("Outlet " + outlets.size() + " on a gap at " + location(y*width+x));
+                }
+                outlets.add(new Outlet(point, x, y, 0));
+            }
+        }
+        // All searches are finished. Reuse the area array for the final labels.
+        for (int i = 0; i < ids.length; i++) {
+            check(i);
+            ids[i] = Double.isNaN(z[i]) ? Double.NaN : -1;
+        }
+        for (int id = 0; id < outlets.size(); id++) {
+            check(id);
+            var outlet = outlets.get(id);
+            int i = outlet.row()*width+outlet.column();
+            if (ids[i] >= 0) {
+                throw new IllegalArgumentException("Outlets " + (int) ids[i] + " and " + id + " coincide at " + location(i));
+            }
+            ids[i] = id;
+        }
+        for (int k = order.length-1; k >= 0; k--) {
+            check(k);
+            int i = order[k];
+            if (ids[i] < 0 && z[i] != 0) ids[i] = ids[downstream(i)];
+        }
+        return ids;
+    }
+
+    private Outlet nearest(Point p, int x, int y, Snap snap, double[] area, int id) throws InterruptedIOException {
+        double radius = snap.distanceMetres();
+        // Include the partly covered outer cells, even for a point away from the centre.
+        long rx = (long) Math.min(width, radius/dx) + 1;
+        long ry = (long) Math.min(height, radius/dy) + 1;
+        int best = -1, steps = 0;
+        double distance = radius;
+        for (int row = (int) Math.max(0, y-ry); row <= Math.min(height-1, y+ry); row++) {
+            for (int col = (int) Math.max(0, x-rx); col <= Math.min(width-1, x+rx); col++) {
+                check(steps++);
+                int i = row*width+col;
+                if (!(area[i] >= snap.minAreaM2())) continue;
+                double d = Math.hypot(grid.centerX(col)-p.x(), grid.centerY(row)-p.y());
+                if (d < distance || d == distance && (best < 0 || area[i] > area[best])) {
+                    best = i;
+                    distance = d;
+                }
+            }
+        }
+        if (best < 0) throw new IllegalArgumentException("No stream within --snap-distance for outlet " + id);
+        return new Outlet(p, best%width, best/width, distance);
     }
 }

@@ -40,13 +40,16 @@ final class TerrainCli {
             "sky-illumination", "local-dominance", "msrm", "mstp");
     private static final List<String> CHANGE = List.of("difference", "cut-fill");
     private static final List<String> HYDROLOGY = List.of("depression-depth", "fill-depressions",
-            "breach-depressions", "flow-direction", "flow-accumulation");
+            "breach-depressions", "flow-direction", "flow-accumulation", "watershed", "streams", "twi");
     private static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
             Map.entry("depression-depth", Set.of("--nodata-edge")),
             Map.entry("fill-depressions", Set.of("--nodata-edge", "--max-depth")),
             Map.entry("breach-depressions", Set.of("--nodata-edge", "--max-depth", "--max-length")),
             Map.entry("flow-direction", Set.of("--nodata-edge", "--flats")),
-            Map.entry("flow-accumulation", Set.of("--unit")),
+            Map.entry("flow-accumulation", Set.of("--unit", "--flow-width")),
+            Map.entry("watershed", Set.of("--xy", "--outlets", "--snap-distance", "--min-area")),
+            Map.entry("streams", Set.of("--min-area")),
+            Map.entry("twi", Set.of("--sca-band", "--slope-band")),
             Map.entry("horizon", Set.of("--xy", "--azimuths")),
             Map.entry("line-of-sight", Set.of("--xy", "--target", "--target-height")),
             Map.entry("viewshed", Set.of("--xy", "--target-height")),
@@ -86,7 +89,7 @@ final class TerrainCli {
               --zstd-level 1|2|3                     ZSTD only (default 3)
               --tile <width>,<height>                TIFF blocks, multiples of 16 (default 256,256)
               --cog                                  Cloud optimized TIFF, square blocks up to 1024
-              --overview nearest|average             COG only, default nearest. No average for D8 directions, accumulation, visibility, aspect, normals or RGBA.
+              --overview nearest|average             COG only, default nearest. No average for D8 directions, accumulation, watersheds, streams, visibility, aspect, normals or RGBA.
               --cog-temp <directory>                 Stage a single COG with overviews to avoid recomputation
               --nodata <value>                       Numeric output only, finite or NaN (default NaN)
               --threads <count>                      Positive worker limit (default 1)
@@ -255,7 +258,9 @@ final class TerrainCli {
         var help = new StringBuilder();
         for (String name : HYDROLOGY) {
             if (!command.isEmpty() && !command.equals(name)) continue;
-            help.append("terrain hydrology ").append(name).append(" <file-or-url> <output> [options]\n");
+            help.append("terrain hydrology ").append(name)
+                    .append(name.equals("twi") ? " <sca> <slope>" : " <file-or-url>")
+                    .append(" <output> [options]\n");
             help.append(switch (name) {
                 case "depression-depth" -> "  Rise to the lowest spill in metres. Zero outside depressions.\n";
                 case "fill-depressions" -> "  --max-depth <m>    Skip entire basins exceeding this rise (>= 0, default unlimited).\n";
@@ -269,20 +274,41 @@ final class TerrainCli {
                         D8 steepest descent on the supplied DEM. No automatic filling or breaching.
                         Tie order NE,E,SE,S,SW,W,NW,N with codes 1,2,4,8,16,32,64,128. End 0.
                         """;
+                case "watershed" -> """
+                          --xy x,y             One outlet in source coordinates (m), or
+                          --outlets x,y,x,y,...  Two or more outlets in list order
+                          --snap-distance <m>  Nearest stream centre within this radius (default 0, keep containing cell)
+                          --min-area <m2>      Positive inclusive threshold required only with a positive radius
+                        Complete D8 grid. First outlet reached, ID from 0, background -1.
+                        Ties prefer larger area, then smaller row and column.
+                        """;
+                case "streams" -> """
+                          --min-area <m2>    Required positive minimum horizontal area, inclusive.
+                        Input band unit m2. Stream 1, background 0. Reads the output window only.
+                        """;
+                case "twi" -> """
+                          --sca-band <index>    Specific contributing area in m (default 0)
+                          --slope-band <index>  Slope in degree or percent (default 0)
+                        Matching grids. Natural log of specific area in metres divided by gradient.
+                        Flat cells give NoData. Reads the output window only.
+                        """;
                 default -> """
-                          --unit cells|m2    Count cells (default) or horizontal area. Include the target itself.
+                          --unit cells|m2|m  Count (default), horizontal area or specific area. Include the target.
+                          --flow-width <m>   Positive width for --unit m only (default mean cell spacing).
                         Input is a complete, unscaled D8 grid (unit 1 or absent). Ends use 0.
                         Codes 1,2,4,8,16,32,64,128 run clockwise from NE. Reserve all nine codes.
                         """;
             });
         }
-        if (!command.equals("flow-accumulation")) {
+        if (command.isEmpty() || OPTIONS.get(command).contains("--nodata-edge")) {
             help.append("  --nodata-edge barrier|outlet   DEM only. Gaps block flow (default) or open adjacent cells.\n");
         }
-        help.append("""
-                  --band <index>   Zero-based input band (default 0)
-                The full grid must fit in memory. Only output copies use worker threads.
-                """);
+        if (!command.equals("twi")) {
+            help.append("  --band <index>   Zero-based band for single inputs (default 0)\n");
+        }
+        if (!command.equals("twi") && !command.equals("streams")) {
+            help.append("Global commands require the full grid in memory. Only output copies use worker threads.\n");
+        }
         return help.append(EXTENT).append(WRITING).toString();
     }
 
@@ -365,7 +391,7 @@ final class TerrainCli {
         }
         if (!knownCommand || args.length < 3
                 || args[2].startsWith("-") || !group.equals("measurement") && !sightReport(args[1]) && (args.length < 4 || args[3].startsWith("-"))
-                || args[1].equals("difference") && (args.length < 5 || args[4].startsWith("-"))) {
+                || twoRasterInputs(args[1]) && (args.length < 5 || args[4].startsWith("-"))) {
             err.print("Usage: " + HELP);
             return 1;
         }
@@ -382,6 +408,10 @@ final class TerrainCli {
             err.println("terrain: " + (group.equals("measurement") || group.equals("visibility") || group.equals("hydrology") ? group + " " + args[1] + ": " : "") + e.getMessage());
         }
         return 1;
+    }
+
+    private static boolean twoRasterInputs(String command) {
+        return command.equals("difference") || command.equals("twi");
     }
 
     private static void execute(String[] args, PrintStream out, PrintStream err) throws IOException {
@@ -420,14 +450,14 @@ final class TerrainCli {
         boolean paired = args[0].equals("change");
         boolean measure = args[0].equals("measurement");
         boolean report = measure || sightReport(command) || command.equals("cut-fill");
-        int firstOption = measure || sightReport(command) ? 3 : command.equals("difference") ? 5 : 4;
+        int firstOption = measure || sightReport(command) ? 3 : twoRasterInputs(command) ? 5 : 4;
         for (int i = firstOption; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
             boolean commandOption = specific.contains(option) || !report && OUTPUT.contains(option)
                     || args[0].equals("visibility") && SIGHT.contains(option);
             boolean allowed = commandOption || switch (option) {
-                case "--band" -> !paired;
+                case "--band" -> !paired && !command.equals("twi");
                 case "--window", "--bounds" -> !command.equals("profile") && !sightReport(command);
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
@@ -629,17 +659,34 @@ final class TerrainCli {
 
     private static void hydrology(String[] args, int band, Map<String, String> options, RasterGrid.Window window,
             RasterGrid.Bounds bounds, PrintStream err) throws IOException {
-        var target = output(Path.of(args[3]), options);
+        var target = output(Path.of(args[args[1].equals("twi") ? 4 : 3]), options);
         Hydrology.Result result;
         try (var source = open(args[2])) {
             window = extent(source, window, bounds);
             if (window.right() > source.metadata().width() || window.bottom() > source.metadata().height()) {
                 throw new IllegalArgumentException("Window exceeds source grid");
             }
-            if (args[1].equals("flow-accumulation")) {
-                result = options.containsKey("--unit")
-                        ? Hydrology.flowAccumulation(source, band, choice(Unit.values(), "--unit", options.get("--unit")))
-                        : Hydrology.flowAccumulation(source, band);
+            if (args[1].equals("twi")) {
+                try (var slope = open(args[3])) {
+                    Hydrology.writeTwi(target, source, count(options, "--sca-band", 0),
+                            slope, count(options, "--slope-band", 0), window);
+                }
+                return;
+            }
+            if (args[1].equals("streams")) {
+                Hydrology.writeStreams(target, source, band, window, decimal(required(options, "--min-area"), "--min-area"));
+                return;
+            }
+            if (args[1].equals("watershed")) {
+                result = watershed(source, band, options, err);
+            } else if (args[1].equals("flow-accumulation")) {
+                Unit unit = options.containsKey("--unit") ? choice(Unit.values(), "--unit", options.get("--unit")) : null;
+                if (options.containsKey("--flow-width")) {
+                    if (unit != Unit.M) throw new IllegalArgumentException("--flow-width requires --unit m");
+                    result = Hydrology.specificContributingArea(source, band, decimal(options.get("--flow-width"), "--flow-width"));
+                } else {
+                    result = unit == null ? Hydrology.flowAccumulation(source, band) : Hydrology.flowAccumulation(source, band, unit);
+                }
             } else {
                 var input = new ElevationBand(source, band);
                 var dem = options.containsKey("--nodata-edge")
@@ -662,6 +709,35 @@ final class TerrainCli {
             err.println("terrain: cropped D8 directions can omit inflows or destinations. Use the full grid for accumulation.");
         }
         result.write(target, window);
+    }
+
+    private static Hydrology.Result watershed(RasterReader source, int band, Map<String, String> options,
+            PrintStream err) throws IOException {
+        boolean single = options.containsKey("--xy");
+        if (single == options.containsKey("--outlets")) throw new IllegalArgumentException("Choose --xy or --outlets");
+        String key = single ? "--xy" : "--outlets";
+        var xy = numbers(options.get(key), key);
+        if (single ? xy.size() != 2 : xy.size() < 4 || xy.size()%2 != 0) {
+            throw new IllegalArgumentException("Invalid number of coordinates for " + key);
+        }
+        var points = new ArrayList<Point>();
+        for (int i = 0; i < xy.size(); i += 2) points.add(new Point(xy.get(i), xy.get(i+1)));
+        double radius = limit(options, "--snap-distance").orElse(0);
+        if (radius == 0) {
+            if (options.containsKey("--min-area")) throw new IllegalArgumentException("--min-area requires positive --snap-distance");
+            return Hydrology.watershed(source, band, points).basins();
+        }
+        if (radius < 0) throw new IllegalArgumentException("--snap-distance must be nonnegative");
+        var snap = new Snap(radius, decimal(required(options, "--min-area"), "--min-area"));
+        var result = Hydrology.watershed(source, band, points, snap);
+        var grid = result.basins().grid();
+        int id = 0;
+        for (var o : result.outlets()) {
+            err.println("terrain: outlet " + id++ + " at column " + o.column() + ", row " + o.row()
+                    + ", centre " + grid.centerX(o.column()) + "," + grid.centerY(o.row())
+                    + ", distance " + o.distanceMetres() + " m");
+        }
+        return result.basins();
     }
 
     private static List<Observer> observers(Map<String, String> options, boolean cumulative) {

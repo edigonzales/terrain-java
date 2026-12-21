@@ -6,22 +6,26 @@ import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.internal.Drainage;
+import ch.so.agi.terrain.internal.HydroMetrics;
+import ch.so.agi.terrain.measurement.Measurement.Point;
 import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.OptionalDouble;
 
 /**
- * Global topographic drainage on a north-up projected metre grid. Keep the source
+ * Topographic drainage on a north-up projected metre grid. Keep the source
  * open and stable until computation finishes. Missing elevation units imply metres.
  * Masks and NoData precede band scale and offset. No implicit depression treatment.
  * Every valid outer cell can drain. Diagonal neighbours count even across a corner.
  * Invalid inputs, overflow and requests exceeding the memory budget raise
- * IllegalArgumentException. Computations need the whole source in memory.
+ * IllegalArgumentException. Except for streams and TWI, operations need the whole source in memory.
  * The budget is half the maximum heap less 2 MiB. Allow 24 bytes per cell for
  * depth, fill or routed directions, 16 for stopped directions, 37 for breach
- * and 21 for accumulation. Each additional retained result uses 8 bytes per cell.
+ * and 21 for accumulation or watershed (plus 80 bytes per outlet). Each additional retained result uses 8 bytes per cell.
  */
 public final class Hydrology {
     private final Drainage drainage;
@@ -45,7 +49,8 @@ public final class Hydrology {
     /** Contribution per valid cell, including the target itself. */
     public enum Unit {
         /** One cell. */ CELLS,
-        /** Horizontal cell area in square metres. */ M2
+        /** Horizontal cell area in square metres. */ M2,
+        /** Specific contributing area in metres, using the mean cell spacing as flow width. */ M
     }
 
     /** Inclusive limits on a complete proposed cut. Empty means unlimited.
@@ -220,7 +225,8 @@ public final class Hydrology {
      * @throws IOException on input errors or interruption
      */
     public static Result flowAccumulation(RasterSource directions, int band, Unit unit) throws IOException {
-        return new Result(Drainage.accumulate(directions, band, Objects.requireNonNull(unit)));
+        Objects.requireNonNull(unit);
+        return new Result(Drainage.directions(directions, band, 0).accumulate(unit, OptionalDouble.empty()));
     }
 
     /** Counts cells from a computed D8 map.
@@ -239,7 +245,337 @@ public final class Hydrology {
      * @throws IOException on interruption
      */
     public static Result flowAccumulation(Result directions, Unit unit) throws IOException {
-        return new Result(Drainage.accumulate(directions.map, Objects.requireNonNull(unit)));
+        return new Result(directions.map.accumulate(unit, OptionalDouble.empty()));
+    }
+
+    /** Search for the nearest stream centre within a circle around each requested point.
+     * @param distanceMetres inclusive positive finite radius in metres
+     * @param minAreaM2 inclusive positive finite contributing area threshold in square metres
+     */
+    public record Snap(double distanceMetres, double minAreaM2) {
+        /** Checks both limits. */
+        public Snap {
+            if (!(distanceMetres > 0 && Double.isFinite(distanceMetres))) {
+                throw new IllegalArgumentException("--snap-distance must be positive and finite for a stream search");
+            }
+            HydroMetrics.requireMinimum(minAreaM2);
+        }
+    }
+
+    /** A selected outlet on the full grid.
+     * @param requested original point in the source CRS
+     * @param column zero-based source column
+     * @param row zero-based source row
+     * @param distanceMetres distance to the selected centre in metres, zero without a search
+     */
+    public record Outlet(Point requested, int column, int row, double distanceMetres) {}
+
+    /** Each valid cell takes the ID of the first selected outlet on its downstream path.
+     * @param basins zero-based outlet index, -1 outside, NaN for missing directions
+     * @param outlets selected outlets in input order
+     */
+    public record Watershed(Result basins, List<Outlet> outlets) {
+        /** Retains an immutable list of selected outlets. */
+        public Watershed {
+            outlets = List.copyOf(outlets);
+        }
+    }
+
+    private static OptionalDouble width(double metres) {
+        if (!(metres > 0 && Double.isFinite(metres))) {
+            throw new IllegalArgumentException("--flow-width must be positive and finite");
+        }
+        return OptionalDouble.of(metres);
+    }
+
+    private static int outletCount(List<Point> points) {
+        if (points.isEmpty()) throw new IllegalArgumentException("Expected at least one outlet");
+        return points.size();
+    }
+
+    private static Watershed delineate(Drainage.Map directions, List<Point> points, Snap snap) throws IOException {
+        var selected = new ArrayList<Outlet>();
+        var basins = directions.watershed(points, snap, selected);
+        return new Watershed(new Result(basins), selected);
+    }
+
+    /** Divides accumulated horizontal area by a constant flow width.
+     * @param directions full D8 directions
+     * @param flowWidthMetres finite positive flow width in metres
+     * @return specific area in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Result specificContributingArea(RasterSource directions, double flowWidthMetres) throws IOException {
+        return specificContributingArea(directions, 0, flowWidthMetres);
+    }
+
+    /** Divides accumulated horizontal area by a constant flow width.
+     * @param directions full D8 directions
+     * @param band zero-based input band
+     * @param flowWidthMetres finite positive flow width in metres
+     * @return specific area in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Result specificContributingArea(RasterSource directions, int band, double flowWidthMetres) throws IOException {
+        var breadth = width(flowWidthMetres);
+        return new Result(Drainage.directions(directions, band, 0).accumulate(Unit.M, breadth));
+    }
+
+    /** Divides accumulated horizontal area by a constant flow width.
+     * @param directions full D8 directions
+     * @param flowWidthMetres finite positive flow width in metres
+     * @return specific area in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Result specificContributingArea(Result directions, double flowWidthMetres) throws IOException {
+        var breadth = width(flowWidthMetres);
+        return new Result(directions.map.accumulate(Unit.M, breadth));
+    }
+
+    /** Uses the containing cells directly. Interior edges select east and south.
+     * @param directions full D8 directions
+     * @param points nonempty outlet list in source coordinates, one distinct selected cell per point
+     * @return basins and selected outlets in list order
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Watershed watershed(RasterSource directions, List<Point> points) throws IOException {
+        return watershed(directions, 0, points);
+    }
+
+    /** Uses the containing cells directly. Interior edges select east and south.
+     * @param directions full D8 directions
+     * @param band zero-based input band
+     * @param points nonempty outlet list in source coordinates, one distinct selected cell per point
+     * @return basins and selected outlets in list order
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Watershed watershed(RasterSource directions, int band, List<Point> points) throws IOException {
+        return delineate(Drainage.directions(directions, band, outletCount(points)), points, null);
+    }
+
+    /** Uses the containing cells directly. Interior edges select east and south.
+     * @param directions full D8 directions
+     * @param points nonempty outlet list in source coordinates, one distinct selected cell per point
+     * @return basins and selected outlets in list order
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Watershed watershed(Result directions, List<Point> points) throws IOException {
+        outletCount(points);
+        return delineate(directions.map, points, null);
+    }
+
+    /** Selects centres within the search radius, even from a gap inside the grid.
+     * @param directions full D8 directions
+     * @param points nonempty outlet list in source coordinates, one distinct selected cell per point
+     * @param snap nearest stream search, ties prefer larger area then smaller row and column
+     * @return basins and selected outlets in list order
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Watershed watershed(RasterSource directions, List<Point> points, Snap snap) throws IOException {
+        return watershed(directions, 0, points, snap);
+    }
+
+    /** Selects centres within the search radius, even from a gap inside the grid.
+     * @param directions full D8 directions
+     * @param band zero-based input band
+     * @param points nonempty outlet list in source coordinates, one distinct selected cell per point
+     * @param snap nearest stream search, ties prefer larger area then smaller row and column
+     * @return basins and selected outlets in list order
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Watershed watershed(RasterSource directions, int band, List<Point> points, Snap snap) throws IOException {
+        Objects.requireNonNull(snap);
+        return delineate(Drainage.directions(directions, band, outletCount(points)), points, snap);
+    }
+
+    /** Selects centres within the search radius, even from a gap inside the grid.
+     * @param directions full D8 directions
+     * @param points nonempty outlet list in source coordinates, one distinct selected cell per point
+     * @param snap nearest stream search, ties prefer larger area then smaller row and column
+     * @return basins and selected outlets in list order
+     * @throws IOException on I/O errors or interruption
+     */
+    public static Watershed watershed(Result directions, List<Point> points, Snap snap) throws IOException {
+        Objects.requireNonNull(snap);
+        outletCount(points);
+        return delineate(directions.map, points, snap);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param area horizontal contributing area in m2
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @return one for streams, zero for background, NaN for gaps
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples streams(RasterSource area, Window window, double minAreaM2) throws IOException {
+        return streams(area, 0, window, minAreaM2);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param area horizontal contributing area in m2
+     * @param band zero-based input band
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @return one for streams, zero for background, NaN for gaps
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples streams(RasterSource area, int band, Window window, double minAreaM2) throws IOException {
+        return HydroMetrics.streams(area, band, minAreaM2).samples(window);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param area horizontal contributing area in m2
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @param target new local output file or tile destination
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeStreams(RasterSource area, Window window, double minAreaM2, Path target) throws IOException {
+        writeStreams(TerrainOutput.file(target), area, 0, window, minAreaM2);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param target new local output file or tile destination
+     * @param area horizontal contributing area in m2
+     * @param band zero-based input band
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeStreams(TerrainOutput target, RasterSource area, int band, Window window,
+            double minAreaM2) throws IOException {
+        HydroMetrics.streams(area, band, minAreaM2).save(target, window);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param area horizontal contributing area in m2
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @return one for streams, zero for background, NaN for gaps
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples streams(Result area, Window window, double minAreaM2) throws IOException {
+        return HydroMetrics.streams(area.map, minAreaM2).samples(window);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param area horizontal contributing area in m2
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @param target new local output file or tile destination
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeStreams(Result area, Window window, double minAreaM2, Path target) throws IOException {
+        writeStreams(TerrainOutput.file(target), area, window, minAreaM2);
+    }
+
+    /** Marks cells at or above the minimum contributing area.
+     * @param target new local output file or tile destination
+     * @param area horizontal contributing area in m2
+     * @param window output window on the original grid
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeStreams(TerrainOutput target, Result area, Window window, double minAreaM2) throws IOException {
+        HydroMetrics.streams(area.map, minAreaM2).save(target, window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param sca specific contributing area in metres
+     * @param slope coincident slope raster in degrees or percent
+     * @param window output window on the original grid
+     * @return Float64 wetness index, NaN for flat or missing cells
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples twi(RasterSource sca, RasterSource slope, Window window) throws IOException {
+        return twi(sca, 0, slope, 0, window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param sca specific contributing area in metres
+     * @param scaBand zero-based specific area band
+     * @param slope coincident slope raster in degrees or percent
+     * @param slopeBand zero-based slope band
+     * @param window output window on the original grid
+     * @return Float64 wetness index, NaN for flat or missing cells
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples twi(RasterSource sca, int scaBand, RasterSource slope, int slopeBand,
+            Window window) throws IOException {
+        return HydroMetrics.twi(sca, scaBand, slope, slopeBand).samples(window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param sca specific contributing area in metres
+     * @param slope coincident slope raster in degrees or percent
+     * @param window output window on the original grid
+     * @param target new local output file or tile destination
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTwi(RasterSource sca, RasterSource slope, Window window, Path target) throws IOException {
+        writeTwi(TerrainOutput.file(target), sca, 0, slope, 0, window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param target new local output file or tile destination
+     * @param sca specific contributing area in metres
+     * @param scaBand zero-based specific area band
+     * @param slope coincident slope raster in degrees or percent
+     * @param slopeBand zero-based slope band
+     * @param window output window on the original grid
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTwi(TerrainOutput target, RasterSource sca, int scaBand, RasterSource slope,
+            int slopeBand, Window window) throws IOException {
+        HydroMetrics.twi(sca, scaBand, slope, slopeBand).save(target, window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param sca specific contributing area in metres
+     * @param slope coincident slope raster in degrees or percent
+     * @param window output window on the original grid
+     * @return Float64 wetness index, NaN for flat or missing cells
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples twi(Result sca, RasterSource slope, Window window) throws IOException {
+        return twi(sca, slope, 0, window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param sca specific contributing area in metres
+     * @param slope coincident slope raster in degrees or percent
+     * @param slopeBand zero-based slope band
+     * @param window output window on the original grid
+     * @return Float64 wetness index, NaN for flat or missing cells
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples twi(Result sca, RasterSource slope, int slopeBand, Window window) throws IOException {
+        return HydroMetrics.twi(sca.map, slope, slopeBand).samples(window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param sca specific contributing area in metres
+     * @param slope coincident slope raster in degrees or percent
+     * @param window output window on the original grid
+     * @param target new local output file or tile destination
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTwi(Result sca, RasterSource slope, Window window, Path target) throws IOException {
+        writeTwi(TerrainOutput.file(target), sca, slope, 0, window);
+    }
+
+    /** Natural log of specific area in metres divided by slope gradient. Flat cells give NaN.
+     * @param target new local output file or tile destination
+     * @param sca specific contributing area in metres
+     * @param slope coincident slope raster in degrees or percent
+     * @param slopeBand zero-based slope band
+     * @param window output window on the original grid
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTwi(TerrainOutput target, Result sca, RasterSource slope, int slopeBand,
+            Window window) throws IOException {
+        HydroMetrics.twi(sca.map, slope, slopeBand).save(target, window);
     }
 
     /** Immutable, source-independent full grid. Windows only select output cells.
@@ -295,7 +631,7 @@ public final class Hydrology {
             write(TerrainOutput.file(path), window);
         }
 
-        /** Writes to a file or tile directory. Directions and accumulation require nearest overviews.
+        /** Writes to a file or tile directory. Directions, accumulation and watersheds require nearest overviews.
          * @param output destination and writer settings
          * @param window target cells
          * @throws IOException on output errors or interruption
