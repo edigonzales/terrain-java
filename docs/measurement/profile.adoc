@@ -1,0 +1,49 @@
+[[profile]]
+= profile
+
+Read a longitudinal section or define a transverse section by drawing the
+line across the feature of interest.
+
+.CLI syntax
+[source,text]
+----
+terrain measurement profile <file-or-url> --line x,y,x,y[,...] --spacing <metres> [options]
+----
+
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--line` |Ordered eastings and northings in source metres |At least two finite XY pairs, adjacent points distinct |Required
+|`--spacing` |Horizontal distance between regular stations (m) |Finite and positive |Required
+|`--interpolation` |Height sampling |bilinear, nearest |bilinear
+|===
+
+Use <<inputs,--band>> to select a band. Only the line determines the extent.
+
+.Java API
+[source,java]
+----
+var line = List.of(new Point(100, 200), new Point(103, 200), new Point(103, 204));
+List<Station> stations = Measurement.profile(dem, line, 2);
+var cells = Measurement.profile(new ElevationBand(dem, 0), line, 2, Interpolation.NEAREST);
+----
+
+.Algorithm
+Accumulate the horizontal length of each straight segment. Merge multiples
+of the spacing with the original vertices, including both ends. A coincidence
+appears once at the original position. Revisiting a position at a different
+distance produces another station.
+
+Bilinear interpolation requires valid heights at all centres with positive
+weight. On a centre one value suffices. Outside the outer centres or across
+a gap, the height is unknown. Nearest uses the containing cell, including
+its west and north edges and excluding its east and south edges.
+
+.Output
+An immutable list of stations or CSV with header
+`distanceMetres,x,y,elevationMetres`. All four columns are metres.
+Missing heights appear as `NaN` with position and distance preserved.
+For very long profiles, increase spacing or shorten the line.
+
+.Examples
+<<recipe-bend,Keep a bend and a gap>> · <<recipe-survey,Measure a west–east section>>

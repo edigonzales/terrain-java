@@ -1,0 +1,51 @@
+[[volume]]
+= volume
+
+Measure the material above a horizontal or tilted plane. For two surveys
+use <<cut-fill,cut-fill>>.
+
+.CLI syntax
+[source,text]
+----
+terrain measurement volume <file-or-url> (--reference-height z | --plane x,y,z,eastSlope,northSlope) [options]
+----
+
+Use the <<measurement,shared measurement options>> and exactly one plane definition.
+
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--reference-height` |Horizontal plane height (m) |Finite, in the DEM height system |One plane required
+|`--plane` |Anchor in source metres and east and north rises in m/m |Five finite numbers, anchor may lie outside the window |One plane required
+|`--vertical-epsg` |Confirm common height reference |Known upward vertical EPSG code in metres |Required if missing
+|===
+
+Confirm the height reference against the source documentation. Conflicting
+declarations and unresolved vertical datums fail. Terrain performs no height transformation.
+
+.Java API
+[source,java]
+----
+Volume result = Measurement.volume(dem, window, Plane.horizontal(500));
+var tilted = new Plane(100, 200, 500, 0.02, 0);
+var above = Measurement.volume(new ElevationBand(dem, 0), window, tilted, 5728);
+----
+
+.Algorithm
+At (X,Y) the reference height is
+`z + eastSlope × (X − x) + northSlope × (Y − y)`.
+A positive north slope rises towards smaller row numbers. Cropping leaves the anchor fixed.
+Subtract this height from the terrain at each triangle vertex. Clip at zero,
+splitting a remaining quadrilateral into two triangles. For each positive
+piece multiply its horizontal area by its mean corner difference, counting
+zero at intersections. Sum the contributions with compensation.
+
+.Output
+The CLI prints the fields of `Volume` as separate `name=value` lines.
+`verticalEpsg` identifies the height reference. `validAreaM2` and
+`missingAreaM2` measure horizontal coverage in m². `aboveM3` is the
+nonnegative integral in m³. A zero volume with zero valid area means
+there were no complete rectangles.
+
+.Examples
+<<recipe-wedge,Clip a wedge>> · <<recipe-survey,Measure above 446 m LN02>>

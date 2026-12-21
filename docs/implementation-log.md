@@ -888,3 +888,106 @@ der gerenderten Seite bytegleich. Beide neuen Bilder visuell geprüft.
 | `earthworks.tif` | `82018607680b0a602fe619cd30109bd4a14e9583f5b8f57c615462be268ce9a6` |
 | `change/delta.png` | `758e17a55b401d348d6f908de283e1506d665916ecf7c92f0a63cf26a1a66824` |
 | `change/earthworks.png` | `bce8d5d3036fd20ae54314dbe8401739fc8b8e1077455331149d1ca2bfcf54f6` |
+
+## T3.2 – Vermessung
+
+[Detailplan](roadmap.md#t32--vermessung), [Java-API](../src/main/java/ch/so/agi/terrain/measurement/Measurement.java)
+und [Beispiele](recipes/measurement/survey.adoc). Basis `a6b5807` am
+20. Dezember 2026, macOS 27.0.1 ARM64 (Apple M5), Gradle 9.9.3 und
+Temurin 25.0.5 mit Release 21. Beide Abhängigkeits-JARs sind laut
+SHA-256 identisch mit T2.5. Der lokale Stand von Raster Java
+`ba8ecb9` ergänzt seit `cd952ab` nur die Handbuchnavigation.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline check docImages
+```
+
+198 Tests erfolgreich, keine übersprungen, keine Javadoc-Warnungen.
+Die zusätzlichen Fälle prüfen unter anderem die Stationierung am Knick,
+positive Interpolationsgewichte, Band 1 mit Scale und Offset, Masken,
+NoData −99, −9999 und NaN, beide Pixelkonventionen, Höhenbezug,
+Ausschnitte und HTTP-Abbruch ohne Teilausgabe. Auf der Rampe mit 258 × 18
+Stützpunkten stimmen alle Linien und Punktfolgen bei Rechenblöcken von
+1, 7 und 256 sowie TIFF-Kacheln von 32 und 64 Pixeln überein.
+Ein fehlender Stützpunkt an der Vierblockgrenze lässt von 66 049 m²
+genau 66 045 m² gültig. Die Rampe mit 10 × 10 m Grundriss ergibt
+141,4213562373095 m² und über der 5-m-Ebene 125 m³.
+
+### Gegenproben
+
+Temurin 21.0.10 mit installiertem JAR und CLI. `Survey.java` und alle
+Befehle aus den Rezepten ausgeführt. Vollständiger Vergleich für
+[Solothurn](../examples/fixtures/README.md), SHA-256
+`9bb8459a28eefa01d4ccaa105d389433fef634da416c69495303e034940e1569`.
+Die vier Berichts- bzw. CSV-Ausgaben, einschliesslich beider
+Interpolationen, stimmen mit den Java-Werten überein. Ganzes Raster,
+`--window` und `--bounds` liefern für die drei flächenbezogenen Verfahren
+identische Ausgaben. Ein ungültiger Aufruf pro Befehl ergab Exit 1 und
+leeres stdout.
+
+Unabhängige Rechnung mit GDAL 3.13.3 und NumPy 2.5.3 nach Abschnitt 7
+des Detailplans. Alle 29 Stationen je Methode stimmen exakt überein.
+Bei 70 m sind es bilinear 451,3101577758789 m und mit der enthaltenden
+Zelle 451,14849853515625 m (`raster sample-world` gibt 451,1485 aus).
+Die Horizontalfläche beträgt 17 412,25 m², die Oberfläche
+19 221,11676763081 m² und das Volumen oberhalb 446 m LN02
+34 443,12937123786 m³. Die Differenzen zur unabhängigen Rechnung über
+Steigungen und ähnliche Dreiecke sind null.
+
+Alle 15 624 ungerichteten Segmente der 100 Linien zwischen 440 und
+454 m bei 2 m Intervall stimmen einschliesslich beider Endpunkte exakt
+mit dem ungekachelten Vergleich überein. Bei 446 m entstehen 2507
+Segmente, vier Pfade und 14 reine Ringe. Der Knoten bei
+(2607595,75 / 1228817,75) hat Grad vier. Bei 450 m sind es 1809 Segmente,
+zwei Pfade und zwei Ringe. Vier einzelne Berührungen bei 446 m entfallen.
+
+Die bestehenden Vergleiche `python3 src/test/reference/verify.py`
+(GDAL 3.13.3) und `python3 src/test/reference/verify.py --relief`
+(GDAL 3.12.3, RVT-Py 2.2.3, Umgebung aus T3.1) bestanden.
+
+### Speicher und Laufzeit
+
+Temurin 21, `-Xmx128m`, serielle Berechnung. Lokale unkomprimierte
+Float64-BigTIFFs mit 136 und 272 MiB Nutzdaten, 256er-Kacheln,
+EPSG 2056 und 5728. 1-m-Gitter mit z = Spaltenindex in Metern.
+Profil zwischen dem ersten und letzten Zentrum mit 1 m Abstand, Volumen
+über 0 m, Höhenlinien alle 2048 m. Je Verfahren ein Prozess mit einem
+Warmlauf und drei Messungen bei warmem Dateicache. Zeit für den API-Aufruf
+ab offener Quelle einschliesslich Lesen und Auswertung des Ergebnisses,
+ohne CSV-Ausgabe. Spitzen-RSS des Prozesses mit `/usr/bin/time -l`.
+Logische Bandabrufe separat in einer temporären Kopie von `Elevation.read`
+gezählt. Die Zahl der gelesenen Werte schliesst Überlappungen ein.
+
+| Breite × 4096 | Verfahren | Fenster | Gelesene Werte | Ergebnis | Median (Min.–Max.) ms | RSS MiB |
+|---|---|---:|---:|---|---:|---:|
+| 4352 | Profil | 32 | 2 112 798 | 5976 Stationen | 10,5 (10,0–13,5) | 91,3 |
+| 8704 | Profil | 49 | 3 235 374 | 9620 Stationen | 15,9 (15,1–18,0) | 91,9 |
+| 4352 | Oberfläche | 272 | 17 956 848 | 25 197 530,94 m² | 355,7 (353,4–358,8) | 98,2 |
+| 8704 | Oberfläche | 544 | 35 917 807 | 50 400 853,09 m² | 743,8 (713,8–758,3) | 96,6 |
+| 4352 | Volumen | 272 | 17 956 848 | 38 761 634 047,5 m³ | 204,2 (203,4–204,3) | 93,7 |
+| 8704 | Volumen | 544 | 35 917 807 | 155 082 172 927,5 m³ | 395,0 (393,0–396,4) | 96,8 |
+| 4352 | Höhenlinien | 272 | 17 956 848 | 2 Linien, 8190 Segmente | 155,7 (154,7–156,3) | 101,3 |
+| 8704 | Höhenlinien | 544 | 35 917 807 | 4 Linien, 16 380 Segmente | 308,6 (304,3–310,9) | 104,3 |
+
+Für Oberfläche und Volumen bleiben jeweils nur ein Stützfenster und
+die Summen in der Rechnung. Der Durchsatz beträgt rund 48–50 bzw.
+87–90 Mio. Rechtecke/s. Profile halten zusätzlich die Stationen,
+Höhenlinien den Graphen und die Ergebnislisten. Die Grössenprüfung
+reserviert von der halben Heapgrenze 2 MiB für die Stützfenster und
+rechnet mit 80 Byte je Station bzw. 1024 Byte je Segment. Das sind
+konservative Schätzungen. Das Schachbrett 512 × 512 mit Höhen 0 und
+1 m und Intervall 0,05 m brach beim Einfügen kontrolliert mit dem
+Hinweis auf `--interval` und `--bounds` ab (84,9 MiB RSS).
+Gezielte Interrupts in einer separaten Testkopie lösten zwischen
+Blöcken, während der Stationierung, im Niveaudurchlauf und beim
+Verbinden der Linien jeweils eine `InterruptedIOException` aus.
+
+### Handbuch
+
+Thoth Biblios Build 55 aus dem Arbeitsbaum gemäss [README](../README.md#handbuch).
+Alle 359 internen Verweise sind auflösbar. Die vier Befehle und die
+vier Rezepte erscheinen unter je einem eigenen Gruppenanker.
+Zwei bebilderte Beispiele je Verfahren. Alle 36 PNGs sind über
+wiederholte Läufe und im gerenderten Handbuch bytegleich.
+Die fünf neuen Abbildungen wurden zusätzlich visuell geprüft.

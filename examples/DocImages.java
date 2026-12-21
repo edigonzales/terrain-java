@@ -101,6 +101,7 @@ public final class DocImages {
 
             change(dir, "delta", Earthworks.fourCells(dir));
             change(dir, "earthworks", Earthworks.solothurn(dir));
+            SurveyImages.run(dir);
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);
@@ -206,7 +207,7 @@ public final class DocImages {
         label(g, String.format(Locale.ROOT, "%.0f", volume), 1130, y + 27, 24, true);
     }
 
-    private static void save(String name, BufferedImage image) throws IOException {
+    static void save(String name, BufferedImage image) throws IOException {
         String relative = name + ".png";
         Path file = IMAGES.resolve(relative);
         Files.createDirectories(file.getParent());
@@ -295,7 +296,7 @@ public final class DocImages {
         }
     }
 
-    private static Color color(double t, int[] palette) {
+    static Color color(double t, int[] palette) {
         if (Double.isNaN(t)) return NODATA;
         double h = Math.clamp(t, 0, 1) * (palette.length - 1);
         int i = Math.min(palette.length - 2, (int) h);
@@ -325,7 +326,7 @@ public final class DocImages {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
     }
 
-    private static void label(Graphics2D g, String text, int x, int y, int size, boolean bold) {
+    static void label(Graphics2D g, String text, int x, int y, int size, boolean bold) {
         g.setFont(new Font("SansSerif", bold ? Font.BOLD : Font.PLAIN, size));
         g.setColor(INK);
         g.drawString(text, x, y);

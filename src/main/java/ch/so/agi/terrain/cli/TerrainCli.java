@@ -6,6 +6,8 @@ import ch.so.agi.raster.RasterWriter;
 import ch.so.agi.raster.TiffCompression;
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.change.Change;
+import ch.so.agi.terrain.measurement.Measurement;
+import ch.so.agi.terrain.measurement.Measurement.*;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
@@ -17,6 +19,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -32,6 +35,9 @@ final class TerrainCli {
             "sky-illumination", "local-dominance", "msrm", "mstp");
     private static final List<String> CHANGE = List.of("difference", "cut-fill");
     private static final Map<String, Set<String>> OPTIONS = Map.of(
+            "profile", Set.of("--line", "--spacing", "--interpolation"),
+            "volume", Set.of("--reference-height", "--plane", "--vertical-epsg"),
+            "contours", Set.of("--interval", "--base"),
             "difference", Set.of("--old-band", "--new-band", "--vertical-epsg"),
             "cut-fill", Set.of("--old-band", "--new-band", "--vertical-epsg", "--threshold"),
             "ambient-occlusion", Set.of("--method", "--bias", "--z-factor", "--directions",
@@ -193,7 +199,39 @@ final class TerrainCli {
             No alignment or height transformation. Options for writing apply only to difference.
             """;
     private static final String HELP = COMMON + EXTENT + WRITING + MORPHOMETRY_HELP + RELIEF_HELP
-            + "\n" + DIFFERENCE + CUT_FILL + PAIR;
+            + "\n" + DIFFERENCE + CUT_FILL + PAIR + "\n" + measurementHelp("");
+
+    private static String measurementHelp(String command) {
+        String text = "";
+        if (command.isEmpty() || command.equals("profile")) text += """
+                terrain measurement profile <file-or-url> --line x,y,x,y[,...] --spacing <metres>
+                  --interpolation bilinear|nearest    Default bilinear between centres, nearest uses containing cell
+                Positive horizontal spacing plus all vertices. CSV distanceMetres,x,y,elevationMetres (NaN for gaps).
+                """;
+        if (command.isEmpty() || command.equals("surface-area")) text += """
+                terrain measurement surface-area <file-or-url>
+                Reports valid and missing horizontal area and sloping surface area in m².
+                """;
+        if (command.isEmpty() || command.equals("volume")) text += """
+                terrain measurement volume <file-or-url> (--reference-height <metres> | --plane x,y,z,eastSlope,northSlope)
+                  --vertical-epsg <code>              Confirm upward metre CRS, required if missing
+                Anchor in metres, slopes in m/m. Reports horizontal coverage in m² and volume above the plane in m³.
+                """;
+        if (command.isEmpty() || command.equals("contours")) text += """
+                terrain measurement contours <file-or-url> --interval <metres> [--base <metres>]
+                Positive interval, base defaults to 0. CSV lineId,elevationMetres,vertexIndex,x,y (zero-based).
+                """;
+        if (!command.equals("profile")) text += """
+                For surface-area, volume and contours choose at most one extent (default whole raster).
+                  --bounds <west>,<south>,<east>,<north> Source coordinates with positive cell overlap
+                  --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
+                Measures between centres (at least 2 by 2). A missing corner excludes the rectangle.
+                """;
+        return text + """
+                Local or HTTP(S) GeoTIFF on a projected metre grid. Missing elevation units imply metres.
+                  --band <index>                      Zero-based elevation band (default 0)
+                """;
+    }
 
     private TerrainCli() {}
 
@@ -207,6 +245,7 @@ final class TerrainCli {
             case "morphometry" -> MORPHOMETRY;
             case "relief" -> RELIEF;
             case "change" -> CHANGE;
+            case "measurement" -> List.of("profile", "surface-area", "volume", "contours");
             default -> List.<String>of();
         };
         boolean knownGroup = !commands.isEmpty();
@@ -217,7 +256,9 @@ final class TerrainCli {
         }
         if ((args.length == 2 && knownGroup || args.length == 3 && knownCommand)
                 && args[args.length - 1].equals("--help")) {
-            if (group.equals("change")) {
+            if (group.equals("measurement")) {
+                out.print(measurementHelp(knownCommand ? args[1] : ""));
+            } else if (group.equals("change")) {
                 if (!args[1].equals("cut-fill")) out.print(DIFFERENCE);
                 if (!args[1].equals("difference")) out.print(CUT_FILL);
                 out.print(PAIR + EXTENT);
@@ -227,8 +268,8 @@ final class TerrainCli {
             }
             return 0;
         }
-        if (args.length < 4 || !knownCommand
-                || args[2].startsWith("-") || args[3].startsWith("-")
+        if (!knownCommand || args.length < 3
+                || args[2].startsWith("-") || !group.equals("measurement") && (args.length < 4 || args[3].startsWith("-"))
                 || args[1].equals("difference") && (args.length < 5 || args[4].startsWith("-"))) {
             err.print("Usage: " + HELP);
             return 1;
@@ -243,7 +284,7 @@ final class TerrainCli {
         } catch (FileAlreadyExistsException e) {
             err.println("terrain: output already exists: " + e.getFile());
         } catch (IOException | IllegalArgumentException e) {
-            err.println("terrain: " + e.getMessage());
+            err.println("terrain: " + (group.equals("measurement") ? "measurement " + args[1] + ": " : "") + e.getMessage());
         }
         return 1;
     }
@@ -282,15 +323,16 @@ final class TerrainCli {
         var options = new HashMap<String, String>();
         var seen = new HashSet<String>();
         boolean paired = args[0].equals("change");
-        boolean report = command.equals("cut-fill");
-        int firstOption = command.equals("difference") ? 5 : 4;
+        boolean measure = args[0].equals("measurement");
+        boolean report = measure || command.equals("cut-fill");
+        int firstOption = measure ? 3 : command.equals("difference") ? 5 : 4;
         for (int i = firstOption; i < args.length; i++) {
             String option = args[i];
             if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option " + option);
             boolean commandOption = specific.contains(option) || !report && OUTPUT.contains(option);
             boolean allowed = commandOption || switch (option) {
                 case "--band" -> !paired;
-                case "--window", "--bounds" -> true;
+                case "--window", "--bounds" -> !command.equals("profile");
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
@@ -325,16 +367,16 @@ final class TerrainCli {
                 continue;
             }
             switch (option) {
-                case "--band" -> band = Integer.parseInt(value);
+                case "--band" -> band = integer(value, option);
                 case "--bounds", "--window" -> {
                     String[] p = value.split(",", -1);
                     if (p.length != 4) throw new IllegalArgumentException(option + " requires four comma-separated values");
                     if (option.equals("--window")) {
-                        window = new RasterGrid.Window(Integer.parseInt(p[0]), Integer.parseInt(p[1]),
-                                Integer.parseInt(p[2]), Integer.parseInt(p[3]));
+                        window = new RasterGrid.Window(integer(p[0], option), integer(p[1], option),
+                                integer(p[2], option), integer(p[3], option));
                     } else {
-                        bounds = new RasterGrid.Bounds(Double.parseDouble(p[0]), Double.parseDouble(p[1]),
-                                Double.parseDouble(p[2]), Double.parseDouble(p[3]));
+                        bounds = new RasterGrid.Bounds(decimal(p[0], option), decimal(p[1], option),
+                                decimal(p[2], option), decimal(p[3], option));
                     }
                 }
                 case "--method" -> {
@@ -361,6 +403,10 @@ final class TerrainCli {
             }
         }
         if (bounds != null && window != null) throw new IllegalArgumentException("Choose --bounds or --window");
+        if (measure) {
+            measurement(args, band, options, window, bounds, out, err);
+            return;
+        }
         if (paired) {
             change(args, options, window, bounds, out, err);
             return;
@@ -473,9 +519,103 @@ final class TerrainCli {
         return new RasterGrid.Window(0, 0, m.width(), m.height());
     }
 
+    private static void measurement(String[] args, int band, Map<String, String> options, RasterGrid.Window window,
+            RasterGrid.Bounds bounds, PrintStream out, PrintStream err) throws IOException {
+        Runnable print;
+        try (var source = open(args[2])) {
+            var dem = new ElevationBand(source, band);
+            Integer code = options.containsKey("--vertical-epsg") ? integer(options.get("--vertical-epsg"), "--vertical-epsg") : null;
+            window = extent(source, window, bounds);
+            switch (args[1]) {
+                case "profile" -> {
+                    var xy = numbers(required(options, "--line"), "--line");
+                    if (xy.size() < 4 || xy.size() % 2 != 0) throw new IllegalArgumentException("--line requires x,y,x,y[,...]");
+                    var line = new ArrayList<Point>();
+                    for (int i = 0; i < xy.size(); i += 2) line.add(new Point(xy.get(i), xy.get(i + 1)));
+                    double spacing = decimal(required(options, "--spacing"), "--spacing");
+                    var stations = options.containsKey("--interpolation")
+                            ? Measurement.profile(dem, line, spacing, choice(Interpolation.values(), "--interpolation", options.get("--interpolation")))
+                            : Measurement.profile(dem, line, spacing);
+                    print = () -> {
+                        out.println("distanceMetres,x,y,elevationMetres");
+                        for (var s : stations) out.println(s.distanceMetres() + "," + s.x() + "," + s.y() + "," + s.elevationMetres());
+                    };
+                }
+                case "surface-area" -> {
+                    var area = Measurement.surfaceArea(dem, window);
+                    print = () -> {
+                        out.println("validAreaM2=" + area.validAreaM2());
+                        out.println("missingAreaM2=" + area.missingAreaM2());
+                        out.println("surfaceAreaM2=" + area.surfaceAreaM2());
+                    };
+                }
+                case "volume" -> {
+                    if (options.containsKey("--reference-height") == options.containsKey("--plane")) {
+                        throw new IllegalArgumentException("Choose exactly one of --reference-height and --plane");
+                    }
+                    Plane plane;
+                    if (options.containsKey("--plane")) {
+                        var p = numbers(options.get("--plane"), "--plane");
+                        if (p.size() != 5) throw new IllegalArgumentException("--plane requires x,y,z,eastSlope,northSlope");
+                        plane = new Plane(p.get(0), p.get(1), p.get(2), p.get(3), p.get(4));
+                    } else {
+                        plane = Plane.horizontal(decimal(options.get("--reference-height"), "--reference-height"));
+                    }
+                    var volume = code == null ? Measurement.volume(dem, window, plane) : Measurement.volume(dem, window, plane, code);
+                    print = () -> {
+                        out.println("verticalEpsg=" + volume.verticalEpsg());
+                        out.println("validAreaM2=" + volume.validAreaM2());
+                        out.println("missingAreaM2=" + volume.missingAreaM2());
+                        out.println("aboveM3=" + volume.aboveM3());
+                    };
+                }
+                case "contours" -> {
+                    double interval = decimal(required(options, "--interval"), "--interval");
+                    var lines = options.containsKey("--base")
+                            ? Measurement.contours(dem, window, interval, decimal(options.get("--base"), "--base"))
+                            : Measurement.contours(dem, window, interval);
+                    print = () -> {
+                        out.println("lineId,elevationMetres,vertexIndex,x,y");
+                        for (int i = 0; i < lines.size(); i++) {
+                            var line = lines.get(i);
+                            int j = 0;
+                            for (var p : line.points()) out.println(i + "," + line.elevationMetres() + "," + j++ + "," + p.x() + "," + p.y());
+                        }
+                    };
+                }
+                default -> throw new AssertionError(args[1]);
+            }
+            assumptions("DEM", dem, code, err);
+        }
+        print.run();
+    }
+
+    private static int integer(String value, String option) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Expected an integer for " + option + ", found " + value);
+        }
+    }
+
+    private static double decimal(String value, String option) {
+        try {
+            double number = Double.parseDouble(value);
+            if (Double.isFinite(number)) return number;
+        } catch (NumberFormatException ignored) {
+            // Report malformed and nonfinite numbers alike.
+        }
+        throw new IllegalArgumentException("Expected a finite number for " + option + ", found " + value);
+    }
+
+    private static String required(Map<String, String> options, String key) {
+        if (!options.containsKey(key)) throw new IllegalArgumentException("Missing " + key);
+        return options.get(key);
+    }
+
     private static void change(String[] args, Map<String, String> options, RasterGrid.Window window,
             RasterGrid.Bounds bounds, PrintStream out, PrintStream err) throws IOException {
-        Integer code = options.containsKey("--vertical-epsg") ? Integer.valueOf(options.get("--vertical-epsg")) : null;
+        Integer code = options.containsKey("--vertical-epsg") ? integer(options.get("--vertical-epsg"), "--vertical-epsg") : null;
         Change.CutFill balance;
         try (var a = open(args[2]); var b = open(args[3])) {
             var old = selection("old", a, options);
@@ -509,7 +649,7 @@ final class TerrainCli {
             err.println("terrain: " + epoch + " band " + band.band() + " has no elevation unit, assuming metres");
         }
         if (metadata.geoKeys().verticalEpsg().isEmpty()) {
-            err.println("terrain: " + epoch + " has no vertical CRS, using EPSG " + code);
+            err.println("terrain: " + epoch + " has no vertical CRS" + (code == null ? "" : ", using EPSG " + code));
         }
     }
 
@@ -624,11 +764,7 @@ final class TerrainCli {
     }
 
     private static List<Double> numbers(String value, String option) {
-        try {
-            return Arrays.stream(value.split(",", -1)).map(Double::valueOf).toList();
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(option + " requires a comma-separated list of numbers");
-        }
+        return Arrays.stream(value.split(",", -1)).map(v -> decimal(v, option)).toList();
     }
 
     private static <E extends Enum<E>> E choice(E[] choices, String option, String value) {

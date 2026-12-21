@@ -1,0 +1,132 @@
+[[recipes-measurement]]
+== Measurement
+
+Run the example from the repository root after `./gradlew installDist`.
+It writes three small synthetic grids to `build/` and reads the local
+Solothurn crop. Start with unused output names. The Java excerpts below
+use the paths and result records in `Survey.java`.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/survey-examples examples/measurement/Survey.java
+java -cp 'build/survey-examples:build/install/terrain/lib/*' Survey
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-bend]]
+=== Keep a bend and a gap
+
+Follow a 3 m eastward leg and then 4 m north. The synthetic 1 m grid has
+height `(x − 100) + 2(y − 200)` except for a missing observation at
+(104, 201). Compare the two <<profile,profile>> methods a quarter of a
+metre east of the nearest centres.
+
+[source,java]
+----
+include::../../../examples/measurement/Survey.java[tag=bend,indent=0]
+----
+
+[source,bash]
+----
+line=100.25,200,103.25,200,103.25,204
+$terrain measurement profile build/bend.tif --line "$line" --spacing 2
+$terrain measurement profile build/bend.tif --line "$line" --spacing 2 --interpolation nearest
+----
+
+The stations are 0, 2, 3, 4, 6 and 7 m. The bend adds station 3 m.
+At 4 m, bilinear interpolation needs the missing eastern neighbour.
+Nearest still reads 5 m. At 6 m both methods work again, giving 9.25 and 9 m.
+
+.The 2 m spacing continues through the turn. The green line breaks at the missing height.
+image::measurement/bend.png[Survey route and two profiles in metres with a gap at 4 m,width=100%]
+
+[[recipe-wedge]]
+=== Measure a ramp and clip a wedge
+
+The ramp rises 1 m per metre east from 0 to 10 m. Compare its
+<<surface-area,surface area>> with the footprint and measure the
+<<volume,volume>> above 5 m.
+
+[source,java]
+----
+include::../../../examples/measurement/Survey.java[tag=plane,indent=0]
+----
+
+[source,bash]
+----
+$terrain measurement surface-area build/ramp.tif
+$terrain measurement volume build/ramp.tif --reference-height 5
+----
+
+Eleven centres per side give ten intervals. The footprint is 100 m².
+The sloping surface measures 100 × √2 m². The triangle above the plane
+in section has area 5 × 5 / 2 m² and extends 10 m north, giving 125 m³.
+
+.Each rectangle contributes four triangles. Only the orange wedge is above the reference.
+image::measurement/plane.png[Ten metre square with measurement triangles and a 125 cubic metre wedge,width=100%]
+
+[[recipe-saddle]]
+=== Resolve a saddle
+
+The northwest and southeast corners are at +1 m. The other two are at
+−1 m. Trace <<contours,contours>> on either side of the centre height
+and exactly through it. A 3 m interval isolates each chosen level.
+
+[source,java]
+----
+include::../../../examples/measurement/Survey.java[tag=saddle,indent=0]
+----
+
+[source,bash]
+----
+$terrain measurement contours build/saddle.tif --interval 3 --base -0.5
+$terrain measurement contours build/saddle.tif --interval 3
+$terrain measurement contours build/saddle.tif --interval 3 --base 0.5
+----
+
+Four branches meet at 0 m. The two lower paths run around the low corners
+and the two higher paths around the high corners. A quarter of the way
+from northwest to southeast the triangle edge is at 0.5 m. A bilinear
+profile at that same point gives 0.25 m.
+
+.Red dots mark triangle crossings. No diagonal takes priority at the central junction.
+image::measurement/saddle.png[Four branches at zero between pairs of paths at minus and plus half a metre,width=100%]
+
+[[recipe-survey]]
+=== Measure the Solothurn terrain
+
+Use the 290 × 242 sample crop of swissALTI3D (©swisstopo) at 0.5 m.
+The original tile specifies LN02 (EPSG 5728). Confirm this code for the
+<<volume,volume>> calculation because the crop lacks the vertical CRS.
+Take a west–east <<profile,profile>> and trace <<contours,contours>>
+at 2 m intervals. Measure the <<surface-area,surface area>> across the same grid.
+
+[source,java]
+----
+include::../../../examples/measurement/Survey.java[tag=site,indent=0]
+----
+
+[source,bash]
+----
+dem=examples/fixtures/solothurn.tif
+$terrain measurement profile "$dem" --line 2607552.5,1228789.5,2607692.5,1228789.5 --spacing 5
+$terrain measurement contours "$dem" --interval 2 > build/solothurn-lines.csv
+$terrain measurement surface-area "$dem"
+$terrain measurement volume "$dem" --reference-height 446 --vertical-epsg 5728
+----
+
+There are 29 stations and 100 lines. At 70 m the profile lies halfway
+between four centres. Their mean height is 451.3101577758789 m.
+The thicker contour marks 446 m. At this level 2507 segments form
+14 rings and four paths ending at boundaries or a junction.
+
+.The steep flanks of the high ground coincide with closely spaced contours. Source ©swisstopo.
+image::measurement/section.png[Two metre contours and west to east elevation along 140 metres in Solothurn,width=100%]
+
+The centres span 289 × 241 rectangles at 0.25 m² each, giving
+17,412.25 m². Counting full cells as in <<cut-fill,cut-fill>> would give
+17,545 m². The terrain surface measures 19,221.12 m² and the volume
+above 446 m is 34,443.13 m³.
+
+.The green contour follows the reference height. Only ground above it contributes volume. Source ©swisstopo.
+image::measurement/totals.png[Height above 446 metres LN02 with horizontal and sloping areas and volume,width=100%]

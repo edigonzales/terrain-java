@@ -1,0 +1,33 @@
+[[surface-area]]
+= surface-area
+
+Measure the sloping area of the sampled terrain.
+
+.CLI syntax
+[source,text]
+----
+terrain measurement surface-area <file-or-url> [options]
+----
+
+Only the <<measurement,shared measurement options>> apply.
+
+.Java API
+[source,java]
+----
+Area area = Measurement.surfaceArea(dem, window);
+----
+
+.Algorithm
+For each triangle with edge endpoints P and Q and rectangle centre M,
+compute half the magnitude of the cross product of Q − P and M − P.
+Sum these areas with compensation. On a plane with east and north slopes
+a and b, the surface equals the valid horizontal area times √(1 + a² + b²).
+The estimate depends on sample spacing and on noise in the heights.
+
+.Output
+The fields of `Area` appear as one `name=value` per line, in m².
+`validAreaM2` and `missingAreaM2` report horizontal coverage.
+`surfaceAreaM2` measures the surface over the valid part only.
+
+.Examples
+<<recipe-wedge,Measure a ramp>> · <<recipe-survey,Compare plan and surface in Solothurn>>

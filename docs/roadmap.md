@@ -1,9 +1,9 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5 und T3.1 sind auf der JVM unter macOS ARM64
+**Stand vom 20. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1 und T3.2 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren sowie
-Höhendifferenz und Volumenbilanz.
+umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren,
+Höhendifferenz, Volumenbilanz und vier Vermessungsverfahren.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -122,7 +122,7 @@ Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T3.2 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T4 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -2703,26 +2703,476 @@ gerenderte Biblios-Seite, Links, Einheiten und Navigation prüfen.
 
 ## T3.2 – Vermessung
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
-|---|---|---|
-| Profil | Linie, Stationsabstand in m, Interpolation | Linie und positiver Abstand erforderlich. Interpolation an einer Rampe prüfen. |
-| Volumen und Fläche | Gebiet, für Volumen zusätzlich Referenzebene | Bezugshöhen in m angeben. Triangulation und Lückenregel festlegen. |
-| Höhenlinien | Intervall und Basishöhe in m | Positives Intervall erforderlich, Basishöhe 0 m |
+**[Umgesetzt und geprüft](implementation-log.md#t32--vermessung).**
+Vier Verfahren in [`Measurement`](../src/main/java/ch/so/agi/terrain/measurement/Measurement.java)
+werten ein einzelnes Höhenmodell aus. `profile` liefert Höhen entlang
+einer Linie, `surface-area` die geneigte Geländeoberfläche, `volume` das
+Volumen oberhalb einer Bezugsebene und `contours` zusammenhängende
+Höhenlinien. Wer zwei Aufnahmen vergleichen will, verwendet weiterhin
+[`change`](#t31--geländeveränderung-abtrag-und-auftrag).
 
-- `measurement` liefert Längs- und Querprofile mit Stationierung und
-  dokumentierter Interpolation. Bestimme Geländeoberfläche und Volumen
-  über einer Referenzebene. Lege für Flächen die Zerlegung in Dreiecke
-  und die Behandlung unvollständiger Zellen fest.
-- Höhenlinien mit Intervall und Basishöhe ausgeben. Prüfe die Verbindung
-  von Segmenten an Kachelgrenzen und die Behandlung von Sattelpunkten.
-  Nutze zunächst einfache Koordinatenfolgen in der API. Eine hypsometrische
-  Kurve kann auf der kumulierten Fläche je Höhenklasse aufbauen.
+### 1. Was sich aus dem Bestand übernehmen lässt
 
-**Abnahme.** Eine Rampe mit Steigung 1 hat über einer horizontalen
-Bezugsfläche von 100 m² eine Oberfläche von `100 × √2 m²`. Eine 2 m
-höhere horizontale Fläche über demselben Gebiet ergibt 200 m³. Prüfe
-Profilstationen, exakte Schnittpunkte der Höhenlinien, Lücken und
-Segmente über Kachelgrenzen.
+- [`Elevation`](../src/main/java/ch/so/agi/terrain/internal/Elevation.java)
+  prüft Höhenband, Einheit und projiziertes Metergitter. `Block.valid`
+  berücksichtigt Maske und NoData am Rohwert, `Block.metres` wendet
+  Scale und Offset einmal an. Die Prüfung der mehrdeutigen Z-Abbildung
+  liegt für `change` und `measurement` gemeinsam in `Elevation.survey`. Das Verhalten der
+  bisherigen Morphometrie- und Reliefverfahren bleibt erhalten.
+- [`RasterGrid`](https://github.com/edigonzales/raster-java/blob/cd952ab980176dec102e66c2f844008a1e1a5f2c/src/main/java/ch/so/agi/raster/RasterGrid.java#L135-L214)
+  liefert Zentren, die Zelle zu einer Weltkoordinate und das Fenster
+  zu einer BBOX. [`RasterOperations.sample`](https://github.com/edigonzales/raster-java/blob/cd952ab980176dec102e66c2f844008a1e1a5f2c/src/main/java/ch/so/agi/raster/RasterOperations.java#L233-L255)
+  liest einen Rohwert der enthaltenden Zelle. Das eignet sich als
+  Gegenprobe für `nearest`. [`align`](https://github.com/edigonzales/raster-java/blob/cd952ab980176dec102e66c2f844008a1e1a5f2c/src/main/java/ch/so/agi/raster/RasterOperations.java#L549-L585)
+  normiert bilineare Gewichte über die gültigen Nachbarn neu. Im Profil
+  sollen Lücken erkennbar bleiben. Dafür die vier Stützwerte direkt
+  im gelesenen Fenster prüfen.
+- [`Change.cutFill`](../src/main/java/ch/so/agi/terrain/change/Change.java)
+  zeigt die blockweise Reduktion mit kompensierten Summen. Die
+  Neumaier-Summe liegt gemeinsam in `CompensatedSum`. T3.2 integriert
+  zwischen den Messpunkten. Deshalb kann die Fläche desselben Fensters
+  kleiner sein als bei der Zellbilanz in T3.1.
+- [`TerrainCli`](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+  verwendet bei Rasterausgaben mindestens zwei Positionsargumente nach dem Befehl.
+  Für `measurement` genügt eine Quelle. `open`, `extent`, Bandwahl und
+  Zahlenparser wiederverwenden. Das bestehende TIFF-Schreiben über
+  `TerrainOutput` und `TerrainWriter` bleibt unberührt.
+
+### 2. Aufrufe und Parameter
+
+```sh
+terrain measurement profile dem.tif --line 100,200,103,200,103,204 --spacing 2
+terrain measurement surface-area dem.tif --window 0,0,11,11
+terrain measurement volume dem.tif --window 0,0,11,11 --reference-height 500
+terrain measurement contours dem.tif --interval 5
+```
+
+Für das zweite Band eines Stapels und einen kleineren Ausschnitt
+gelten beispielsweise folgende Varianten.
+
+```sh
+terrain measurement profile stack.tif --band 1 --line 100,200,110,200 \
+  --spacing 0.5 --interpolation nearest
+terrain measurement surface-area stack.tif --band 1 --bounds 100,190,110,200
+terrain measurement volume stack.tif --band 1 --plane 100,200,500,0.02,0 \
+  --vertical-epsg 5728 --bounds 100,190,110,200
+terrain measurement contours stack.tif --band 1 --interval 2 --base 0.5
+```
+
+Java verwendet `Measurement` mit kleinen verschachtelten Werttypen.
+In den Beispielen sind diese importiert. `dem` und `stack` sind offene
+`RasterSource`. Der Aufrufer hält die Quellen bis zur Rückkehr offen und
+unverändert. Die Ergebnisse benötigen danach keinen Reader.
+
+```java
+var line = List.of(new Point(100, 200), new Point(103, 200), new Point(103, 204));
+var window = new Window(0, 0, 11, 11);
+
+List<Station> stations = Measurement.profile(dem, line, 2);
+Area area = Measurement.surfaceArea(dem, window);
+Volume volume = Measurement.volume(dem, window, Plane.horizontal(500));
+List<Contour> lines = Measurement.contours(dem, window, 5);
+```
+
+```java
+var band = new ElevationBand(stack, 1);
+var section = List.of(new Point(100, 200), new Point(110, 200));
+var extent = RasterGrid.from(stack.metadata()).snapAndClip(new Bounds(100, 190, 110, 200));
+var stations = Measurement.profile(band, section, 0.5, Interpolation.NEAREST);
+var area = Measurement.surfaceArea(band, extent);
+var volume = Measurement.volume(band, extent, new Plane(100, 200, 500, 0.02, 0), 5728);
+var lines = Measurement.contours(band, extent, 2, 0.5);
+```
+
+| Gilt für | Java | CLI | Bedeutung, Grenzen und Vorgabe |
+|---|---|---|---|
+| Alle | `RasterSource` oder `Morphometry.ElevationBand` | `<file-or-url>`, `--band <index>` | Eine lokale oder HTTP(S)-Quelle ist Pflicht. Höhenband ab 0 innerhalb der Bandzahl, Standard 0. Immer Basisauflösung. |
+| Fläche, Volumen, Höhenlinien | `RasterGrid.Window` | `--window <col>,<row>,<width>,<height>` oder `--bounds <west>,<south>,<east>,<north>` | In Java Pflicht, CLI standardmässig ganzes Raster. Höchstens eine Auswahl. BBOX wie bei `raster clip` auf Zellen mit positiver Überdeckung zuschneiden. Mindestens zwei Spalten und zwei Zeilen nach der Auswahl. |
+| Profil | `List<Point> line` | `--line <x0>,<y0>,<x1>,<y1>[,...]` | Pflicht. Mindestens zwei endliche XY-Paare in Quellkoordinaten (m), in Laufrichtung. Benachbarte Punkte müssen verschieden sein. |
+| Profil | `double spacingMetres` | `--spacing <metres>` | Pflicht, endlich und > 0 m. Horizontale Stationierung entlang der ganzen Linie. |
+| Profil | `Interpolation` | `--interpolation bilinear` oder `--interpolation nearest` | Vorgabe `BILINEAR`. `NEAREST` liest die enthaltende Zelle. |
+| Volumen | `Plane.horizontal(z)` | `--reference-height <metres>` | Endliche Höhe im Höhenbezug des DEM. Genau eine der beiden Formen der Ebene ist Pflicht. |
+| Volumen | `new Plane(x, y, z, eastSlope, northSlope)` | `--plane <x>,<y>,<z>,<eastSlope>,<northSlope>` | Alternative für geneigte Ebenen. Endlicher Bezugspunkt in m und zwei endliche Anstiege in m/m nach Osten und Norden. Der Punkt darf ausserhalb des Ausschnitts liegen. |
+| Volumen | `int verticalEpsg` als letztes Argument | `--vertical-epsg <code>` | Bestätigt den gemeinsamen Bezug von DEM und Ebene. Positiver Code für ein bekanntes, aufwärts gerichtetes metrisches Höhen-CRS. Pflicht bei fehlender Deklaration, sonst muss die Angabe mit der Quelle übereinstimmen. |
+| Höhenlinien | `double intervalMetres` | `--interval <metres>` | Pflicht, endlich und > 0 m. Senkrechter Abstand zwischen Niveaus. |
+| Höhenlinien | `double baseMetres` | `--base <metres>` | Endlicher Bezug der Höhenfolge im System des DEM, auch negativ. Standard 0 m. |
+
+Kurze Überladungen für `RasterSource` delegieren an die Bandvariante.
+Alle optionalen Fachparameter lassen sich auch beim gewählten Band
+weglassen. Die CLI verwendet dafür die kurzen Java-Aufrufe. Gleiche
+Schreibweise wie bei [`RasterCli`](https://github.com/edigonzales/raster-java/blob/cd952ab980176dec102e66c2f844008a1e1a5f2c/src/main/java/ch/so/agi/raster/RasterCli.java#L21-L40)
+für Band, Ausschnitt und die Werte `nearest` und `bilinear`.
+`--line` erweitert die Schreibweise eines XY-Paars auf eine Zahlenfolge.
+`--profile` ist in Raster Java bereits ein Kompressionsprofil.
+
+Die Linie bestimmt allein den Profilverlauf. `--window` und `--bounds`
+beim Profil ablehnen. Keine Schalter für TIFF, Threads, Randfortsetzung
+oder Überhöhung. Doppelte, unpassende und unvollständige Optionen mit
+Befehls- und Optionsnamen melden. Die Hilfe der Gruppe und jedes
+Unterbefehls zeigt die jeweils gültigen Argumente.
+
+### 3. Ergebnisse und gemeinsame Regeln
+
+- `profile` liefert eine unveränderliche Liste von
+  `Station(distanceMetres, x, y, elevationMetres)` in Laufrichtung.
+  Die CLI gibt CSV mit Kopfzeile
+  `distanceMetres,x,y,elevationMetres` aus. Fehlende Höhe ist `NaN`.
+  Eine solche Station bleibt in der Folge.
+- `surface-area` liefert `Area(validAreaM2, missingAreaM2, surfaceAreaM2)`.
+  Die ersten beiden Werte sind horizontale Flächen. Der dritte ist die
+  geneigte Oberfläche über dem gültigen Anteil.
+- `volume` liefert `Volume(verticalEpsg, validAreaM2, missingAreaM2, aboveM3)`.
+  `aboveM3` ist der nichtnegative Rauminhalt oberhalb der Ebene.
+  Beide Berichte erscheinen wie `cut-fill` mit einer Zeile `name=value`
+  je Feld in der angegebenen Reihenfolge.
+- `contours` liefert eine Liste von `Contour(elevationMetres, List<Point> points)`.
+  Beide Listen sind unveränderlich. `Point(x, y)` enthält Meter im Quell-CRS.
+  CSV-Kopf `lineId,elevationMetres,vertexIndex,x,y`. Eine Zeile je Punkt.
+  Beide Indizes ab 0, `lineId` über alle Niveaus fortlaufend.
+  Geschlossene Linien wiederholen den ersten Punkt am Ende.
+  Keine Treffer ergeben eine leere Liste bzw. nur die Kopfzeile.
+
+Die CLI schreibt das Ergebnis erst auf stdout, wenn die Berechnung
+abgeschlossen und die Quelle geschlossen ist. Dezimalpunkt, keine
+Rundung für die Anzeige und keine Tausendertrennzeichen. Hinweise
+und Fehler auf stderr. Bei ungültigen Eingaben, Lesefehlern,
+Überlauf oder Abbruch der Rechnung Exit-Code 1 und kein
+Teilresultat. Keine eigene Vektorbibliothek, Dateioption oder
+Geometriesprache. Die Ausgabe kann in eine Datei umgeleitet werden.
+
+Ein fehlender Band-Eintrag für die Einheit bedeutet wie in T1 Meter
+mit CLI-Hinweis. Für Profil, Fläche und Höhenlinien gelten die Höhen
+der Quelle. Einen fehlenden Höhenbezug offenlegen. `volume` vergleicht
+mit einer externen Bezugshöhe und übernimmt die strengere Prüfung
+aus T3.1, einschliesslich widersprüchlicher GeoKeys. Keine automatische
+Umrechnung zwischen LN02 und LHN95.
+
+### 4. Längs- und Querprofile
+
+Die Punktfolge gibt die Achse vor. Für ein Querprofil legt der Aufrufer
+die Linie quer zur interessierenden Richtung. Die Länge jedes Abschnitts
+ist `hypot(Δx, Δy)` in der Horizontalen. Start bei 0 m. Alle ganzzahligen
+Vielfachen des Abstands bis zur Gesamtlänge, sämtliche Stützpunkte und
+den Endpunkt in aufsteigender Stationierung ausgeben. Den Takt am
+Knick beibehalten. Fällt eine Station genau auf einen Stützpunkt, dessen
+Originalkoordinaten einmal übernehmen. Bei einer Schleife dürfen dieselben
+Koordinaten mit anderer Stationierung wiederkehren.
+
+Die Station aus `k × spacingMetres` bilden. Keine wiederholte Addition
+des Abstands. Segmentlängen kumulieren, mit den regulären Stationen
+in einem Durchgang zusammenführen und zwischen den Endpunkten linear
+interpolieren. Nicht darstellbare Fortschritte, überlaufende Distanzen
+und nicht in eine Java-Liste passende Folgen vor der Allokation ablehnen.
+
+- **Nearest.** `RasterGrid.column(x)` und `row(y)` verwenden. West und
+  Nord sind enthalten, Ost und Süd ausgeschlossen. Auf inneren Kanten
+  gewinnt die östliche bzw. südliche Zelle.
+- **Bilinear.** Zwischen den einschliessenden Zellzentren entlang X
+  und Y interpolieren. Die vier Produkte der linearen Gewichte beziehen
+  sich auf metrische Höhen. Nur bei positivem Gewicht muss die Stütze
+  vorhanden und gültig sein. Am Zentrum reicht ein Wert, auf einer
+  Verbindung zweier Zentren reichen zwei. Ausserhalb des von den
+  Zentren aufgespannten Rechtecks ist die Höhe unbekannt. Keine
+  Extrapolation und kein Auffüllen einer Lücke durch Neugewichtung.
+- **Ausserhalb der Quelle.** Für beide Methoden `NaN` bei unveränderter
+  Distanz und Lage. Eine teilweise ausserhalb verlaufende Linie wird
+  weder abgeschnitten noch neu stationiert. Auch ein durchgehend
+  fehlendes Profil behält seine Stationen.
+
+Für aufeinanderfolgende Stationen das zuletzt gelesene Fenster
+wiederverwenden. Mit 256 × 256 Zellen beginnen. Die nordwestliche
+benötigte Stütze bestimmt den Block im festen Blockraster. Bei
+bilinearer Interpolation für östliche und südliche Nachbarn je eine
+Zelle mitlesen. Am Quellrand begrenzen. Eine diagonale Linie durch ein
+grosses DEM darf keine Kopie ihres umschliessenden Rechtecks erfordern.
+
+### 5. Eine Fläche für drei Verfahren
+
+**Messgebiet.** Für `surface-area`, `volume` und `contours` bilden die
+Zentren im gewählten Fenster das Stützpunktgitter. Das Gebiet reicht
+vom ersten bis zum letzten Zentrum, auch bei `PixelIsArea`. Bei
+`w × h` Stützpunkten und `dx = stepX`, `dy = −stepY` sind es
+`(w − 1) × (h − 1)` Rechtecke mit je `A = dx × dy`. Die äusseren
+halben Pixel werden nicht extrapoliert. Bei `--bounds` ist dieses
+Gebiet aus dem resultierenden Pixelfenster zu bestimmen. Es gibt keinen
+zusätzlichen geometrischen Zuschnitt an der BBOX. Für frei geformte
+Gebiete kann eine vorhandene Maske die Stützpunkte einschränken.
+
+**Vollständigkeit.** Jedes Rechteck benötigt alle vier Höhen. Bei einer
+Lücke zählt einmal `A` zu `missingAreaM2`. Das ganze Rechteck entfällt
+für Oberfläche, Volumen und Höhenlinien. Ein fehlender innerer Messpunkt
+betrifft bis zu vier Rechtecke. `validAreaM2 + missingAreaM2` deckt die
+gesamte horizontale Messfläche ab. Bei ausschliesslich fehlenden Daten
+sind gültige Fläche und Messwerte null. Dieses Ergebnis und ein Gebiet
+unter der Ebene lassen sich über `validAreaM2` unterscheiden.
+
+**Dreiecke.** Die vier Ecken im Uhrzeigersinn ab Nordwest mit dem
+Rechteckmittelpunkt verbinden. Seine Höhe ist das arithmetische Mittel
+der vier metrischen Höhen. Die vier Dreiecke haben horizontal je `A/4`.
+So erhält keine Diagonale Vorrang. Auch auf einem symmetrischen Sattel
+bleibt das Ergebnis unter Spiegelung gleich. Die Interpolation innerhalb
+eines Dreiecks ist linear. Auf unebenen Rechtecken kann ein bilineares
+Profil zwischen denselben Messpunkten davon abweichen. Dies im Handbuch
+an einem Sattel zeigen.
+
+**Oberfläche.** Für die drei lokalen 3D-Punkte `P, Q, M` eines Dreiecks
+ist sein Flächenbeitrag `0.5 × norm((Q − P) × (M − P))`. Mit lokalen
+Abständen und Höhendifferenzen rechnen. Die Norm mit `Math.hypot`
+bilden. Auf einer Ebene `z = a x + b y + c` muss sich über der gültigen
+Horizontalfläche `F` exakt die mathematische Fläche
+`F × √(1 + a² + b²)` ergeben.
+
+**Volumen.** Die Ebene ist in Weltkoordinaten verankert.
+`p(x,y) = z0 + eastSlope × (x − x0) + northSlope × (y − y0)`.
+Positive Nordsteigung bedeutet steigende Höhe bei abnehmender Rasterzeile.
+Bei einem Teilfenster bleibt der Anker unverändert. Über jedem Dreieck
+das positive Stück der Differenz `d = z − p` integrieren.
+
+1. Sind alle drei Differenzen ≤ 0, beträgt das Volumen 0. Sind alle
+   ≥ 0, ist es `(A/4) × (d1 + d2 + d3) / 3`.
+2. Bei Vorzeichenwechsel das Dreieck an `d = 0` schneiden. Auf einer
+   Kante von `i` nach `j` liegt der Schnitt bei `t = di / (di − dj)`.
+   Punkte auf der Ebene nur einmal aufnehmen. Es bleibt ein Dreieck
+   oder ein Viereck. Das Viereck in zwei Dreiecke teilen.
+3. Je Teil die tatsächliche horizontale Teilfläche mit dem Mittel der
+   drei Differenzen multiplizieren. An den Schnittpunkten ist `d = 0`.
+   Einfach die negativen Eckhöhen auf null zu setzen überschätzt das
+   Volumen. Bei einer Ebene, die eine Rampe halbiert, muss nur der
+   obere Keil zählen.
+
+Alle Beiträge in Float64 kompensiert summieren. Gültige und fehlende
+Rechtecke als `long` zählen, dann mit `A` multiplizieren. Nichtpositive
+oder nicht endliche Zellflächen, nicht darstellbare Beiträge und Summen
+als Fehler behandeln. Die Referenzhöhe ist keine Unsicherheitsschwelle.
+
+**Blockgrenzen.** Das nordwestliche Zentrum bestimmt den Besitzer
+eines Rechtecks. Blöcke von zunächst 256 × 256 Rechtecken in
+Zeilenreihenfolge besuchen, jeweils genau eine weitere Stützspalte
+rechts und eine Stützzeile unten mitlesen. Letzte Blöcke kürzen.
+Die äusseren Zentren der Auswahl sind die Grenze des Messgebiets.
+Beispiel für 257 × 257 Rechtecke mit vier Blöcken und überlappenden
+Lesefenstern von 257 × 257, 2 × 257, 257 × 2 und 2 × 2 Werten.
+Die 66 049 Rechtecke werden genau einmal ausgewertet. Keine
+Dreiecksliste für das gesamte DEM anlegen.
+
+### 6. Höhenlinien ohne Kachelnähte
+
+1. **Niveaus.** Für jede ganze Zahl `k` gilt
+   `L = baseMetres + k × intervalMetres`. Negative Indizes zulassen.
+   Pro gültigem Dreieck nur Kandidaten mit `min(z) < L ≤ max(z)`
+   prüfen. Indexgrenzen aus den Höhen ableiten und an den tatsächlich
+   berechneten Niveaus kontrollieren. `Math.fma` mit exakt als double
+   darstellbarem Index verwenden. Bei nicht unterscheidbaren Niveaus,
+   Indexüberlauf oder zu grossem Ergebnis früh mit Hinweis auf
+   Intervall und Ausschnitt abbrechen. Keine Schleife mit `L += interval`.
+2. **Schnitte.** Eine Ecke mit `z = L` gehört zur oberen Seite.
+   Schneide nur Kanten mit einer Höhe unter `L` und der anderen auf
+   oder über `L`. Liegt ein Ende genau auf dem Niveau, dessen Koordinate
+   direkt übernehmen. Sonst linear bei `t = (L − zi) / (zj − zi)`
+   schneiden. Bei zwei verschiedenen Treffern ein Segment erzeugen.
+   Ein einzelner Berührpunkt erzeugt keine Linie. Eine horizontale
+   Kante auf dem Niveau erscheint genau einmal, wenn wenigstens
+   eines der angrenzenden gültigen Dreiecke tiefer liegt. Konstante
+   Flächen bleiben leer. Auf der tiefen Seite eines Plateaus entsteht
+   dessen Rand. Fehlende Rechtecke erzeugen keine künstliche Böschung.
+3. **Identität.** Gitterpunkte über globale Spalte und Zeile kennzeichnen,
+   Mittelpunkte über die nordwestliche Ecke mit eigener Kennung.
+   Einen Schnitt durch Niveauindex und geordnetes Paar der beiden
+   Endpunktkennungen identifizieren. Bei einem exakten Ecktreffer
+   zählt die Punktkennung allein innerhalb des Niveaus. Kanten in
+   fester Richtung auswerten. Doppelte ungerichtete Segmente und
+   Nullsegmente entfernen. Weltkoordinaten weder runden noch mit
+   einem frei gewählten Fangradius verbinden.
+4. **Linien.** Pro Niveau an Knoten mit Grad ungleich zwei beginnen.
+   Jede unbenutzte Kante einmal verfolgen und nur an Grad zwei
+   weitergehen. Am nächsten End- oder Verzweigungspunkt stoppen.
+   Ein symmetrischer Sattel auf dem Niveau liefert vier Äste mit
+   gemeinsamem Endpunkt. Bei einem höheren oder tieferen Mittelpunkt
+   bestimmt das Dreiecksnetz die beiden Durchgänge. Übrige Kanten zu
+   Ringen schliessen. Kachelgrenzen spielen beim Verbinden keine Rolle.
+5. **Reihenfolge.** Niveaus aufsteigend, Punktkennungen in fester
+   Reihenfolge (Zeile, Spalte, Punktart), Schnittkennungen nach ihren
+   Endpunkten. Bei Verzweigungen ausgehende Nachbarn sortieren.
+   Reine Ringe am kleinsten Schlüssel und in Richtung des kleineren
+   Nachbarn beginnen. Alle Dreiecksschnitte behalten. Keine Glättung
+   oder Vereinfachung. So sind Punktfolgen und IDs unabhängig von
+   Blockgrösse und Reihenfolge einer Hash-Tabelle.
+
+Profile benötigen Speicher für das Ergebnis und ein Lesefenster.
+Fläche und Volumen benötigen ein Lesefenster und wenige Summen.
+Höhenlinien brauchen zusätzlich Speicher für die tatsächlich erzeugten
+Knoten, Segmente und Ergebnislisten. Für die erste Fassung den Graphen
+im Speicher verbinden und die Grösse beim Einfügen kontrollieren.
+Vor der ersten grossen Allokation und während des Wachstums
+Einzelgrössen und Gesamtbudget prüfen. Wie in T2.5 höchstens die
+Hälfte des JVM-Heaps für die Berechnung ansetzen. Den Platzbedarf
+der gewählten Datenstruktur mit einem dichten Testfall unter kleinem
+Heap überprüfen. Bei zu grosser Auswahl eine kleinere BBOX oder
+grössere Äquidistanz empfehlen. Kein stilles
+Abschneiden von Linien und keine externe Sortierinfrastruktur.
+
+### 7. Vorversuch und überprüfbare Sollwerte
+
+Für die Planung den [Solothurner Ausschnitt](../examples/fixtures/README.md)
+mit `raster-java@cd952ab` und separat mit GDAL 3.13.3 und NumPy 2.5.3
+gelesen. SHA-256 der lokalen Datei
+`9bb8459a28eefa01d4ccaa105d389433fef634da416c69495303e034940e1569`.
+Die folgenden Werte dienten als Referenzen für die Java-Abnahme.
+
+```sh
+dem=examples/fixtures/solothurn.tif
+raster info "$dem"
+raster stats "$dem" --window 0,0,290,242 --valid-only
+raster sample-world "$dem" --xy 2607622.5,1228789.5 --band 0
+raster sample "$dem" --col 91 --row 64 --band 0
+```
+
+**Profil.** Von `(2607552.5, 1228789.5)` bis `(2607692.5, 1228789.5)`
+mit Abstand 5 m entstehen 29 Stationen. Die Linie verläuft genau
+zwischen zwei Rasterzeilen. Bei 70 m liegt der Punkt zwischen den
+Spalten 144 und 145 sowie den Zeilen 120 und 121.
+`raster sample-world` meldete dort `451.1485` als Float32-Text.
+Die Tabelle verwendet die eingelesenen Float32-Werte in Float64.
+
+| Station in m | Nearest in m | Bilinear in m |
+|---:|---:|---:|
+| 0 | 446,87359619140625 | 446,86720275878906 |
+| 70 | 451,14849853515625 | 451,3101577758789 |
+| 140 | 444,26806640625 | 444,27410888671875 |
+
+**Fläche und Volumen.** Alle 70 180 Werte sind gültig. Die 289 × 241
+Rechtecke zu 0,25 m² ergeben 17 412,25 m² horizontal. Bei voller
+Zellzählung wie in T3.1 wären es 17 545 m². Im Vorversuch die
+Oberfläche unabhängig über die beiden Steigungen jedes Dreiecks
+und die positive Teilmenge über ähnliche Dreiecke berechnet.
+
+| Messgrösse | Referenz |
+|---|---:|
+| Geneigte Oberfläche | 19 221,11676763081 m² |
+| Volumen über 446 m LN02 | 34 443,12937123786 m³ |
+| Kontrollwert unter 446 m | 26 204,11162717353 m³ |
+| Vorzeichenbehaftetes Integral zur Kontrolle | 8 239,017744064331 m³ |
+
+Für die unabhängige Volumenprobe die drei Differenzen sortieren
+(`a ≤ b ≤ c`). Bei `a < 0`, `b ≤ 0` und `c > 0` ist das Volumen
+je horizontaler Dreiecksfläche `c³ / (3 × (c − a) × (c − b))`.
+Bei `a < 0 < b` zum Mittel der drei Werte den Betrag des negativen
+Keils `(−a)³ / (3 × (b − a) × (c − a))` addieren. Zur Kontrolle
+das Vorzeichen aller Differenzen umkehren und beide Volumen
+subtrahieren. Das vorzeichenbehaftete Integral entspricht hier der Summe von
+`A × (Mittelpunktshöhe − 446)` aller Rechtecke.
+
+**Linien.** Für 2 m Intervall und Basis 0 die Kanten des gesamten
+Ausschnitts in einem separaten Python-Versuch ohne Kachelung gezählt.
+Bei 446 m gibt es 2507 verschiedene Segmente, vier Pfade zwischen
+End- oder Verzweigungspunkten und 14 reine Ringe. Vier punktförmige
+Treffer entfallen. Ein Knoten vom Grad vier liegt in Spalte 91,
+Zeile 64 bei `(2607595.75, 1228817.75)`. `raster sample` bestätigt
+exakt 446 m. Bei 450 m ergeben sich 1809 Segmente, zwei offene
+Linien und zwei Ringe. Diese Zahlen gelten vor jeder Vereinfachung.
+
+### 8. Reihenfolge der Umsetzung und Abnahme
+
+1. **Eingaben und Profil.** Gemeinsame Höhenprüfung gezielt aus
+   `Difference` lösen. Alle Tests der T3.1-Z-Abbildung beibehalten.
+   `Point`, `Station`, Stationierung und beide Interpolationen umsetzen.
+   Erst an einer analytischen Rampe prüfen, dann `measurement profile`
+   bis zur CSV-Ausgabe anschliessen.
+2. **Oberfläche.** Ausgewähltes Stützpunktfenster in Blöcken lesen.
+   Zunächst die geneigte Fläche über die vier Dreiecke bestimmen.
+   Zählung von Lücken und Auswahl über `--bounds` mitprüfen.
+3. **Volumen.** Auf derselben Zerlegung die Differenzen zur Ebene
+   integrieren. Die Prüfung des vertikalen CRS aus T3.1 wiederverwenden.
+   Keine zweite konstante DEM-Datei erzeugen.
+4. **Höhenlinien.** Erst Niveaus und Einzelsegmente je Dreieck prüfen,
+   dann Verbindungen, Ringe und Sättel über Blockgrenzen. Die gemeinsame
+   Zerlegung auf die tatsächlich benutzten Schritte beschränken.
+   Keine öffentliche Netz- oder Graphen-API.
+5. **Dokumentation und Abnahme.** Jedes Verfahren mit den zugehörigen
+   Beispielen und Tests abschliessen. Die [gemeinsame Abnahme](#gemeinsame-abnahme)
+   einschliesslich der bestehenden Verfahren ausführen. Versionen,
+   tatsächliche Abweichungen, Messwerte und offene Punkte im
+   [Etappenprotokoll](implementation-log.md) nachführen.
+
+| Prüffall | Erwartetes Ergebnis |
+|---|---|
+| Profil der obigen 3 m + 4 m langen Linie, Abstand 2 m, `z = (x − 100) + 2(y − 200)` | Stationen `[0, 2, 3, 4, 6, 7]` m mit bilinearen Höhen `[0, 2, 3, 5, 9, 11]` m. Der Knick kommt einmal vor. |
+| Abstand gleich oder grösser als die Länge eines geraden Abschnitts | Start und Ende genau einmal. Zusätzlich geschlossene Linie, umgekehrte Richtung, doppelte Nachbarpunkte, NaN und nicht darstellbaren Abstand prüfen. |
+| Profil auf Zentrum, Kante und in der äusseren halben Zelle | Stützen mit Gewicht 0 beeinflussen das Ergebnis nicht. Ein fehlender Wert mit positivem Gewicht ergibt NaN. Bei `nearest` Rohwert mit `raster sample-world` vergleichen, dann Bandumrechnung anwenden. |
+| 11 × 11 Zentren, Schritt 1 m, `z = x` | 100 m² horizontal und `100 × √2` m² Oberfläche. Dieselbe Rampe um 90° drehen und um eine konstante Höhe verschieben. |
+| Dieselbe Auswahl, konstante Höhe 502 m, Bezugshöhe 500 m | 200 m³. Gleiche Höhe und durchgehend tieferes Gelände ergeben je 0 m³ bei 100 m² gültiger Fläche. |
+| 3 × 3 konstante Höhen, Schritt 2 × 3 m | 24 m². Eine fehlende Ecke lässt 18 m² gültig und 6 m² fehlend. Bei fehlender Mitte fehlen alle 24 m². |
+| Ein Rechteck 2 × 3 m, Westhöhe −1 m, Osthöhe +1 m, Bezug 0 m | 6 m² horizontal, `6 × √2` m² Oberfläche, 1,5 m³ oberhalb der Ebene. Die Nulllinie liegt auf halber Breite. |
+| Geneigte Ebene und dazu paralleles DEM 2 m höher | Über 100 m² genau 200 m³. Getrennte Ost- und Nordsteigungen, anderer Anker derselben Ebene und versetzte Teilfenster prüfen. Teilfenster teilen jeweils die letzte Stützzeile oder -spalte. |
+| Einheitssattel `[+1, −1 / −1, +1]`, 1 m Schritt | `√5` m² Oberfläche und `1/6` m³ über 0. Vier Äste von den Seitenmitten zum Zentrum. Bei +0,5 und −0,5 m jeweils zwei Pfade mit wechselnder Verbindung. |
+| Einzelner Gipfel 2 m im 3 × 3-Gitter, sonst 0 m | Niveau 1 m ergibt einen Ring mit acht Segmenten und neun Punkten. Auf Gipfelhöhe keine Linie. |
+| Ebene Rampe über mehrere Blöcke, auch negative Höhen | Schnittposition analytisch lösen. Mit verschobener Basis und festen Intervallen prüfen. Gleiche Linien, IDs und Punktreihenfolge über alle internen Blockgrössen. |
+| Plateau, gemeinsame waagrechte Kante, NoData-Streifen und leeres Niveau | Keine doppelten Segmente, kein Sprung über die Lücke, keine künstliche Linie am Rasterrand. Ein konstantes DEM ergibt nur den CSV-Kopf. |
+
+Für das synthetische Profil ein Gitter mit Zellweite 1 m und Zentren
+von `(99, 205)` bis `(111, 189)` verwenden. Die Linie liegt vollständig
+im interpolierbaren Bereich. Die Linie um 0,25 m nach Osten verschieben.
+Die bilinearen Höhen steigen um 0,25 m, die Höhen bei `nearest` bleiben
+an allen sechs Stationen gleich.
+
+Die API und die installierte CLI je Verfahren mit Vorgaben, expliziten
+Vorgaben, geänderten Parametern und Fehlern vergleichen. Ein skaliertes
+zweites Band, Masken, verschiedene NoData-Marker, rechteckige Pixel,
+beide Pixelkonventionen, Bandgrenzen, fehlende und widersprüchliche
+Höhenbezüge, `--window` gegen `--bounds` und abgebrochene HTTP-Lesevorgänge
+abdecken. Dieselben Eingaben mit mehreren TIFF-Blockgrössen schreiben.
+Im Test die internen Rechenblöcke unabhängig davon variieren, etwa
+1, 7 und 256 Rechtecke pro Seite. Keine öffentliche Option dafür.
+
+**Toleranzen vor der Implementierung.** Stationen auf Eingabepunkten,
+binär exakte Sollfälle, Gültigkeit, Zählwerte und Verbindungen exakt.
+Für interpolierte XY-Werte höchstens vier ULP je Weltkoordinate bei
+den oben gewählten Gittern. Für die Profilhöhen in den Beispielen
+höchstens `10⁻⁹ m`, für Flächen und Volumen
+`10⁻¹¹ × max(1, Betrag des Sollwerts)` in m² bzw. m³.
+Diese Grenzen erlauben unterschiedliche Rechenreihenfolgen der
+Referenz und der Java-Berechnung. Sie gelten ausschliesslich im
+Vergleichstest. Weder die Zuordnung zu einem Niveau noch das Verbinden
+von Linien verwendet einen Toleranzradius.
+
+**Last.** Mit `-Xmx128m` und einem lokal erzeugten Float64-DEM grösser
+als der Heap ein langes diagonales Profil, Fläche und Volumen einer
+Rampe sowie wenige durchgehende Niveaus messen. Die Fläche bei gleicher
+Blockgrösse verdoppeln. Separat ein dichtes Schachbrett mit kleinem
+Intervall bis zur kontrollierten Grössenmeldung prüfen. Logische
+Lesefenster, mitgelesene Stützen, Zahl der Stationen, Segmente und
+Linien, Laufzeit, Spitzen-RSS und Heapgrenze getrennt ausweisen.
+Unterbrechung zwischen Blöcken und in langen Schleifen prüfen.
+Die erste Fassung arbeitet seriell.
+
+### 9. Handbuch und Beispiele
+
+Die englische Fachreferenz unter `docs/measurement/` und die Rezepte
+unter `docs/recipes/measurement/` gegenseitig verlinken. `docs/master.adoc`,
+`docs/recipes/index.adoc`, Einstieg, README, Javadoc und CLI-Hilfe
+gemeinsam aktualisieren. Java unter `examples/measurement/` und CLI
+mit denselben Eingaben und Auswahlen zeigen. Je Verfahren zwei
+bebilderte Anwendungen, nach Aufgabe gruppiert.
+
+| Rezept | Fachliche Frage und Darstellung |
+|---|---|
+| Profil an einer Rampe | Wie bleiben die Stationen am Knick erhalten? Grundriss mit der Linie und Längsschnitt mit beiden Interpolationen, eine Lücke sichtbar lassen. |
+| Fläche und Volumen auf einer Ebene | Warum 100 m² Grundfläche, aber `100 × √2` m² Oberfläche? Messpunkte und Dreiecke zeigen, daneben den angeschnittenen Keil über der Bezugsebene. |
+| Höhenlinien am Sattel | Drei Niveaus unterhalb, auf und oberhalb des Sattels mit den tatsächlichen Schnittpunkten und verbundenen Ästen zeigen. |
+| Solothurn messen | Das Profil von West nach Ost und die 2-m-Höhenlinien auf demselben Ausschnitt darstellen. In einer zweiten Abbildung Grundfläche, geneigte Fläche und Volumen über 446 m LN02 zuordnen. |
+
+Alle Bilder aus den berechneten Werten und Punktfolgen mit
+`./gradlew docImages` erzeugen. Für Solothurn die lokale Quelle mit
+©swisstopo und den aus den Quelldaten bestätigten Höhenbezug nennen.
+Zwei Läufe per SHA-256 vergleichen, das Handbuch mit Thoth Biblios
+bauen und Abbildungen, Einheiten, Anker und Navigation prüfen.
+
+**Abgrenzung.** Eine hypsometrische Kurve bleibt eine mögliche
+Erweiterung. Dafür wäre die kumulierte horizontale Fläche oberhalb
+jeder Höhenklasse zu bilden. Die Schnittpolygone der Volumenrechnung
+liefern bei horizontaler Ebene die benötigten Teilflächen. Ein eigener
+Befehl, Polygonimport, automatische Querprofilserien und Vektorformate
+gehören nicht zu den vier Abnahmefällen dieser Etappe.
 
 ## T4 – Sichtbarkeit
 

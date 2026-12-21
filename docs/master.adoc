@@ -10,7 +10,8 @@ include::getting-started.adoc[leveloffset=+1]
 == Command reference
 
 Choose <<morphometry,Morphometry>> to measure shape, <<relief,Relief>> for
-lighting and visualisation or <<change,Change>> to compare two surveys.
+lighting and visualisation, <<change,Change>> to compare two surveys or
+<<measurement,Measurement>> for profiles, areas, volumes and contours.
 Run `terrain --help` for all commands or `terrain relief --help` for one group.
 
 [[inputs]]
@@ -37,7 +38,7 @@ metres and produce a CLI warning. Masks and NoData apply to raw values.
 All numbers except the optional output NoData marker must be finite. Use a decimal point and no spaces inside lists.
 Supply each option at most once. `--bounds` and `--window` are mutually exclusive.
 
-Windows and tiles limit the output only. Neighbours beyond them still contribute.
+For morphometry and relief, windows and tiles limit the output only. Neighbours beyond them still contribute.
 An invalid centre or missing required neighbour gives NaN across all numeric bands by default.
 Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>> and <<mstp,MSTP colour>> use
 UInt8 RGBA with transparent black for missing pixels. By default each raster command writes
@@ -60,6 +61,8 @@ and a new output path `Path output`. For change use two open sources `oldDem` an
 ----
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.change.Change;
+import ch.so.agi.terrain.measurement.Measurement;
+import ch.so.agi.terrain.measurement.Measurement.*;
 import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
@@ -134,6 +137,34 @@ NoData mask when converting.
 include::change/difference.adoc[leveloffset=+3]
 include::change/cut-fill.adoc[leveloffset=+3]
 
+[[measurement]]
+=== Measurement
+
+Measure one DEM using `terrain measurement <command> <file-or-url> [options]`.
+Read the <<inputs,common input rules>> and use `--band` to select the height band.
+As for <<change,change>>, ambiguous grid Z mappings are rejected. The CLI
+warns about missing height references. Only volume needs a confirmed vertical CRS.
+Keep the source open until the Java call returns. For band zero pass the source
+directly. To select a band or set optional parameters, pass an `ElevationBand`.
+The CLI prints the completed result to standard output. Redirect it to save a file.
+
+<<profile,Profiles>> use their own line. For <<surface-area,surface area>>,
+<<volume,volume>> and <<contours,contours>>, select at least two rows and
+columns with `--window` or `--bounds` (default whole source). The bounds
+select cells. The measurement then spans the outer centres of that selection,
+including on area grids. No extrapolation or further clipping takes place.
+
+Join the four corners of each centre rectangle to its midpoint at the
+mean of their heights. This gives four linear triangles of equal horizontal
+area. A single missing corner removes the entire rectangle, so one missing
+interior observation affects four rectangles. To combine adjacent measurements,
+share one row or column of centres between windows.
+
+include::measurement/profile.adoc[leveloffset=+3]
+include::measurement/surface-area.adoc[leveloffset=+3]
+include::measurement/volume.adoc[leveloffset=+3]
+include::measurement/contours.adoc[leveloffset=+3]
+
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
@@ -142,3 +173,4 @@ include::recipes/relief/archaeology.adoc[leveloffset=+1]
 include::recipes/relief/ambient-occlusion.adoc[leveloffset=+1]
 include::recipes/relief/scales.adoc[leveloffset=+1]
 include::recipes/change/earthworks.adoc[leveloffset=+1]
+include::recipes/measurement/survey.adoc[leveloffset=+1]

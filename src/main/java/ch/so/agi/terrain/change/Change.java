@@ -4,6 +4,7 @@ import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
 import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.internal.CompensatedSum;
 import ch.so.agi.terrain.internal.Difference;
 import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
 import java.io.IOException;
@@ -130,7 +131,7 @@ public final class Change {
         pair.checkWindow(window);
         double area = pair.cellArea();
         long valid = 0;
-        Sum cut = new Sum(), fill = new Sum(), net = new Sum();
+        CompensatedSum cut = new CompensatedSum(), fill = new CompensatedSum(), net = new CompensatedSum();
         for (int y = window.row(); y < window.bottom();) {
             int h = Math.min(256, window.bottom() - y);
             for (int x = window.column(); x < window.right();) {
@@ -157,20 +158,5 @@ public final class Change {
     private static double finite(double value) {
         if (!Double.isFinite(value)) throw new IllegalArgumentException("Area or volume overflow");
         return value;
-    }
-
-    // Neumaier compensation retains small residuals even when large cut and fill cancel.
-    private static final class Sum {
-        private double sum, correction;
-
-        void add(double value) {
-            double next = finite(sum + value);
-            correction += Math.abs(sum) >= Math.abs(value) ? (sum - next) + value : (value - next) + sum;
-            sum = next;
-        }
-
-        double value() {
-            return finite(sum + correction) + 0.0;
-        }
     }
 }

@@ -1,0 +1,49 @@
+[[contours]]
+= contours
+
+Trace connected lines of equal height across the <<measurement,selected terrain>>.
+
+.CLI syntax
+[source,text]
+----
+terrain measurement contours <file-or-url> --interval <metres> [--base <metres>] [options]
+----
+
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--interval` |Vertical spacing (m) |Finite and positive |Required
+|`--base` |Reference level in source metres |Finite, including negative values |0
+|===
+
+.Java API
+[source,java]
+----
+List<Contour> lines = Measurement.contours(dem, window, 5);
+var shifted = Measurement.contours(new ElevationBand(dem, 0), window, 2, 0.5);
+----
+
+.Algorithm
+For each integer k, intersect the triangles with the level
+`base + k × interval`. A vertex exactly at the level belongs to the high
+side. Linear interpolation on an edge gives the crossing. A touch at a single
+vertex gives no segment. An edge on the level appears once if a neighbouring
+triangle falls below it. Constant terrain produces no lines.
+
+Join identical grid vertices and edge crossings across blocks. Stop at
+junctions, then trace the remaining rings. Keep every crossing without
+smoothing. Levels are ascending. Within a level, order vertices by global
+row, column and kind (corner before centre), crossings by their ordered
+endpoint keys. Visit neighbours in that order. Pure rings start at the
+smallest key and follow the smaller neighbour first.
+
+.Output
+An immutable list of lines with immutable point sequences or CSV with header
+`lineId,elevationMetres,vertexIndex,x,y`. Line IDs start at zero and continue
+across levels. Vertex indices restart at zero on each line. Positions and
+elevations are in metres. Closed lines repeat the first point. An empty
+result prints only the header. The graph must fit in memory. If the interval
+is too fine, increase it or reduce the extent.
+
+.Examples
+<<recipe-saddle,Resolve a saddle>> · <<recipe-survey,Follow 2 m contours in Solothurn>>

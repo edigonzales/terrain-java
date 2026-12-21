@@ -17,6 +17,10 @@ with <<recipe-sign,signed values and colour>>.
 In <<recipes-change,Change>>, <<recipe-cells,check four cells by hand>>
 and <<recipe-earthworks,measure simulated earthworks>> in Solothurn.
 
+In <<recipes-measurement,Measurement>>, <<recipe-bend,sample a bent line>>,
+<<recipe-wedge,measure a ramp>>, <<recipe-saddle,trace a saddle>> and
+<<recipe-survey,survey the Solothurn terrain>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

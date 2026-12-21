@@ -9,6 +9,8 @@ import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
 import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
 
@@ -56,6 +58,57 @@ final class Elevation {
         if (!Double.isFinite(scale) || !Double.isFinite(offset)) {
             throw new IllegalArgumentException("Elevation scale and offset must be finite");
         }
+    }
+
+    static void checkInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Measurement interrupted");
+    }
+
+    static long resultBudget() {
+        // Reserve space for a 257 by 257 Float64 band and mask, including replacement.
+        return Runtime.getRuntime().maxMemory() / 2 - 2 * 1024 * 1024;
+    }
+
+    static Elevation survey(String name, ElevationBand band, CrsCatalog catalog) {
+        try {
+            var input = new Elevation(band, catalog);
+            var ref = input.grid.reference();
+            var selected = input.metadata.bands().get(band.band());
+            // Some single-band GeoTIFFs store the height conversion only in the grid Z mapping.
+            if (input.metadata.bandCount() == 1 && selected.scale().isEmpty() && selected.offset().isEmpty()
+                    && (ref.offsetZ() != 0 || ref.scaleZ() != 0 && ref.scaleZ() != 1)) {
+                throw new IllegalArgumentException("Ambiguous grid Z mapping (scale " + ref.scaleZ()
+                        + ", offset " + ref.offsetZ() + "). Supply heights in metres or explicit band scale and offset");
+            }
+            return input;
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(name + ": " + e.getMessage(), e);
+        }
+    }
+
+    int vertical(String name, Integer explicit) {
+        if (crs.verticalDeclared()) {
+            int code = crs.vertical().orElseThrow().epsg();
+            if (explicit != null && explicit != code) {
+                throw new IllegalArgumentException(name + " vertical EPSG " + code + " conflicts with " + explicit);
+            }
+            return code;
+        }
+        var keys = metadata.geoKeys();
+        if (keys.entries().containsKey(4098)) {
+            throw new IllegalArgumentException(name + ": unresolved vertical datum without vertical CRS");
+        }
+        if (explicit == null) {
+            throw new IllegalArgumentException(name + ": missing vertical CRS, confirm the common --vertical-epsg");
+        }
+        return explicit;
+    }
+
+    static void checkVertical(CrsCatalog catalog, int code) {
+        var definition = catalog.resolve(code)
+                .filter(d -> d.kind() == CrsCatalog.Kind.VERTICAL && d.axes().equals(List.of("up")))
+                .orElseThrow(() -> new IllegalArgumentException("Expected a known upward vertical EPSG, found " + code));
+        requireMetres("Vertical CRS", definition.unit());
     }
 
     static void requireMetres(String field, String unit) {

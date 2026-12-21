@@ -141,6 +141,22 @@ class RangeInputTest {
     }
 
     @Test
+    void measurementOnlyPrintsAfterSuccessfulRemoteRead() {
+        for (String command : List.of("profile %s --line 2600001,1199999,2600510,1199490 --spacing 2",
+                "surface-area %s", "volume %s --reference-height 4 --vertical-epsg 5728", "contours %s --interval 128")) {
+            for (String mode : List.of("ok", "changed")) {
+                var report = new ByteArrayOutputStream();
+                var errors = new ByteArrayOutputStream();
+                String args = "measurement " + command.formatted(url + "/" + mode + "?key=secret");
+                int result = TerrainCli.run(args.split(" "), new PrintStream(report), new PrintStream(errors));
+                assertEquals(mode.equals("ok") ? 0 : 1, result, errors.toString());
+                assertEquals(mode.equals("ok"), report.size() > 0);
+                assertFalse(errors.toString().contains("secret"));
+            }
+        }
+    }
+
+    @Test
     void timeoutClosesTheRequest() {
         assertThrows(IOException.class, () -> RasterReader.open(URI.create(url + "/timeout"), Duration.ofMillis(50)));
     }

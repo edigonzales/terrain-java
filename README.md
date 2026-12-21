@@ -5,6 +5,7 @@ Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
 Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
 Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
+Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
 Für zwei Aufnahmen berechnet Terrain die Höhenänderung sowie Abtrag und Auftrag.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
@@ -13,7 +14,7 @@ GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfa
 
 Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die
 [Kommandoreferenz](https://edigonzales.github.io/terrain-java/terrain/main/#command-reference)
-mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief und Geländeveränderungen sowie
+mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen und Vermessung sowie
 [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
 [swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
@@ -188,6 +189,28 @@ Bei Einzelbändern mit abweichender Z-Abbildung ohne Bandskalierung
 verlangt Terrain eindeutige Bandangaben oder metrische Höhen auf einem
 2D-Gitter. Die [Beispiele](docs/recipes/change/earthworks.adoc) zeigen vier Zellen
 und simulierte Erdarbeiten in Solothurn.
+
+## Vermessung
+
+```sh
+dem=examples/fixtures/solothurn.tif
+terrain measurement profile "$dem" --line 2607552.5,1228789.5,2607692.5,1228789.5 --spacing 5
+terrain measurement surface-area "$dem"
+terrain measurement volume "$dem" --reference-height 446 --vertical-epsg 5728
+terrain measurement contours "$dem" --interval 2
+```
+
+[`Measurement`](src/main/java/ch/so/agi/terrain/measurement/Measurement.java)
+liefert `profile` und `contours` als unveränderliche Listen, `surfaceArea` und
+`volume` als Berichte. Die CLI schreibt CSV bzw. `name=value` auf stdout.
+Profile enthalten alle Knicke und behalten Lücken als NaN. Standard ist
+bilineare Interpolation, `--interpolation nearest` liest die enthaltende Zelle.
+
+Die übrigen Verfahren messen zwischen den äussersten Zellzentren des
+Ausschnitts. Jedes Rechteck braucht vier gültige Höhen. Für das Volumen
+gilt der Höhenbezug des DEM, hier LN02 laut Originalkachel. Die
+[Beispiele](docs/recipes/measurement/survey.adoc) zeigen auch eine
+angeschnittene Rampe und einen Sattel.
 
 ## Verfahren und Optionen
 

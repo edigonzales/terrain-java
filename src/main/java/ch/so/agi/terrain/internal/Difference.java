@@ -10,7 +10,6 @@ import ch.so.agi.raster.SampleType;
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
 import java.io.IOException;
-import java.util.List;
 import java.util.OptionalDouble;
 import java.util.concurrent.ExecutorService;
 
@@ -21,8 +20,8 @@ public final class Difference extends Calculation {
 
     public Difference(ElevationBand a, ElevationBand b, Integer explicit) throws IOException {
         var catalog = CrsCatalog.load();
-        old = input("old", a, catalog);
-        current = input("new", b, catalog);
+        old = Elevation.survey("old", a, catalog);
+        current = Elevation.survey("new", b, catalog);
         if (old.crs.compare(current.crs).horizontal() != CrsCatalog.Compatibility.MATCH) {
             throw mismatch("horizontal EPSG", old.crs.horizontal().orElseThrow().epsg(),
                     current.crs.horizontal().orElseThrow().epsg());
@@ -37,31 +36,11 @@ public final class Difference extends Calculation {
                 || x.stepX() != y.stepX() || x.stepY() != y.stepY()) {
             throw mismatch("grid", geometry(old), geometry(current));
         }
-        int first = vertical("old", old, explicit);
-        int second = vertical("new", current, explicit);
+        int first = old.vertical("old", explicit);
+        int second = current.vertical("new", explicit);
         if (first != second) throw mismatch("vertical EPSG", first, second);
-        var definition = catalog.resolve(first)
-                .filter(d -> d.kind() == CrsCatalog.Kind.VERTICAL && d.axes().equals(List.of("up")))
-                .orElseThrow(() -> new IllegalArgumentException("Expected a known upward vertical EPSG, found " + first));
-        Elevation.requireMetres("Vertical CRS", definition.unit());
+        Elevation.checkVertical(catalog, first);
         verticalEpsg = first;
-    }
-
-    private static Elevation input(String name, ElevationBand band, CrsCatalog catalog) {
-        try {
-            var input = new Elevation(band, catalog);
-            var ref = input.grid.reference();
-            var selected = input.metadata.bands().get(band.band());
-            // Some single-band GeoTIFFs store the height conversion only in the grid Z mapping.
-            if (input.metadata.bandCount() == 1 && selected.scale().isEmpty() && selected.offset().isEmpty()
-                    && (ref.offsetZ() != 0 || ref.scaleZ() != 0 && ref.scaleZ() != 1)) {
-                throw new IllegalArgumentException("Ambiguous grid Z mapping (scale " + ref.scaleZ()
-                        + ", offset " + ref.offsetZ() + "). Supply heights in metres or explicit band scale and offset");
-            }
-            return input;
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(name + ": " + e.getMessage(), e);
-        }
     }
 
     private static IllegalArgumentException mismatch(String field, Object a, Object b) {
@@ -73,24 +52,6 @@ public final class Difference extends Calculation {
         var r = g.reference();
         return g.width() + "x" + g.height() + " at " + r.west() + "," + r.north()
                 + " with steps " + r.stepX() + "," + r.stepY();
-    }
-
-    private static int vertical(String name, Elevation input, Integer explicit) {
-        if (input.crs.verticalDeclared()) {
-            int code = input.crs.vertical().orElseThrow().epsg();
-            if (explicit != null && explicit != code) {
-                throw new IllegalArgumentException(name + " vertical EPSG " + code + " conflicts with " + explicit);
-            }
-            return code;
-        }
-        var keys = input.metadata.geoKeys();
-        if (keys.entries().containsKey(4098)) {
-            throw new IllegalArgumentException(name + ": unresolved vertical datum without vertical CRS");
-        }
-        if (explicit == null) {
-            throw new IllegalArgumentException(name + ": missing vertical CRS, confirm the common --vertical-epsg");
-        }
-        return explicit;
     }
 
     public void checkWindow(Window window) {
