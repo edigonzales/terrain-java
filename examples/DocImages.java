@@ -106,6 +106,7 @@ public final class DocImages {
             VisibilityImages.run(dir);
             RunoffImages.run(dir);
             CatchmentImages.run(dir);
+            DrainageImages.run(dir);
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);

@@ -1,0 +1,64 @@
+[[mfd-accumulation]]
+= mfd-accumulation
+
+Accumulate contributions from a DEM by splitting flow among lower
+neighbours (Multiple Flow Direction, MFD). No direction file is needed.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology mfd-accumulation <dem> <output> [options]
+----
+
+.Java API
+[source,java]
+----
+var terrain = Hydrology.on(dem);
+var cells = terrain.mfdAccumulation();
+var area = terrain.mfdAccumulation(Unit.M2);
+var routed = new MfdOptions(1.1, Flats.ROUTE);
+var spread = terrain.mfdAccumulation(Unit.M2, routed);
+var specific = terrain.mfdSpecificContributingArea(1, routed);
+----
+
+[cols="2,4,3,2",options="header"]
+|===
+|Option |Effect |Values |Default
+|`--band` |Elevation in metres |Band index from 0 |0
+|`--exponent` |Power p applied to each gradient |Positive finite number |1.1
+|`--flats` |Behaviour without a lower neighbour |`stop` or `route` |`stop`
+|`--nodata-edge` |Gap rule, accepted only with `--flats route` |`barrier` or `outlet` |`barrier`
+|`--unit` |Cell equivalents, area or specific area |`cells`, `m2` or `m` |`cells`
+|`--flow-width` |Width b for `--unit m` only |Positive finite metres |Mean cell spacing
+|===
+
+.Algorithm and output
+For each strictly lower valid neighbour j, calculate the gradient
+`g = (z(i) − z(j)) / distance(i, j)`. Distances use the two cell spacings
+and their diagonal. Diagonal contact across a corner counts.
+Raise each gradient divided by the largest gradient to the power p.
+Divide each weight by their sum. This scaling avoids overflow.
+Equal gradients receive equal shares. Higher powers favour steeper drops.
+Unrepresentable gradients and weights that underflow to zero cause an error.
+
+Each cell adds one to its incoming contributions. Pass this total
+to its receivers using those shares. With `stop` a cell without a
+lower neighbour retains the total. With `route` it sends everything
+along one <<flow-direction,D8 flat step>> if available. An open end
+or a closed flat without an exit retains its contribution. Java inherits
+the gap rule from the bound surface for this step. No contribution
+leaves the grid or enters a gap. Missing cells stay missing.
+The sum over all ends, including sinks, equals the number of valid
+cells up to floating-point roundoff.
+
+* `equivalent_cells` (unit `1`) stores the fractional total C.
+* `contributing_area` (`m2`) stores C times horizontal cell area.
+  A <<streams,threshold mask>> may have breaks where flow divides.
+* `specific_contributing_area` (`m`) divides that area by b as in
+  <<flow-accumulation,D8 accumulation>>. Use it with slope for <<twi,TWI>>.
+
+The command applies no automatic depression treatment, rounding,
+logarithm or switch to single flow at a threshold.
+
+.Examples
+<<recipe-split,How does a contribution split?>> and <<recipe-distributed,Where does a flat drain?>>

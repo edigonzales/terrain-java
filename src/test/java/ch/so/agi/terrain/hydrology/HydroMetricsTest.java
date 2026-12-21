@@ -73,11 +73,14 @@ class HydroMetricsTest {
         var g = grid(2,2);
         var w = new Window(0,0,1,1);
         var point = GeoKeys.of(new short[]{1,1,1,3, 1024,0,1,1, 1025,0,1,2, 3072,0,1,2056},new double[0],"");
-        try (var sca = input(g,"m",1); var grade = input(g,"degree",45)) {
+        try (var sca = input(g,"m",1); var grade = input(g,"degree",45); var codes = input(g,"1",0)) {
             for (var other : List.of(grid(2,1),RasterGrid.of(2,2,1,100,2,-3,g.geoKeys()),
                     RasterGrid.of(2,2,0,100,2,-2,g.geoKeys()),RasterGrid.of(2,2,0,100,2,-3,point),
                     RasterGrid.of(2,2,0,100,2,-3,GeoKeys.projected(21781,OptionalInt.empty())))) {
-                try (var slope = input(other,"degree",10)) {
+                try (var slope = input(other,"degree",10); var different = input(other,"1",0)) {
+                    var dem = Hydrology.on(sca);
+                    assertThrows(IllegalArgumentException.class, () -> dem.hand(different,codes));
+                    assertThrows(IllegalArgumentException.class, () -> dem.hand(codes,different));
                     assertThrows(IllegalArgumentException.class, () -> Hydrology.twi(sca,slope,w));
                 }
             }

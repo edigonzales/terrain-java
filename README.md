@@ -8,6 +8,7 @@ Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
 Für einen oder mehrere Standorte berechnet Terrain Horizont, Sichtlinien und Sichtbarkeitskarten.
 Die Hydrologie ermittelt Senkentiefen, füllt oder durchbricht Senken und berechnet D8-Richtung und Abflussakkumulation.
+Sie berechnet auch die Höhe über dem ersten erreichten Gewässer (HAND) und verteilt Beiträge auf mehrere Nachbarn (MFD).
 Sie grenzt Einzugsgebiete ab und liefert ein potenzielles Gewässernetz sowie den topografischen Nässeindex (TWI).
 Für zwei Aufnahmen berechnet Terrain die Höhenänderung sowie Abtrag und Auftrag.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
@@ -158,7 +159,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 
 ## Voraussetzungen und Ergebnis
 
-- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit numerischem Höhenband. Je nach Hydrologieverfahren dienen D8-Richtungen, Flächen oder Neigungen als Eingabe.
+- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit numerischem Höhenband. Je nach Hydrologieverfahren dienen D8-Richtungen, Gewässermasken, Flächen oder Neigungen als Eingabe.
   Das projizierte CRS muss im Katalog von `crs-java` als metrisch bekannt
   sein, etwa EPSG:2056. Ein deklarierter Höhenbezug muss auflösbar sein
   und Meter verwenden. Terrain setzt diese Einheiten voraus.
@@ -228,6 +229,9 @@ terrain hydrology flow-direction filled.tif direction.tif
 terrain hydrology flow-accumulation direction.tif cells.tif
 terrain hydrology flow-accumulation direction.tif area.tif --unit m2
 terrain hydrology streams area.tif streams.tif --min-area 100
+terrain hydrology hand filled.tif direction.tif streams.tif hand.tif
+terrain hydrology mfd-accumulation filled.tif equivalents.tif
+terrain hydrology mfd-accumulation filled.tif spread.tif --flats route --unit m2
 terrain hydrology watershed direction.tif basins.tif --outlets 2607655.25,1228729.25,2607581.25,1228729.25
 terrain hydrology flow-accumulation direction.tif specific.tif --unit m
 terrain morphometry slope "$dem" grade.tif
@@ -242,7 +246,7 @@ Alle gültigen Randzellen können entwässern. `--nodata-edge outlet`
 Auf Ebenen führt `--flats route` über die wenigsten Schritte zum Gefälle
 oder offenen Rand. `stop` beendet den Weg ohne tieferen Nachbarn.
 
-Für die Akkumulation das gesamte unskalierte Richtungsband verwenden.
+Für die D8-Akkumulation das gesamte unskalierte Richtungsband verwenden.
 Die Codes beginnen im Nordosten bei 1 und verdoppeln sich im Uhrzeigersinn
 bis 128 im Norden. 0 ist ein gültiges Ende. Jede Zelle zählt sich selbst mit.
 Am Beispielauslass sind es 35 280 Zellen oder 8820 m² innerhalb der Quelle.
@@ -257,11 +261,24 @@ die mittlere Zellweite oder eine explizite `--flow-width` in Metern.
 Die Neigung stammt hier aus dem ursprünglichen DTM. Auf ebenen Zellen
 ist der Index undefiniert.
 
+`hand` folgt den D8-Pfeilen bis zur ersten Gewässerzelle. Beide Höhen
+stammen aus demselben DEM. Ein Weg ohne Treffer ergibt NoData.
+Negative Differenzen bleiben erhalten. Gitter und gültige Zellen
+müssen übereinstimmen. Die drei Bandindizes `--dem-band`,
+`--direction-band` und `--stream-band` beginnen bei 0.
+
+`mfd-accumulation` verteilt den Beitrag auf alle tieferen Nachbarn
+proportional zum Gefälle hoch `--exponent` (Standard 1,1).
+Ohne Gefälle endet der Weg standardmässig (`--flats stop`).
+`--flats route` nutzt dort die D8-Ebenenführung. Die Einheiten und
+`--flow-width` entsprechen D8. Zelläquivalente dürfen Bruchteile sein.
+
 Nur `streams` und `twi` lesen ihre Eingaben fensterweise. Die übrigen
 Hydrologieverfahren benötigen das ganze Quellraster im Speicher.
 Für D8, Akkumulation, Gebiete und Gewässermasken gilt `--overview nearest`.
-Die Rezepte zeigen [Senken und Abfluss](docs/recipes/hydrology/runoff.adoc)
-sowie [Einzugsgebiete und Vernässung](docs/recipes/hydrology/catchments.adoc).
+Die Rezepte zeigen [Senken und Abfluss](docs/recipes/hydrology/runoff.adoc),
+[Einzugsgebiete und Vernässung](docs/recipes/hydrology/catchments.adoc)
+sowie [HAND und Mehrfachabfluss](docs/recipes/hydrology/drainage.adoc).
 
 ## Sichtbarkeit
 

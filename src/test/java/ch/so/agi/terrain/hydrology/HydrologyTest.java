@@ -428,4 +428,197 @@ class HydrologyTest {
             }
         }
     }
+
+    @Test
+    void firstConnectedStreamEvenWhenAnotherIsCloser() throws IOException {
+        try (var dem = grid(5, 10,9,8,7,6, 12,11,10,9,8, 10,10,11,12,13);
+             var mask = grid(5, 0,0,0,1,1, 0,0,0,0,0, 1,0,0,0,0)) {
+            var terrain = Hydrology.on(dem);
+            var d8 = terrain.flowDirection(Flats.STOP);
+            var hand = terrain.hand(d8, mask);
+            assertArrayEquals(new double[]{3,2,1,0,0, 5,4,3,3,2, 0,X,5,6,7}, hand.samples().doubles());
+            assertEquals(3, hand.samples(new Window(0,0,1,1)).value(0));
+            var area = Hydrology.flowAccumulation(d8, Unit.M2);
+            var streams = Hydrology.streams(area, 3);
+            var before = Hydrology.streams(area, new Window(0,0,5,3), 3).doubles();
+            var result = terrain.hand(d8, streams);
+            assertArrayEquals(before, streams.samples().doubles());
+            assertArrayEquals(result.samples().doubles(), terrain.hand(d8, streams).samples().doubles());
+            assertArrayEquals(new double[15], terrain.hand(d8, Hydrology.streams(area, 1)).samples().doubles());
+            assertTrue(Arrays.stream(terrain.hand(d8, Hydrology.streams(area, 100)).samples().doubles())
+                    .allMatch(Double::isNaN));
+            assertThrows(IllegalArgumentException.class, () -> terrain.hand(area, streams));
+            assertThrows(IllegalArgumentException.class, () -> terrain.hand(d8, area));
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.flowAccumulation(result));
+            assertThrows(IllegalArgumentException.class, () -> result.write(
+                    TerrainOutput.file(dir.resolve("bad")).withNoData(0), new Window(0,0,1,1)));
+        }
+    }
+
+    @Test
+    void handUsesTheSelectedElevationAndValidatesTheEntireNetwork() throws IOException {
+        try (var dem = grid(4, 8,10,9,X); var arrows = grid(4, 2,2,0,X);
+             var mask = grid(4, 0,0,1,X); var cycle = grid(4, 2,2,32,X);
+             var gap = grid(4, 0,X,1,X); var invalid = grid(4, 0,0,2,X); var other = grid(2, 0,0,1,X)) {
+            var terrain = Hydrology.on(dem);
+            assertArrayEquals(new double[]{-1,1,0,X}, terrain.hand(arrows, mask).samples().doubles());
+            assertThrows(IllegalArgumentException.class, () -> terrain.hand(cycle, mask));
+            for (var bad : List.of(gap, invalid, other)) {
+                assertThrows(IllegalArgumentException.class, () -> terrain.hand(arrows, bad));
+            }
+        }
+    }
+
+    @Test
+    void partitionAndRejoin() throws IOException {
+        try (var dem = grid(3, 9,10,8); var diamond = grid(3, X,3,X, 2,X,2, X,1,X)) {
+            var terrain = Hydrology.on(dem);
+            var standard = terrain.mfdAccumulation();
+            double west = 1/(1+Math.pow(2, 1.1));
+            assertArrayEquals(new double[]{1+west,1,2-west}, standard.samples().doubles(), 1e-14);
+            assertArrayEquals(standard.samples().doubles(), terrain.mfdAccumulation(Unit.CELLS,
+                    new MfdOptions(1.1, Flats.STOP)).samples().doubles());
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.flowAccumulation(standard));
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.streams(standard, 1));
+            for (int p : new int[]{1, 2}) {
+                var options = new MfdOptions(p, Flats.STOP);
+                var values = terrain.mfdAccumulation(Unit.CELLS, options).samples().doubles();
+                assertArrayEquals(p == 1 ? new double[]{4./3,1,5./3} : new double[]{1.2,1,1.8}, values, 1e-14);
+                assertEquals(3, values[0]+values[2], 1e-14);
+                assertArrayEquals(new double[]{X,1,X, 1.5,X,1.5, X,4,X},
+                        Hydrology.on(diamond).mfdAccumulation(Unit.CELLS, options).samples().doubles());
+            }
+        }
+    }
+
+    @Test
+    void physicalDistancesAndWidths() throws IOException {
+        var linear = new MfdOptions(1, Flats.STOP);
+        try (var dem = open(3, 2, 3, new double[]{X,4,X, X,10,4, X,X,X});
+             var diagonal = grid(3, 8,X,X, X,10,8, X,X,X)) {
+            var terrain = Hydrology.on(dem);
+            var area = terrain.mfdAccumulation(Unit.M2, linear);
+            assertArrayEquals(new double[]{X,8.4,X, X,6,9.6, X,X,X}, area.samples().doubles(), 1e-14);
+            assertArrayEquals(new double[]{X,0,X, X,0,1, X,X,X}, Hydrology.streams(area, 9).samples().doubles());
+            assertArrayEquals(new double[]{X,3.36,X, X,2.4,3.84, X,X,X},
+                    terrain.mfdAccumulation(Unit.M, linear).samples().doubles(), 1e-14);
+            assertArrayEquals(new double[]{X,1.68,X, X,1.2,1.92, X,X,X},
+                    terrain.mfdSpecificContributingArea(5, linear).samples().doubles(), 1e-14);
+            assertArrayEquals(new double[]{4./3,X,X, X,1,5./3, X,X,X},
+                    Hydrology.on(diagonal).mfdAccumulation(Unit.CELLS, new MfdOptions(2, Flats.STOP))
+                            .samples().doubles(), 1e-14);
+        }
+    }
+
+    @Test
+    void optionalFlatRoutingAndClosedEnds() throws IOException {
+        var routed = new MfdOptions(1.1, Flats.ROUTE);
+        var z = constant(21, X);
+        System.arraycopy(new double[]{5,4,4,4,3}, 0, z, 8, 5);
+        try (var dem = grid(7, z); var empty = grid(1, X); var isolated = grid(1, 7)) {
+            var middle = new Window(1,1,5,1);
+            var stop = Hydrology.on(dem).mfdAccumulation().samples(middle).doubles();
+            assertArrayEquals(new double[]{1,2,1,1,2}, stop);
+            for (var edge : NoDataEdge.values()) {
+                var terrain = Hydrology.on(dem, edge);
+                var result = terrain.mfdAccumulation(Unit.CELLS, routed);
+                assertArrayEquals(edge == NoDataEdge.OUTLET ? stop : new double[]{1,2,3,4,5},
+                        result.samples(middle).doubles());
+                assertArrayEquals(Hydrology.flowAccumulation(terrain.flowDirection()).samples().doubles(),
+                        result.samples().doubles());
+            }
+            assertTrue(Double.isNaN(Hydrology.on(empty).mfdAccumulation().samples().value(0)));
+            assertEquals(1, Hydrology.on(isolated).mfdAccumulation().samples().value(0));
+        }
+    }
+
+    @Test
+    void mfdRejectsUnrepresentableWeights() throws IOException {
+        for (double p : new double[]{0, -1, Double.NaN, Double.POSITIVE_INFINITY}) {
+            assertThrows(IllegalArgumentException.class, () -> new MfdOptions(p, Flats.STOP));
+        }
+        try (var dem = grid(3, 0,1e200,0); var uneven = grid(3, 9,10,8);
+             var huge = open(1,1e180,1e180,new double[]{5})) {
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.on(huge).mfdAccumulation(Unit.M2));
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.on(uneven)
+                    .mfdSpecificContributingArea(Double.MIN_VALUE, MfdOptions.DEFAULT));
+            assertArrayEquals(new double[]{1.5,1,1.5}, Hydrology.on(dem)
+                    .mfdAccumulation(Unit.CELLS, new MfdOptions(2, Flats.STOP)).samples().doubles());
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.on(uneven)
+                    .mfdAccumulation(Unit.CELLS, new MfdOptions(2000, Flats.STOP)));
+            assertThrows(IllegalArgumentException.class, () -> Hydrology.on(dem)
+                    .mfdSpecificContributingArea(0, MfdOptions.DEFAULT));
+        }
+    }
+
+    @Test
+    void eightEqualDropsAndPlateauBalance() throws IOException {
+        try (var dem = grid(3, 0,0,0, 0,1,0, 0,0,0); var plateau = grid(5, constant(25, 7))) {
+            var cells = Hydrology.on(dem).mfdAccumulation(Unit.CELLS, new MfdOptions(2, Flats.STOP)).samples().doubles();
+            assertEquals(1,cells[4]);
+            for (int i = 0; i < 9; i++) {
+                if (i != 4) assertEquals(i%2 == 0 ? 1./12 : 1./6, cells[i]-1, 1e-14);
+            }
+            assertEquals(1,Arrays.stream(cells).map(c -> c-1).sum(),1e-14);
+            var flat = Hydrology.on(plateau);
+            assertArrayEquals(constant(25,1),flat.mfdAccumulation().samples().doubles());
+            assertArrayEquals(Hydrology.flowAccumulation(flat.flowDirection()).samples().doubles(),
+                    flat.mfdAccumulation(Unit.CELLS,new MfdOptions(1.1, Flats.ROUTE)).samples().doubles());
+        }
+    }
+
+    @Test
+    void longPathsSurviveTilingAndOverviews() throws IOException {
+        int n = 519;
+        double[] heights = new double[n];
+        for (int i=0; i<n; i++) heights[i] = n-i;
+        Result hand, cells, mask;
+        try (var source = grid(n,heights)) {
+            var dem = Hydrology.on(source);
+            var d8 = dem.flowDirection();
+            mask = Hydrology.streams(Hydrology.flowAccumulation(d8,Unit.M2),n);
+            hand = dem.hand(d8,mask);
+            cells = dem.mfdAccumulation();
+            assertArrayEquals(Hydrology.flowAccumulation(d8).samples().doubles(),cells.samples().doubles());
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedIOException.class,dem::mfdAccumulation);
+                assertThrows(InterruptedIOException.class,() -> dem.hand(d8,mask));
+            } finally {
+                Thread.interrupted();
+            }
+        }
+        var full = new Window(0,0,n,1);
+        for (int marker : new int[]{0,1}) {
+            var target = TerrainOutput.file(dir.resolve("bad")).withNoData(marker);
+            assertThrows(IllegalArgumentException.class,() -> mask.write(target,full));
+        }
+        for (int size : new int[]{16,64,256}) {
+            for (int workers : new int[]{1,4}) {
+                for (var result : List.of(hand,cells)) {
+                    boolean metres = result == hand;
+                    var overview = metres ? RasterWriter.Overview.AVERAGE : RasterWriter.Overview.NEAREST;
+                    var options = new RasterWriter.Options(RasterWriter.Container.BIGTIFF,true,TiffCompression.DEFLATE,
+                            3,size,size,overview,false);
+                    var path = dir.resolve(size+"-"+workers+"-"+metres+".tif");
+                    var output = TerrainOutput.file(path).withWriter(options).withThreads(workers);
+                    result.write(workers == 1 ? output : output.withCogTemp(dir),full);
+                    try (var file = RasterReader.open(path)) {
+                        var m = file.metadata();
+                        assertTrue(Double.isNaN(m.noData().orElseThrow()));
+                        assertEquals(metres ? "m" : "1",m.bands().getFirst().unit().orElseThrow());
+                        assertEquals(2056,m.geoKeys().shortValue(3072).orElseThrow());
+                        assertTrue(m.geoKeys().shortValue(4096).isEmpty());
+                        assertFalse(file.overviews().isEmpty());
+                        var reduced = file.readOverview(0,0,0,(n+1)/2,1);
+                        for (int i=0; i<n; i+=2) {
+                            double expected = metres ? n-1-i : i+1;
+                            assertEquals(metres && i<n-1 ? expected-.5 : expected,reduced.value(i/2));
+                        }
+                        assertArrayEquals(result.samples().doubles(),file.readBand(0,0,0,n,1).doubles());
+                    }
+                }
+            }
+        }
+    }
 }

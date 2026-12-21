@@ -18,8 +18,9 @@ var index = Hydrology.twi(sca, slope, window);
 Hydrology.writeTwi(TerrainOutput.file(output), sca, slope, 0, window);
 ----
 
-Use a completed <<flow-accumulation,specific area>> result or an open
-source, and an open <<slope,slope>> raster. Each file has its own
+Pair an open <<slope,slope>> raster with a specific area result from
+<<flow-accumulation,D8>> or <<mfd-accumulation,multiple flow>>.
+You can also read the area from an open source. Each file has its own
 zero-based band index, default 0. For example, use
 `Hydrology.twi(source, 1, slope, 0, window)`. The entire grids must
 match in horizontal CRS, pixel convention, dimensions, origin and

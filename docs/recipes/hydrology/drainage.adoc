@@ -1,0 +1,134 @@
+[[recipes-drainage]]
+== Height above drainage and multiple flow
+
+Run these examples in order from the repository root with unused file names.
+`DrainageExamples.java` writes the synthetic inputs under `build/`. These
+grids use 1 m cells in EPSG 2056. Both maps use the same local Solothurn
+DTM as the <<recipe-runoff,runoff example>> (0.5 m, ©swisstopo 2025).
+Positions are zero-based column and row. North is up.
+
+[source,bash]
+----
+./gradlew installDist
+javac -cp 'build/install/terrain/lib/*' -d build/drainage examples/hydrology/DrainageExamples.java
+java -cp 'build/drainage:build/install/terrain/lib/*' DrainageExamples
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-connected]]
+=== Which stream counts?
+
+Start at the northwest corner of `pathway.tif`. Three cells in
+`channels.tif` are streams. The nearest is two metres south.
+Open these files as `dem` and `network`. Use <<hand,HAND>> to find
+the height above the first connected stream.
+
+[source,java]
+----
+include::../../../examples/hydrology/DrainageExamples.java[tag=connected,indent=0]
+----
+
+[source,bash]
+----
+$terrain hydrology flow-direction build/pathway.tif build/path-d8.tif --flats stop
+$terrain hydrology hand build/pathway.tif build/path-d8.tif build/channels.tif build/path-hand.tif
+----
+
+The first three arrows lead east to (3, 0). The height difference
+is 10 − 7 = 3 m. The next stream at (4, 0) is lower but comes second.
+At (1, 2) the path stops before reaching a stream. Compare the
+<<recipe-reference,same calculation on two surfaces>>.
+
+.Blue marks streams. Grey marks the one missing result. Zero is a valid height difference.
+image::hydrology/connected.png[Elevations in metres and D8 arrows alongside stream flags and HAND in metres,width=100%]
+
+[[recipe-reference]]
+=== Which heights should I use?
+
+Use the <<recipe-streams,100 m² network>> on the filled Solothurn
+surface. Hold the arrows and network fixed. Measure <<hand,HAND>> first
+on that surface and then on the original heights.
+
+[source,java]
+----
+include::../../../examples/hydrology/DrainageExamples.java[tag=reference,indent=0]
+----
+
+[source,bash]
+----
+dem=examples/fixtures/solothurn.tif
+$terrain hydrology fill-depressions "$dem" build/ref-fill.tif
+$terrain hydrology flow-direction build/ref-fill.tif build/ref-d8.tif
+$terrain hydrology flow-accumulation build/ref-d8.tif build/ref-area.tif --unit m2
+$terrain hydrology streams build/ref-area.tif build/ref-net.tif --min-area 100
+$terrain hydrology hand build/ref-fill.tif build/ref-d8.tif build/ref-net.tif build/ref-level.tif
+$terrain hydrology hand "$dem" build/ref-d8.tif build/ref-net.tif build/ref-raw.tif
+----
+
+Both runs reach a stream from 65 235 cells. On the filled surface the
+marked path stays at 451.576 m. On the original surface the start lies
+0.675 m below the stream. There are 1959 negative differences.
+The <<recipe-connected,first downstream stream>> is unchanged.
+
+.The black path connects (77, 135) to (83, 141). Both maps use the same scale in metres.
+image::hydrology/hand-site.png[HAND on filled and original Solothurn heights with negative differences in blue,width=100%]
+
+[[recipe-split]]
+=== How does a contribution split?
+
+Open `fork.tif` as `row` and `diamond.tif` as `diamond`. Start with
+a 10 m cell between 9 m and 8 m. Change the <<mfd-accumulation,MFD>>
+exponent from 1 to 2. Then follow two equal paths around a gap.
+In the diamond only four cells are valid. North is 3 m, east and west
+are 2 m and south is 1 m.
+
+[source,java]
+----
+include::../../../examples/hydrology/DrainageExamples.java[tag=split,indent=0]
+----
+
+[source,bash]
+----
+for shape in fork diamond; do
+  for p in 1 2; do
+    $terrain hydrology mfd-accumulation "build/$shape.tif" "build/$shape-$p.tif" --exponent "$p"
+  done
+done
+----
+
+With linear weighting the eastern end receives two thirds of the centre's
+contribution. Squaring the gradients raises this to four fifths.
+Both diamond branches receive half and forward 1.5 each. Including
+its own contribution, the southern end collects 4. See how
+<<recipe-distributed,flat terrain affects the ends>>.
+
+.The row has two ends and the diamond has one. Values are equivalent cells rounded to three decimals.
+image::hydrology/split.png[Two exponents redistribute flow in a row and preserve symmetry in a diamond,width=100%]
+
+[[recipe-distributed]]
+=== Where does a flat drain?
+
+Reuse `filled` from <<recipe-reference,the height comparison>>.
+Calculate <<mfd-accumulation,MFD>> with the standard exponent 1.1.
+Compare stopping on flats with routing over them. A D8 code of zero
+identifies an end under the same flat rule.
+
+[source,java]
+----
+include::../../../examples/hydrology/DrainageExamples.java[tag=distributed,indent=0]
+----
+
+[source,bash]
+----
+$terrain hydrology mfd-accumulation build/ref-fill.tif build/mfd-stop.tif
+$terrain hydrology mfd-accumulation build/ref-fill.tif build/mfd-route.tif --flats route
+$terrain hydrology flow-direction build/ref-fill.tif build/ref-stop.tif --flats stop
+----
+
+Routing reduces the number of ends from 7549 to 147. At (210, 241)
+the contribution rises from 7.118 to 34 840.625 equivalent cells.
+The sum over all ends remains 70 180 in each case. The
+<<recipe-split,split among lower neighbours>> uses the same weights.
+
+.Both maps use logarithmic colours. Red marks end cells and the circle locates the southern outlet. The files retain linear values.
+image::hydrology/mfd-site.png[Stopped and routed flow on filled terrain in equivalent cells with ends marked red,width=100%]

@@ -13,14 +13,15 @@ Choose <<morphometry,Morphometry>> to measure shape, <<relief,Relief>> for
 lighting and visualisation, <<change,Change>> to compare two surveys,
 <<measurement,Measurement>> for profiles, areas, volumes and contours,
 <<visibility,Visibility>> for horizons and sight lines or <<hydrology,Hydrology>>
-for depressions, catchments and wetness.
+for depressions, drainage paths, contributing areas and wetness.
 Run `terrain --help` for all commands or `terrain relief --help` for one group.
 
 [[inputs]]
 === Common options and raster conventions
 
-For `morphometry`, `relief` and `hydrology` use `terrain <group> <command> <file-or-url> <output> [options]`.
+For single inputs in `morphometry`, `relief` and `hydrology` use `terrain <group> <command> <file-or-url> <output> [options]`.
 The <<twi,twi>> and <<change,change>> commands take two inputs and select a band per source.
+<<hand,HAND>> takes a DEM, D8 directions and a stream mask.
 Supply a north-up GeoTIFF, BigTIFF or COG with a known projected CRS in metres.
 Use a local path or a stable HTTP(S) URL serving unencoded byte ranges (206).
 Use the final URL without embedded credentials or a fragment. The reader does
@@ -230,7 +231,9 @@ Choose the surface explicitly. Measure <<depression-depth,depth>>, optionally
 <<flow-direction,directions>> and <<flow-accumulation,contributions>>.
 Use the same directions for <<watershed,catchments>>, horizontal area
 for <<streams,stream masks>> and specific area with slope for the
-<<twi,topographic wetness index>>. Terrain models potential
+<<twi,topographic wetness index>>. Combine heights, directions and streams
+for <<hand,height above drainage>>. To distribute contributions among
+lower neighbours use <<mfd-accumulation,multiple flow>> on the DEM. Terrain models potential
 surface paths. It has no information about culverts, rainfall or infiltration.
 Contributions describe the supplied domain only.
 
@@ -238,7 +241,7 @@ Contributions describe the supplied domain only.
 |===
 |Option |Description |Valid values |Default
 |`--band` |Height, D8 or area band for a single input |Zero-based index |0
-|`--nodata-edge` |Gap rule for DEM commands |`barrier` or `outlet` |barrier
+|`--nodata-edge` |Gap rule for depression treatment, D8 directions and routed MFD |`barrier` or `outlet` |barrier
 |===
 
 Every valid cell on the source perimeter can drain. Gaps stay invalid.
@@ -266,13 +269,13 @@ Each `Hydrology.Result` owns its full grid. Use `samples()` or
 `Hydrology.on(result)` accepts filled or breached heights and keeps their
 gap rule unless overridden. When reopening a file, specify the rule again.
 
-For streams and TWI, read only the requested <<inputs,window>>. Use
+Windowed streams and TWI read only the requested <<inputs,window>>. Use
 `streams` or `twi` for samples and `writeStreams` or `writeTwi` for tiled
 output. Keep source files open through writing. The required band units
 apply after scale and offset. Masks, NoData and NaN apply before conversion.
 
 All other hydrology commands process the complete grid once per call.
-Keep the full direction grid for accumulation and watersheds. A cropped direction file may point outside the
+Keep the full direction grid for D8 accumulation, watersheds and HAND. A cropped direction file may point outside the
 file or silently omit upstream cells. Cutting the DEM before calculation
 creates new open edges. See <<output,output options>> for file tiling.
 
@@ -281,7 +284,10 @@ For global operations Terrain checks the full cell count before reading. Each ar
 to 2 147 483 639 cells. The calculation budget is half the JVM heap less
 2 MiB for read buffers and overhead. Allow 24 bytes per cell for depth,
 fill or routed directions, 16 for stopped directions, 37 for breaching
-and 21 for accumulation or watersheds, including any result used as input.
+and 21 for D8 accumulation or watersheds, including any result used as input.
+MFD needs 21 bytes per cell with `stop` and 29 with `route`.
+HAND needs 29 with a stream file or 37 with a retained mask.
+Creating a full stream result needs 16 including the area.
 Allow another 80 bytes per outlet. Writing
 needs the retained result (8 bytes per cell) plus output buffers.
 Allow extra heap for other results held by the caller, codecs and I/O.
@@ -297,6 +303,8 @@ include::hydrology/flow-accumulation.adoc[leveloffset=+3]
 include::hydrology/watershed.adoc[leveloffset=+3]
 include::hydrology/streams.adoc[leveloffset=+3]
 include::hydrology/twi.adoc[leveloffset=+3]
+include::hydrology/hand.adoc[leveloffset=+3]
+include::hydrology/mfd-accumulation.adoc[leveloffset=+3]
 
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
@@ -311,3 +319,4 @@ include::recipes/measurement/survey.adoc[leveloffset=+1]
 include::recipes/visibility/lookout.adoc[leveloffset=+1]
 include::recipes/hydrology/runoff.adoc[leveloffset=+1]
 include::recipes/hydrology/catchments.adoc[leveloffset=+1]
+include::recipes/hydrology/drainage.adoc[leveloffset=+1]

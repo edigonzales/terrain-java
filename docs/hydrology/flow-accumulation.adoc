@@ -1,7 +1,9 @@
 [[flow-accumulation]]
 = flow-accumulation
 
-Count upstream contributions including each target itself.
+Count upstream contributions including each target itself. To divide
+each contribution among lower neighbours, use <<mfd-accumulation,multiple flow>>
+directly on elevations.
 
 .CLI syntax
 [source,text]

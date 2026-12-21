@@ -31,8 +31,8 @@ Where several neighbours reduce that distance by one, use the same
 clockwise order. An open cell with no descent ends the path. Every
 cell on a flat without a drain also ends a path. With `--flats stop`
 all cells without a lower neighbour end the path regardless of gap rule.
-Ends have code 0. Write the full map for <<flow-accumulation,accumulation>>
-and <<watershed,watersheds>>.
+Ends have code 0. Write the full map for <<flow-accumulation,accumulation>>,
+<<watershed,watersheds>> and <<hand,HAND>>.
 
 .Examples
 <<recipe-branches,Combine two branches>> and <<recipe-runoff,trace runoff in Solothurn>>.

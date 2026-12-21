@@ -21,7 +21,10 @@ Hydrology.writeStreams(area, window, 100, output);
 Use a completed area result or an open source with declared unit `m2`.
 The optional band index follows the source in Java and defaults to 0
 (`--band`). Use <<flow-accumulation,flow-accumulation --unit m2>> to
-include each cell in its own area.
+include each cell in its own area. <<mfd-accumulation,Multiple flow>>
+also produces area in m². Its mask can have breaks where flow divides.
+For <<hand,HAND>>, `Hydrology.streams(area, 100)` returns a full mask
+with the area grid attached.
 
 .Algorithm and output
 Both the area A and the required `--min-area` must be positive and

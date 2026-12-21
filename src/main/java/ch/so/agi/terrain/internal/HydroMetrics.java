@@ -23,16 +23,19 @@ public final class HydroMetrics extends Calculation {
         if (slope == null) {
             requireMinimum(minimum);
         } else {
-            RasterGrid a = area.grid, b = slope.grid;
-            var x = a.reference();
-            var y = b.reference();
-            if (a.width() != b.width() || a.height() != b.height()
-                    || x.west() != y.west() || x.north() != y.north()
-                    || x.stepX() != y.stepX() || x.stepY() != y.stepY()
-                    || !a.geoKeys().shortValue(GeoKeys.RASTER).equals(b.geoKeys().shortValue(GeoKeys.RASTER))
-                    || !a.geoKeys().shortValue(3072).equals(b.geoKeys().shortValue(3072))) {
-                throw new IllegalArgumentException("TWI requires matching grids, horizontal CRS and pixel convention");
-            }
+            requireSameGrid(area.grid, slope.grid, "TWI");
+        }
+    }
+
+    static void requireSameGrid(RasterGrid a, RasterGrid b, String operation) {
+        var x = a.reference();
+        var y = b.reference();
+        if (a.width() != b.width() || a.height() != b.height()
+                || x.west() != y.west() || x.north() != y.north()
+                || x.stepX() != y.stepX() || x.stepY() != y.stepY()
+                || !a.geoKeys().shortValue(GeoKeys.RASTER).equals(b.geoKeys().shortValue(GeoKeys.RASTER))
+                || !a.geoKeys().shortValue(3072).equals(b.geoKeys().shortValue(3072))) {
+            throw new IllegalArgumentException(operation + " requires matching grids, horizontal CRS and pixel convention");
         }
     }
 
@@ -113,14 +116,17 @@ public final class HydroMetrics extends Calculation {
         return compute(w, null, 1);
     }
 
+    static void checkStreamMarker(double marker) {
+        if (marker == 0 || marker == 1) throw new IllegalArgumentException("NoData conflicts with stream class");
+    }
+
     public void save(TerrainOutput target, Window w) throws IOException {
         check(w);
         if (slope == null) {
             if (target.writer().overview() != RasterWriter.Overview.NEAREST) {
                 throw new IllegalArgumentException("Streams require --overview nearest");
             }
-            double marker = target.noData().orElse(Double.NaN);
-            if (marker == 0 || marker == 1) throw new IllegalArgumentException("NoData conflicts with stream class");
+            checkStreamMarker(target.noData().orElse(Double.NaN));
         }
         write(target, w);
     }

@@ -1,0 +1,55 @@
+[[hand]]
+= hand
+
+Measure signed height above the first stream reached along a D8 path
+(Height Above Nearest Drainage, HAND).
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology hand <dem> <directions> <streams> <output> [options]
+----
+
+.Java API
+[source,java]
+----
+var terrain = Hydrology.on(dem);
+var hand = terrain.hand(directions, streams);
+var selected = Hydrology.on(new ElevationBand(dem, 1)).hand(directions, 2, streams, 3);
+----
+
+[cols="2,4,2,1",options="header"]
+|===
+|Option |Input |Values |Default
+|`--dem-band` |Heights in metres for both endpoints |Band index from 0 |0
+|`--direction-band` |Complete <<flow-direction,D8 directions>> |Band index from 0 |0
+|`--stream-band` |<<streams,Stream mask>> with 1 for stream and 0 for background |Band index from 0 |0
+|===
+
+All three sources must match in dimensions, origin, spacing, horizontal
+CRS, pixel convention and valid cells. Directions and streams require
+unscaled codes with zero offset and unit `1` or no unit. Keep valid
+codes distinct from NoData. Every path must be acyclic and stay within
+valid cells. These checks cover the complete grid even beyond streams
+and outside the output window.
+
+In Java you can also pass a direction result with an open stream file
+(optionally followed by its band index), or two results as in the
+<<recipe-reference,Solothurn example>>. Use `Hydrology.streams(area, 100)`
+to retain a full mask from an area result at a threshold of 100 m².
+
+.Algorithm and output
+Starting at cell i, follow the supplied arrows until the first stream
+cell s, including i itself. The `height_above_drainage` band stores
+`z(i) − z(s)` in metres. A stream cell gives zero, as can a flat path.
+A gap or a path ending without a stream gives NoData. An empty network
+is valid. The computation propagates stream elevations upstream in
+reverse flow order, then subtracts once per reachable cell.
+
+The direction grid controls connectivity even when the supplied heights
+rise along a path. Using directions from a filled surface with original
+heights can produce negative differences. These are retained.
+HAND alone cannot predict water levels or flood depths.
+
+.Examples
+<<recipe-connected,Which stream counts?>> and <<recipe-reference,Which heights should I use?>>

@@ -1536,3 +1536,152 @@ SHA-256. Thoth Biblios aus dem Arbeitsbaum enthält 133 eindeutige IDs,
 555 interne Links ohne fehlende Ziele und 51 Bilder mit Alt-Text,
 bytegleich zu den Quellen. Die bekannten JVM-Warnungen zu JRuby
 und nativem Zugriff bleiben beim Start von Biblios bestehen.
+
+## T6.2 – Erweiterte Hydrologie
+
+[Umfang und Parameter](roadmap.md#t62--erweiterte-hydrologie),
+21. Dezember 2026, Basis `e212dd1`. Apple M5, macOS 27.0.1 ARM64,
+Gradle 9.9.3 mit Temurin 25.0.5 und Release 21. Installierte CLI,
+entpackte ZIP und [Java-Beispiele](../examples/hydrology/DrainageExamples.java)
+mit Temurin 21.0.10. Keine neuen Abhängigkeiten.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline docImages
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+```
+
+### Werte und Dateien
+
+263 JUnit-Tests erfolgreich, keine übersprungen. Die vollständige
+Gewässermaske aus einer Fläche stimmt mit der bisherigen Fensterrechnung
+überein. HAND auf dem 5 × 3 Gitter ergibt bei 0/0 genau 3 m, bei 1/2
+NoData. Getrennte Bänder 2/1/0, drei Höhenskalierungen, andere
+Bandkombinationen, unterschiedliche Masken, Rasterversatz, Pixelkonvention,
+CRS, Zyklus ausserhalb des Fensters und reservierte Marker geprüft.
+Bei MFD stimmen Verzweigung und Wiedervereinigung, rechteckige Zellen,
+Diagonalen über Lücken, Gewichte aller acht Nachbarn, Lückenregeln und
+Ebenen mit den [Sollfällen](roadmap.md#5-unabhängige-sollfälle) überein.
+Ein positiver Anteil, der zu null unterläuft, löst einen Fehler aus.
+
+Lokale und über HTTP gelesene DEMs lieferten bytegleiche Fenster,
+wechselnder ETag führte zum Abbruch ohne Ausgabe. Auf der 519 Zellen
+langen Zeile stimmen HAND und MFD über Blockgrenzen hinweg einschliesslich
+erster Übersicht. Direkte und temporäre COGs, 16er-, 64er- und 256er-Blöcke,
+1 und 4 Worker, Fortsetzung von `--tile-files` und bestehendes Ziel geprüft.
+Installierte CLI und ZIP lieferten identische TIFFs für HAND und geroutetes
+MFD. Bei `--nodata 0` für HAND und `--exponent -1` für MFD jeweils
+Exit-Code 1, Diagnose auf stderr, stdout leer und keine Datei.
+
+### Solothurn und unabhängige Referenzen
+
+[Solothurn](../examples/fixtures/README.md), 290 × 242, 0,5 m, EPSG 2056.
+Beide Läufe von [verify.py](../src/test/reference/verify.py) erfolgreich,
+einmal mit GDAL 3.13.3 und NumPy 2.5.3, einmal mit RVT-Py 2.2.3.
+Gitter, CRS, Gültigkeit, Float64, Bandnamen und Einheiten vor den Werten
+verglichen. Die unabhängige Pfadsuche geht von jeder Zelle bis zum ersten
+Gewässer. Das Netz bleibt bei 2178 Gewässerzellen ab 100 m² auf dem
+gefüllten, gerouteten D8-Gitter.
+
+| Höhen / Richtungen | Erreicht | Negativ | Abweichungen inkl. Maske |
+|---|---:|---:|---:|
+| Original / Original stop | 22 225 | 0 | 0 |
+| Gefüllt / gefüllt stop | 21 420 | 0 | 0 |
+| Gefüllt / gefüllt route | 65 235 | 0 | 0 |
+| Original / gefüllt route | 65 235 | 1959 | 0 |
+
+Für MFD sortiert die Referenz nach Höhe und verbleibender Pfadlänge.
+Sie potenziert die Gefälle direkt und summiert mit `math.fsum`.
+Java normiert vor dem Potenzieren und verteilt in topologischer
+Reihenfolge. Die unterschiedliche Rundung bleibt überall innerhalb
+`1e-12 × max(1, |Soll|)`. Abweichende Zellen vor Anwendung der Toleranz,
+maximaler Betrag und Position ab 0. Für m² gelten dieselben Anzahlen
+und Positionen mit einem Viertel der Beträge.
+
+| Oberfläche / p / Ebenen | Abweichend | Maximum in Zelläquivalenten | Spalte/Zeile | Endzellen |
+|---|---:|---:|---|---:|
+| Original / 1,1 / stop | 28 527 | 5,685 × 10⁻¹³ | 76/203 | 2914 |
+| Original / 2 / stop | 27 781 | 5,685 × 10⁻¹³ | 0/169 | 2914 |
+| Gefüllt / 1,1 / stop | 28 532 | 6,822 × 10⁻¹³ | 77/201 | 7549 |
+| Gefüllt / 2 / stop | 27 485 | 3,411 × 10⁻¹³ | 45/159 | 7549 |
+| Gefüllt / 1,1 / route | 32 544 | 2,547 × 10⁻¹¹ | 217/232 | 147 |
+
+Die kompensierte Summe der Java-Werte an allen Enden beträgt in jedem
+Lauf 70 180 Zelläquivalente bzw. 17 545 m². Bei 210/241 liefert die
+gefüllte Oberfläche mit p = 1,1 je nach Ebenenregel 7,117837 oder
+34 840,624928 Zelläquivalente.
+
+WhiteboxTools 2.4.0 separat mit den [Vergleichsbefehlen](roadmap.md#6-vorversuch-auf-swissalti3d)
+für `stop` ausgeführt. Die Float32-Kopien von Füllstand und Maske sind
+verlustfrei. `ElevationAboveStream` ergibt auf beiden Oberflächen
+identische Werte und Masken. Bei `FD8FlowAccumulation` weichen vor
+Float32-Rundung je 67 279 Werte auf dem Original und 66 132 auf der
+gefüllten Oberfläche ab. Maxima in Tabellenreihenfolge für die vier
+`stop`-Läufe bei 78/135, 77/135, 223/220 und 67/241 mit
+3,054, 4,637, 3,024 und 2,962 × 10⁻⁵ Zelläquivalenten.
+Nach Float32-Rundung in allen vier Läufen 0 Abweichungen.
+Die eigene Ebenenführung und der Wechsel des Höhenbezugs bei
+festen Pfeilen sind durch die unabhängige Python-Rechnung geprüft.
+
+### Speicher und Laufzeit
+
+Temurin 21, `-Xmx128m`, lokaler warmer Dateicache, ein Worker, BigTIFF,
+Deflate mit Prädiktor 3 und 256 × 256 Blöcken. Pro Fall eigene JVM,
+ein Warmlauf und drei Messungen. Eine temporär instrumentierte Kopie
+von `Drainage.read` misst Blockzugriff samt Dekodierung und Übertragung.
+Rechnen umfasst die übrige Zeit des API-Aufrufs, Schreiben den Aufruf
+von `Result.write`. Offene Quellen, vorbereitete Richtungen und Masken,
+Kontrolllesen und JVM-Start ausserhalb der Zeitmessung. Spitzen-RSS
+laut `/usr/bin/time -l` für den ganzen Prozess inklusive Vorbereitung.
+Alle Ausgabewerte nach erneutem Öffnen mit dem Java-Ergebnis verglichen.
+D8 bezeichnet die Akkumulation vorbereiteter Richtungen mit `stop`.
+MFD verwendet das DEM mit p = 1,1. Die Endbilanz wurde jeweils geprüft.
+
+Solothurn verwendet die Originalhöhen. Die 1024²-Gitter haben 1 m
+Zellweite. Der Hang fällt je Spalte um 1 m nach Osten, das Plateau
+ist konstant. Die D8-Kette läuft abwechselnd nach Osten und Westen bis
+zur letzten Zelle links unten. Dort liegt das einzige Gewässer auf 0 m.
+HAND entspricht auf der Kette exakt der Zahl verbleibender Schritte.
+Bei Hang und Solothurn gelten 1024 bzw. 100 m² als Gewässerschwelle.
+HAND aus Dateien liest DEM, Richtungen und Netz je einmal. Mit fertigen
+Ergebnissen liest es nur das DEM. MFD liest nur das DEM, D8 nur die
+Pfeile. Pro gelesener Quelle 70 180 Werte in 2 Blöcken für Solothurn
+oder 1 048 576 Werte in 16 Blöcken für die grossen Gitter.
+
+Median (Minimum–Maximum) in ms, Durchsatz über die gesamte Laufzeit
+in Millionen Zellen/s. Die Mediane sind je Spalte separat bestimmt.
+
+| Fall | Lesen | Rechnen | Schreiben | Gesamt | Mio./s | RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Solothurn HAND Dateien | 4,44 (4,06–4,60) | 4,10 (2,29–6,10) | 6,12 (5,76–6,83) | 14,65 (12,11–17,53) | 4,79 (4,00–5,80) | 106 |
+| Solothurn HAND Ergebnisse | 1,52 (1,49–1,65) | 1,39 (1,20–1,75) | 5,88 (5,85–5,89) | 8,79 (8,58–9,26) | 7,99 (7,58–8,18) | 86 |
+| Solothurn MFD stop | 1,52 (1,48–1,78) | 11,04 (10,35–18,74) | 15,57 (15,30–16,14) | 28,66 (27,18–36,10) | 2,45 (1,94–2,58) | 94 |
+| Solothurn MFD route | 1,55 (1,48–1,65) | 14,25 (14,05–17,27) | 15,78 (15,35–16,53) | 32,06 (31,14–34,70) | 2,19 (2,02–2,25) | 99 |
+| Solothurn D8 | 2,58 (1,59–3,11) | 3,25 (2,23–4,05) | 12,77 (12,56–18,45) | 18,39 (16,59–25,61) | 3,82 (2,74–4,23) | 107 |
+| Hang HAND Dateien | 19,80 (19,16–21,00) | 17,38 (14,94–27,30) | 38,19 (38,02–40,88) | 75,21 (72,30–89,18) | 13,94 (11,76–14,50) | 139 |
+| Hang HAND Ergebnisse | 5,56 (5,29–5,68) | 15,03 (14,40–22,11) | 38,56 (38,06–38,83) | 59,42 (57,75–66,36) | 17,65 (15,80–18,16) | 130 |
+| Hang MFD stop | 5,35 (5,27–5,40) | 81,62 (79,73–85,39) | 50,56 (49,86–51,18) | 138,07 (135,69–140,60) | 7,59 (7,46–7,73) | 117 |
+| Hang MFD route | 5,49 (5,29–5,58) | 108,83 (102,13–116,51) | 53,24 (50,00–53,84) | 167,66 (157,42–175,84) | 6,25 (5,96–6,66) | 129 |
+| Hang D8 | 7,45 (7,43–7,64) | 15,32 (13,75–15,79) | 36,61 (35,81–36,66) | 59,36 (57,02–60,09) | 17,66 (17,45–18,39) | 123 |
+| Plateau MFD stop | 6,19 (6,08–6,55) | 20,04 (19,01–21,75) | 26,26 (25,57–26,48) | 52,49 (50,66–54,78) | 19,98 (19,14–20,70) | 117 |
+| Plateau MFD route | 6,13 (6,05–6,45) | 50,03 (49,05–63,96) | 42,35 (41,68–43,12) | 98,51 (96,78–113,53) | 10,64 (9,24–10,83) | 128 |
+| Plateau D8 | 6,34 (6,03–6,68) | 4,55 (4,36–6,13) | 26,06 (25,67–27,86) | 36,76 (36,26–40,67) | 28,52 (25,78–28,92) | 123 |
+| Kette HAND Dateien | 23,78 (23,63–38,74) | 17,50 (15,74–37,15) | 47,24 (45,07–47,39) | 88,52 (84,44–123,28) | 11,85 (8,51–12,42) | 129 |
+
+Unterbrechung im laufenden D8-Netzaufbau und in der MFD-Berechnung
+auf dem grossen Kettengitter ergab jeweils `InterruptedIOException`.
+Bei 2000² Zellen verlangt MFD mit `stop` 84 000 000 Byte. Abbruch
+vor dem ersten Block bei 65 011 712 Byte Budget, auch für
+`--window 1,1,1,1`. Die Messungen gelten für diese JVM und warmen
+Cache. Sie erlauben keine Aussage über kalte Datenträger oder HTTP-Durchsatz.
+
+### Handbuch
+
+Alle [vier Rezepte](recipes/hydrology/drainage.adoc) mit Java und CLI
+ausgeführt. 13 Raster einschliesslich Richtungen und Masken wertgleich.
+Vier Abbildungen visuell geprüft. Alle 55 PNGs nach wiederholtem
+`./gradlew docImages` mit identischen SHA-256. Thoth Biblios aus dem
+Arbeitsbaum mit 140 eindeutigen IDs und 607 internen Links ohne fehlende
+Ziele. Alle Bilder mit Alt-Text und bytegleich zu den Quelldateien.
+Die JVM-Warnungen zu JRuby und nativem Zugriff beim Start von Biblios bleiben.

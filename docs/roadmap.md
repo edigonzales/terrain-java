@@ -1,11 +1,12 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2 und T6.1 sind auf der JVM unter macOS ARM64
+**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2, T6.1 und T6.2 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
 umfassen neun morphometrische Verfahren, fünfzehn Reliefverfahren,
 Höhendifferenz, Volumenbilanz, je vier Verfahren für Vermessung und Sichtbarkeit
-sowie acht Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss),
-[Einzugsgebiete, Gewässernetz und Nässeindex](#t52--einzugsgebiete-und-gewässernetz).
+sowie zehn Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss),
+[Einzugsgebiete, Gewässernetz und Nässeindex](#t52--einzugsgebiete-und-gewässernetz)
+sowie [HAND und Mehrfachabfluss](#t62--erweiterte-hydrologie).
 [T6.1](#t61--geomorphons-und-geländemassstäbe) ergänzt Geomorphons und TPI für mehrere Radien.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
@@ -53,7 +54,7 @@ für zusätzliche Klassen oder Module.
 | [T5.1](#t51--senken-und-abfluss) | Senkentiefe, Auffüllen, Durchbrechen, D8-Richtung und Akkumulation | T0, T2.5, T3.2 |
 | [T5.2](#t52--einzugsgebiete-und-gewässernetz) | Einzugsgebiete, Gewässernetz und Nässeindex | T1, T5.1 |
 | [T6.1](#t61--geomorphons-und-geländemassstäbe) | Geomorphons und Mehrskalenanalyse | T1, T2.2 |
-| [T6.2](#t62--erweiterte-hydrologie) | HAND und verteilte Abflussrichtungen | T5.2 |
+| [T6.2](#t62--erweiterte-hydrologie) | Höhe über dem Gewässer (HAND) und Mehrfachabfluss (MFD) | T5.1, T5.2 |
 | [T7](#t7--schatten-und-solarenergie) | Schatten, potenzielle Sonnenscheindauer und Einstrahlung | T1, T4 |
 
 ## Was aus terrainvis bleibt
@@ -125,7 +126,7 @@ Alle Verfahren der Morphometrie und Reliefdarstellung unterstützen die [gemeins
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T6.2 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T7 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -4992,21 +4993,447 @@ einschliesslich Distribution und installiertem Beispiel stehen im
 
 ## T6.2 – Erweiterte Hydrologie
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**[Umgesetzt und geprüft](implementation-log.md#t62--erweiterte-hydrologie).** Zwei neue
+Befehle in `terrain hydrology`. Beide rechnen einmal auf dem ganzen
+Quellgebiet. Die vorhandenen D8-Befehle und ihre Vorgaben bleiben erhalten.
+
+| Frage | Verfahren | Ergebnis |
 |---|---|---|
-| HAND | Abflussrichtungen und Gewässernetz | Beide Raster erforderlich, zunächst D8. |
-| MFD | Mehrfachabfluss als explizite Alternative zu D8 | Gewichtungsformel und etwaige Verteilungsparameter anhand des Referenzverfahrens festlegen. |
+| Wie hoch liegt eine Zelle über dem ersten Gewässer, zu dem sie entwässert? | `hand` mit DEM, vollständigem D8-Netz und Gewässermaske | `height_above_drainage` in m |
+| Wie verteilt sich der Beitrag über mehrere Gefälle? | `mfd-accumulation` auf einem DEM | `equivalent_cells` in `1`, `contributing_area` in `m2` oder `specific_contributing_area` in `m` |
 
-- HAND als Höhenunterschied zum entlang des Abflusswegs erreichten
-  Gewässerpunkt berechnen. Zunächst das eindeutige D8-Netz verwenden.
-- Mehrfachabfluss (MFD) mit normierten Gewichten getrennt ergänzen.
-  D-Infinity, Strahler-Ordnung, Fliessweglänge, Senkenspeicher und
-  Einbrennen eines Gewässernetzes bleiben bei konkretem Bedarf möglich.
+HAND benötigt die **Höhen** zusätzlich zu den beiden Rastern aus T5.
+D8 bestimmt den Weg, die Maske den Bezugspunkt. MFD (Multiple Flow
+Direction) berechnet die Akkumulation direkt. Die acht Anteile sind
+Zwischenwerte. Es entsteht kein zweites Richtungsformat. Für HAND,
+`watershed` und die bestehende `flow-accumulation` gilt weiterhin D8.
+Die horizontale MFD-Fläche kann direkt in `streams` einfliessen,
+die spezifische Fläche zusammen mit der Neigung in `twi`.
 
-**Abnahme.** Prüfe HAND mit einem räumlich näheren Gewässer im falschen
-Einzugsgebiet. Gewässerzellen erhalten 0, unerreichbare Ziele NoData.
-Bei MFD müssen sich die Gewichte je abfliessender Zelle zu 1 und die
-Beiträge aller Auslässe zur zugeführten Menge summieren.
+Die Wahl der Oberfläche bleibt sichtbar. Kein automatisches Füllen,
+Durchbrechen, Ausrichten der Raster oder Ableiten eines Gewässernetzes. Die Ergebnisse
+beschreiben das vorgegebene Gelände. Sie liefern weder Wasserstände noch
+Überflutungstiefen oder Abflussmengen. D-Infinity, Strahler-Ordnung,
+Fliessweglänge, Senkenspeicher und Einbrennen von Gewässern bleiben offen.
+
+### 1. Aufrufe und Parameter
+
+Aufrufe auf dem [Solothurner DTM](../examples/fixtures/README.md).
+Die ersten vier Befehle gibt es seit T5. Für HAND bewusst dieselben
+Richtungen und Gewässer mit zwei verschiedenen Höhenrastern verwenden.
+
+```sh
+dem=examples/fixtures/solothurn.tif
+terrain hydrology fill-depressions "$dem" filled.tif
+terrain hydrology flow-direction filled.tif d8.tif
+terrain hydrology flow-accumulation d8.tif area.tif --unit m2
+terrain hydrology streams area.tif network.tif --min-area 100
+
+terrain hydrology hand filled.tif d8.tif network.tif hand.tif
+terrain hydrology hand "$dem" d8.tif network.tif original.tif --window 77,135,1,1
+terrain hydrology mfd-accumulation "$dem" fractions.tif
+terrain hydrology mfd-accumulation "$dem" concentrated.tif --exponent 2
+terrain hydrology mfd-accumulation filled.tif spread.tif --flats route --unit m2
+terrain hydrology mfd-accumulation filled.tif sca.tif --flats route --unit m --flow-width 1
+```
+
+Java mit einem offenen `RasterSource dem` und den geschachtelten Typen
+von [Hydrology](../src/main/java/ch/so/agi/terrain/hydrology/Hydrology.java).
+Wie bisher bleibt die Quelle bis zum Ende der Berechnung offen.
+
+```java
+var original = Hydrology.on(dem);
+var filled = original.fillDepressions();
+var terrain = Hydrology.on(filled);
+var d8 = terrain.flowDirection();
+var area = Hydrology.flowAccumulation(d8, Unit.M2);
+var network = Hydrology.streams(area, 100);
+var hand = terrain.hand(d8, network);
+hand.write(Path.of("hand.tif"));
+var low = original.hand(d8, network).samples(new Window(77, 135, 1, 1));
+
+var cells = original.mfdAccumulation();
+var steep = original.mfdAccumulation(Unit.CELLS, new MfdOptions(2, Flats.STOP));
+var routed = new MfdOptions(1.1, Flats.ROUTE);
+var spread = terrain.mfdAccumulation(Unit.M2, routed);
+var sca = terrain.mfdSpecificContributingArea(1, routed);
+```
+
+Mit geöffneten Dateien genügt `Hydrology.on(dem).hand(directions, streams)`.
+Bei Mehrbanddaten z. B. `Hydrology.on(new ElevationBand(dem, 1)).hand(directions, 2, streams, 3)`.
+CLI-Entsprechung nach den vier Pfaden
+`--dem-band 1 --direction-band 2 --stream-band 3`. Bandangaben sind
+unabhängig voneinander. Keine Bandwahl für ein fertiges `Result`.
+
+| Verfahren | Java | CLI | Werte, Einheit, Kombinationen und Vorgabe |
+|---|---|---|---|
+| HAND | `on(dem)` oder `on(ElevationBand)` oder `on(filledOrBreached)` | Erstes Raster, `--dem-band` | Pflicht. Referenzhöhen in m, Band ab 0, Standard 0. Beide Höhen aus demselben Band. |
+| HAND | `directions[, directionBand]` | Zweites Raster, `--direction-band` | Pflicht. Vollständige [D8-Codes](hydrology/flow-direction.adoc), Band ab 0, Standard 0. |
+| HAND | `streams[, streamBand]` | Drittes Raster, `--stream-band` | Pflicht. [Gewässermaske](hydrology/streams.adoc) mit 0 für Hintergrund und 1 für Gewässer, Band ab 0, Standard 0. |
+| MFD | `on(dem)`, `on(ElevationBand)` oder `on(filledOrBreached)` | Ein DEM, `--band` | Pflicht. Höhe in m, Band ab 0, Standard 0. |
+| MFD | `MfdOptions.exponent` | `--exponent` | Endlich > 0, dimensionslos. Standard 1,1. Grössere Werte bevorzugen steilere Gefälle. |
+| MFD | `MfdOptions.flats` | `--flats stop\|route` | `stop` ist der reine FD8-Standard. `route` ergänzt die bekannte Ebenenführung nur an Zellen ohne tieferen Nachbarn. |
+| MFD | `on(…, NoDataEdge)` | `--nodata-edge barrier\|outlet` | Wirkt nur bei `route`. Standard `barrier`, bei `on(result)` geerbte Regel. In der CLI explizit nur mit `--flats route` zulassen. |
+| MFD | `Unit` | `--unit cells\|m2\|m` | `cells` als Standard einschliesslich Eigenanteil. Zelläquivalente können Bruchteile sein. `m2` für Fläche, `m` für spezifische Fläche. |
+| MFD | `mfdSpecificContributingArea(flowWidthMetres, options)` | `--flow-width` | Endlich > 0 m, nur mit `--unit m`. Ohne Angabe mittlere Zellweite wie [bei D8](hydrology/flow-accumulation.adoc). |
+| Beide | `Result.samples`, `Result.write` | Ausgabeziel, `--window` oder `--bounds`, [Schreiboptionen](output.adoc) | Ganze Quelle als Vorgabe. Neue lokale Datei in der CLI. Fenster ab 0, Bounds in Quellkoordinaten. Nur Ausgabe begrenzen. |
+
+- `MfdOptions(double exponent, Flats flats)` mit `DEFAULT`. Die Kurzformen
+  `mfdAccumulation()` und `mfdAccumulation(Unit)` delegieren an
+  `mfdAccumulation(Unit, MfdOptions)`. Die CLI bezieht die Vorgaben aus Java.
+  Die bestehende D8-Vorgabe für `flow-direction` bleibt `route`.
+  Im MFD-Standard gibt es für ein Gefälle von null kein positives Gewicht.
+- Für HAND die beiden Dateiüberladungen mit und ohne explizite Indizes,
+  `hand(Result directions, Result streams)` und die Kombination aus
+  fertigen Richtungen und offener Netzdatei mit optionalem Band vorsehen.
+  Das erlaubt ein externes Gewässernetz bei selbst berechnetem D8.
+  `Hydrology.streams(Result area, double minAreaM2)` gibt die vollständige
+  Maske als unveränderliches `Result` samt Gitter zurück. Dafür den
+  vorhandenen Fensterkern über das ganze Gebiet aufrufen und dessen
+  frischen Puffer übernehmen. Die bisherigen lokalen Fensteraufrufe und
+  `writeStreams` bleiben unverändert. Keine nackten Arrays ohne Gitter.
+- `--min-area` bleibt bei `streams`. HAND bekommt das gewählte Netz.
+  Kein `--band` bei HAND, keine Wahl von `--flats` oder `--nodata-edge`
+  für vorgegebene Pfeile. Beide Befehle lehnen `--compute-edges` ab.
+  Keine Aliasse oder doppelten Angaben. Gemeinsame Optionen am
+  [RasterCli](https://github.com/edigonzales/raster-java/blob/ba8ecb92335bad54bd3f3643e2f097885fd9e738/src/main/java/ch/so/agi/raster/RasterCli.java)
+  und der installierten Hilfe bei `ba8ecb9` abgeglichen.
+
+### 2. HAND entlang des tatsächlichen D8-Wegs
+
+Die Bezugshöhe folgt dem verbundenen Abflussweg wie bei
+[Nobre et al. (2011)](https://doi.org/10.1016/j.jhydrol.2011.03.051).
+Für eine gültige Zelle i sei s die **erste** Gewässerzelle auf ihrem
+D8-Weg, beginnend bei i selbst.
+
+```text
+HAND(i) = z(i) − z(s)    [m]
+```
+
+1. **Gitter prüfen.** Drei vollständige, nordorientierte Raster auf
+   demselben projizierten Metergitter verlangen. Breite, Höhe, West,
+   Nord, beide Schrittweiten, horizontales EPSG und Pixelkonvention
+   wie bei TWI vergleichen. Horizontale Gitter vergleichen, denn nur
+   das DEM trägt Höhen. `Elevation.survey` prüft dazu die Eingabe
+   einschliesslich Höhenbezug, Einheit und Mehrdeutigkeit der Z-Abbildung.
+   Keine zweite Höhenquelle, keine vertikale Transformation.
+2. **Gültigkeit prüfen.** Rohmarker, NaN und explizite Maske vor
+   Skalierung und Offset beachten. Für Richtung und Netz nur numerische,
+   unskalierte Bänder, Offset 0, Einheit `1` oder fehlend. D8 reserviert
+   alle neun Codes, die Maske reserviert 0 und 1 auch in Teilbildern.
+   Gemeinsame Lücken ergeben NoData. Bei abweichenden Gültigkeitsmasken
+   eine betroffene Position und die Rolle nennen und abbrechen.
+   Eine unbekannte Gewässerzuordnung darf keinen scheinbar sicheren
+   Pfad zum nächsten bekannten Gewässer erzeugen. Ein lückenloses Netz
+   ohne gesetzte Einsen ist zulässig.
+3. **Netz prüfen.** `D8.order()` für alle gültigen Zellen verwenden.
+   Ungültige Codes, Pfeile nach aussen oder in Lücken und Zyklen
+   führen auch hinter einem Treffer und ausserhalb des Fensters zum
+   Fehler. Vorgegebene Richtungen bleiben verbindlich. Eine Steigung
+   im gewählten Höhenband ist kein Fehler im Richtungsgraphen.
+4. **Zielhöhe übertragen.** Ergebnispuffer auf Gewässern mit `z(i)`,
+   sonst mit NaN belegen. Topologische Reihenfolge rückwärts durchlaufen.
+   Gewässer behalten ihre Höhe, auch bei weiterführendem Pfeil.
+   Andere Zellen übernehmen bei vorhandenem Pfeil die Zielhöhe der
+   Folgezelle. Endet der Weg ohne Treffer, bleibt NaN. Danach einmal
+   pro erreichtem Zentrum die Zielhöhe von der eigenen Höhe abziehen.
+   So bleiben Zielhöhen bis zur letzten Subtraktion erhalten. Keine
+   Rekursion, wiederholte Pfadsuche oder Summe einzelner Höhenschritte.
+5. **Interpretation.** Gewässerzellen liefern 0 m. Auch andere Zellen
+   können auf gleicher Höhe liegen. Ein Weg auf dem gefüllten DEM kann
+   vom ursprünglichen Tiefpunkt zu einem höheren Gerinne führen.
+   Negative Differenzen aus dem Original ausgeben und erklären.
+   Kein Absolutbetrag und kein Abschneiden bei 0.
+
+### 3. Mehrfachabfluss über acht Nachbarn
+
+Referenz für den Standard ist
+[WhiteboxTools FD8FlowAccumulation 2.4.0](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/fd8_flow_accum.rs).
+Alle gültigen, **streng tieferen** Nachbarn erhalten einen Anteil.
+Für jede Verbindung von i nach j die tatsächliche Distanz zwischen
+Zellzentren verwenden. Diagonaler Kontakt über eine Ecke zählt wie bei D8.
+
+```text
+dij = dx, dy oder hypot(dx, dy)                 [m]
+gij = (z(i) − z(j)) / dij                       [1]
+qij = (gij / max_k gik)^p
+wij = qij / sum_k qik
+C(i) = 1 + sum_h C(h) × whi                    [Zelläquivalente]
+A(i) = C(i) × dx × dy                           [m²]
+a(i) = A(i) / b,  b standardmässig (dx + dy)/2 [m]
+```
+
+- Durch das grösste positive Gefälle teilen, bevor potenziert wird.
+  Der gemeinsame Faktor kürzt sich heraus. Mindestens ein Gewicht vor
+  Normierung ist 1. Bei p = 1 gilt lineare Verteilung, gleiche Gefälle
+  erhalten gleiche Anteile. Keine Zusatzgewichte nach Kantenlänge,
+  kein Umschalten auf D8 ab einer Fläche, kein Logarithmus im Ergebnis.
+  Für nicht darstellbare Differenzen, positive Gefälle oder auf null
+  unterlaufene positive Gewichte mit Zellposition abbrechen.
+- **Ohne Gefälle** bei `stop` alles lokal behalten. Bei `route` genau
+  den vorhandenen D8-Schritt über eine Ebene verwenden, sofern er zu
+  einem gleich hohen Nachbarn führt. Sein Gewicht ist 1. Die Distanz
+  in Schritten zum nächsten Abstieg oder offenen Rand sinkt dabei.
+  Offene Enden und geschlossene Ebenen ohne Weg behalten die Beiträge.
+  Bei tieferen Nachbarn immer über alle Gefälle verteilen. Keine
+  zusätzliche Ableitung über den Rand oder in NoData. `outlet` öffnet
+  lediglich Nachbarn von Lücken für die Ebenensuche.
+- **Reihenfolge.** Im ersten Durchgang je Ziel die Anzahl eingehender
+  Kanten zählen. In Zeilenfolge alle gültigen Zellen ohne Zufluss
+  einreihen. Pro entnommener Zelle die Anteile in fester Reihenfolge
+  NE, E, SE, S, SW, W, NW, N verteilen. Den Zähler jedes Ziels einmal
+  reduzieren und bei null einreihen. Durchgehend Float64. Pro gültiger
+  Zelle genau ein Eigenanteil, pro Lücke keiner. Ein einzelner gültiger
+  Punkt hat C = 1. Auf leerem Gebiet bleibt alles NoData.
+- **Bilanz.** Alle gültigen Zellen müssen genau einmal verarbeitet
+  werden. Jedes Ende einschliesslich innerer Senken zählt zur Bilanz.
+  Die Summe der Endbeiträge vor Einheitenumrechnung muss der Anzahl
+  gültiger Zellen entsprechen. Im Test kompensiert summieren. Keine
+  Rundung zu ganzen Zellen oder Korrektur am letzten Auslass. Erst
+  das fertige C wie bei D8 in die gewünschte Einheit umrechnen.
+  Horizontale Fläche und spezifische Fläche bleiben mit `streams` bzw.
+  `twi` kompatibel. Eine Schwellenmaske aus verteilter Fläche muss
+  nach einer Aufteilung nicht zusammenhängend sein.
+
+### 4. Einbau in T5 und Speicher
+
+1. **HAND.** In [Drainage](../src/main/java/ch/so/agi/terrain/internal/Drainage.java)
+   den Metadatencheck und das blockweise Lesen von Richtungen für
+   `hand` und die bisherigen Aufrufer gemeinsam nutzen. Vor der ersten
+   grossen Allokation alle Gitter und das Gesamtbudget prüfen.
+   `networkSize` mit 21 Byte allein genügt hier nicht. Den Gittervergleich
+   aus [HydroMetrics](../src/main/java/ch/so/agi/terrain/internal/HydroMetrics.java)
+   mit TWI teilen. Dateimasken blockweise direkt in den Zielhöhenpuffer
+   einlesen. Bei fertiger Maske nur lesen, nie deren Werte überschreiben.
+   Die Rückwärtsauswertung gehört neben `watershed` in
+   [D8](../src/main/java/ch/so/agi/terrain/internal/D8.java).
+2. **MFD.** Nachbarindex, Distanz, Unterbrechung und Umrechnung aus
+   D8 verwenden. Die Umrechnung nach der Bilanz für beide Verfahren
+   auslagern. Zwei Durchgänge über dieselben Kanten, zuerst zählen,
+   danach gewichten. Acht temporäre Plätze je Verarbeitungslauf reichen.
+   Für `route` zunächst `directions(Flats.ROUTE)` verwenden und nur an
+   Zellen ohne tieferen Nachbarn dessen Pfeil berücksichtigen.
+   Keine zweite Ebenensuche, keine sortierte Höhenliste in Java,
+   keine acht vollständigen Gewichtsraster oder allgemeine Graph-API.
+3. **Ausgabe.** `Drainage.Kind` und `Map` um die neuen Ergebnisse
+   ergänzen. Fertige Richtung, Maske, Höhen und Flächen nach ihrer
+   fachlichen Rolle prüfen. Flächen teilen die bestehenden Typen AREA
+   und SPECIFIC. `Result` bleibt nach Schliessen der Quellen nutzbar.
+   Je ein Float64-Band, horizontales CRS und Pixelkonvention erhalten.
+   Nur gefüllte und durchbrochene Höhen behalten den Höhenbezug.
+   Für HAND sind nächste Nachbarn und gemittelte Übersichten zulässig,
+   für Maske und MFD nur nächste Nachbarn. NoData standardmässig NaN.
+   Für HAND 0 und für die Netzmaske 0 und 1 immer als Marker sperren.
+   Sonst Kollisionen mit gültigen Werten und Übersichten wie bisher prüfen.
+4. **CLI.** In [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+   `HYDROLOGY`, `OPTIONS`, Gruppen- und Einzelhilfe sowie `hydrology`
+   ergänzen. Statt `twoRasterInputs` die Anzahl der Raster für die
+   jeweiligen Rasterbefehle einmal bestimmen. Daraus Pflichtpositionen,
+   Ausgabeindex, Optionsbeginn und Zulässigkeit von `--band` ableiten.
+   `difference` und `twi` haben zwei, `hand` drei Eingaben. Positionsregeln
+   für Berichte und `cut-fill` beibehalten. Alle Quellen zuverlässig
+   schliessen, Annahmen nur für das DEM melden. Im Hilfetext den bisherigen
+   D8-Standardzweig explizit `flow-accumulation` zuordnen. Einstellungen
+   für Einheiten und Breite mit MFD teilen. Rechnungen bleiben in Java.
+
+**Budget vor dem Lesen.** Für N Quellzellen gelten
+`Elevation.resultBudget()` und die bestehende Arraygrenze. Mit `long`
+ohne Überlauf prüfen. Konservative Obergrenzen einschliesslich übergebener
+Ergebnisse, ohne zusätzliche vom Aufrufer behaltene Produkte.
+
+| Lauf | Gleichzeitig berücksichtigte Felder pro Zelle | Byte/Zelle |
+|---|---|---:|
+| Netz als `Result` aus Fläche | Fläche 8, Maske 8 | 16 |
+| HAND mit Netzdatei | Höhen 8, D8 8, Zielhöhe bzw. Ergebnis 8, Zuflüsse 1, Reihenfolge 4 | 29 |
+| HAND mit fertigem Netz | Wie oben plus unveränderliche Maske 8 | 37 |
+| MFD `stop` | Höhen 8, Beiträge 8, Zuflüsse 1, Warteschlange 4 | 21 |
+| MFD `route` | Wie oben plus D8-Pfeile 8. Die temporären Felder der Ebenensuche vorher freigeben. | 29 |
+
+Eingaben nacheinander in 256er-Blöcken lesen. Unterbrechungen beim
+Lesen und auch in langen Ketten prüfen. Jeder globale Lauf ist seriell
+und linear in der Zellzahl. `--threads` betrifft die Ausgabekopien.
+Fensterkopien, TIFF-Blöcke und vollständige Dateikacheln separat wie in
+`Map.samples/save` budgetieren. `TerrainWriter` darf nur Kopien kodieren.
+Ein direktes COG, `--cog-temp` und getrennte Dateien dürfen die globale
+Berechnung innerhalb eines Aufrufs nicht wiederholen.
+
+### 5. Unabhängige Sollfälle
+
+**HAND.** Synthetisches 5 × 3 Raster, 1 m Zellweite. Erster Wert im
+Nordwesten. Der D8-Lauf nutzt `--flats stop`.
+
+```text
+Höhe (m)           D8                  Gewässer         HAND (m)
+10  9  8  7  6      2  2  2   2   0    0 0 0 1 1       3 2 1 0 0
+12 11 10  9  8      1  1  1   1 128    0 0 0 0 0       5 4 3 3 2
+10 10 11 12 13      0  0  1 128 128    1 0 0 0 0       0 – 5 6 7
+```
+
+Bei 0/0 ist die Gewässerzelle 0/2 nur 2 m entfernt. Der Pfeilweg
+erreicht zuerst 3/0 in 3 m Entfernung. Damit ergeben sich 10 − 7 = 3 m.
+Der zweite Treffer bei 4/0 zählt nicht. Bei 1/2 endet der Weg trotz
+benachbartem Gewässer ohne Treffer. Zusatzfälle mit vorgegebenen Pfeilen
+`2,2,0` und Netz `0,0,1` auf `8,10,9` m ergeben `−1,1,0` m.
+Konstante Höhenverschiebung ändert HAND nicht. Alle Zellen als Gewässer
+geben nur gültige Nullen, eine leere Maske nur NoData.
+
+**MFD.** Wenn nicht anders angegeben 1-m-Zellen, `stop` und Ausgabe
+in Zelläquivalenten. Nicht genannte Nachbarn sind Lücken.
+
+| Aufbau | Erwartung |
+|---|---|
+| Zeile `9,10,8` m | p = 1 gibt West/Ost 1/3 und 2/3, damit C = 4/3, 1, 5/3. p = 2 gibt C = 1,2 / 1 / 1,8. Standard westlicher Anteil `1 / (1 + 2^1.1)`. |
+| Zentrum 10 m, Nord und Ost je 4 m, Zellen 2 × 3 m | p = 1 verteilt 2/5 nach Nord und 3/5 nach Ost. Dort A = 8,4 und 9,6 m². Standardbreite 2,5 m gibt 3,36 und 3,84 m, Breite 5 m halbiert beide. |
+| Zentrum 10 m, Ost und Nordwest je 8 m | p = 2, Verhältnis 2 zu 1 zugunsten der Achse. |
+| Raute mit Nord 3, West und Ost 2, Süd 1, Zentrum fehlt | Beide Äste erhalten 1,5. Unten kommen genau 4 an. |
+| Innere Zeile `5,4,4,4,3` mit Lücken ringsum | `stop` liefert `1,2,1,1,2`. `route` mit Barriere liefert `1,2,3,4,5`. Bei `outlet` sind die flachen Zellen offen und das Ergebnis entspricht `stop`. |
+| Eine gültige Zelle, isolierte Senke, geschlossene Ebene, nur Lücken | Alle Beiträge bleiben bilanziert. Kein erfundener Auslass, keine Division durch null. |
+| Sehr grosse Gefälle, sehr grosses p, nicht darstellbare Fläche oder Breite | Normieren vor Potenzierung. Bei nicht darstellbarem Ergebnis klarer Fehler ohne Ausgabedatei. |
+
+### 6. Vorversuch auf swissALTI3D
+
+**Stand vor der Implementierung.** T5-CLI aus `e212dd1`, unabhängige
+Python-Rechnung mit GDAL 3.13.3 und NumPy 2.5.3 sowie WhiteboxTools
+2.4.0 mit einem Worker. Der [Vergleich mit Java](implementation-log.md#solothurn-und-unabhängige-referenzen) bestätigt die Prüfziele.
+[Solothurn](../examples/fixtures/README.md), ©swisstopo 2025, EPSG 2056,
+290 × 242 gültige Float32-Höhen, 0,5 m, 70 180 Zellen. Spalte/Zeile ab 0.
+
+**HAND.** Das Netz aus Abschnitt 1 mit 2178 gesetzten Zellen bei
+mindestens 100 m² bleibt in allen Fällen gleich. In Python von jeder
+Zelle aus bis zum ersten Treffer oder Ende gehen. Für den Vergleich
+[ElevationAboveStream](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/elevation_above_stream.rs)
+mit demselben Netz aufrufen. WhiteboxTools leitet seine eigenen
+Richtungen aus dem Höhenmodell mit strengem Gefälle ab. Daher jeweils
+mit `flow-direction --flats stop` auf demselben DEM vergleichen.
+Für `route` und abweichende Höhenquelle dient der direkte Pfadvergleich.
+
+| Höhen / D8-Grundlage / Ebenen | Erreicht | Davon 0 m | Negativ | Minimum / Maximum in m |
+|---|---:|---:|---:|---|
+| Original / Original / stop | 22 225 | 2178 | 0 | 0 / 12,986389 |
+| Gefüllt / gefüllt / stop | 21 420 | 2178 | 0 | 0 / 12,986389 |
+| Gefüllt / gefüllt / route | 65 235 | 5274 | 0 | 0 / 13,072845 |
+| Original / gefüllt / route | 65 235 | 2181 | 1959 | −0,674591 / 13,077026 |
+
+Beide `stop`-Läufe stimmen in allen Masken und Werten mit WhiteboxTools
+überein, ebenso das 5 × 3 Beispiel. Mit `route` auf der gefüllten
+Fläche erreichen 43 815 weitere Zellen das Netz. Bei 145/121 führt
+der Weg zu 153/116, HAND 4,986419677734375 m. Die nächste Netzmitte
+aus T5.2 wäre 152/115. Bei 77/135 führt er zu 83/141. Auf der
+gefüllten Fläche beträgt die Differenz 0 m, auf dem ursprünglichen
+DTM −0,674591064453125 m. Die Gewässermaske bleibt in beiden Fällen gleich.
+
+**MFD.** Vergleich in Zelläquivalenten. In Python nach abnehmender
+Höhe sortieren, bei `route` innerhalb gleicher Höhen nach abnehmender
+Restweglänge aus D8. Gefälle direkt potenzieren und mit `math.fsum`
+normieren. Ein zweiter Versuch nutzt die geplante Warteschlange und
+die Normierung vor dem Potenzieren. Keine Schwelle für einen Wechsel
+zu D8. WhiteboxTools nur mit `stop` vergleichen.
+
+| DEM / p / Ebenen | Endzellen | Grösstes C | Position | C bei 210/241 | Max. Fehler zu WhiteboxTools / Position |
+|---|---:|---:|---|---:|---|
+| Original / 1,1 / stop | 2914 | 1087,923806 | 77/135 | 4,305924 | 3,054 × 10⁻⁵ bei 78/135 |
+| Original / 2 / stop | 2914 | 1039,502273 | 77/135 | 4,491586 | 4,637 × 10⁻⁵ bei 77/135 |
+| Gefüllt / 1,1 / stop | 7549 | 875,325104 | 223/220 | 7,117837 | 3,024 × 10⁻⁵ bei 223/220 |
+| Gefüllt / 2 / stop | 7549 | 863,307797 | 223/220 | 7,685642 | 2,961 × 10⁻⁵ bei 67/241 |
+| Gefüllt / 1,1 / route | 147 | 34 840,624928 | 210/241 | 34 840,624928 | Eigenständige Ebenenregel |
+
+Bei allen vier FD8-Läufen stimmen nach Rundung auf das Ausgabeformat
+Float32 sämtliche 70 180 Werte exakt mit WhiteboxTools überein.
+Die grösste relative Abweichung vor Rundung liegt unter 6 × 10⁻⁸.
+Der Vergleich beider Python-Wege ergab höchstens 2,19 × 10⁻¹¹
+Zelläquivalente Differenz bei 215/232 im letzten Lauf und in allen
+Fällen relativ weniger als 2 × 10⁻¹⁵. Gewichtssummen wichen höchstens
+2,23 × 10⁻¹⁶ von 1 ab. Die kompensierte Endsumme betrug 70 180
+bis auf höchstens 1,46 × 10⁻¹¹. Auch Aufteilung, Rechteck und Raute
+aus Abschnitt 5 mit WhiteboxTools für p = 1 und 2 geprüft.
+
+Externe Kontrolle je Kombination mit neuen Ausgabepfaden wiederholen.
+Für WhiteboxTools die gefüllte Oberfläche und Maske aus Abschnitt 1
+verlustfrei als unkomprimierte Float32-Kopien mit NoData −9999
+bereitstellen. Dies ist hier möglich, weil der Füllstand aus den
+vorhandenen Float32-Höhen stammt. Gleichheit der Eingaben prüfen.
+
+```sh
+gdal_translate -ot Float32 -a_nodata -9999 -co COMPRESS=NONE -co TILED=NO filled.tif f32.tif
+gdal_translate -ot Float32 -a_nodata -9999 -co COMPRESS=NONE -co TILED=NO network.tif s32.tif
+whitebox_tools -r=ElevationAboveStream --dem="$PWD/f32.tif" --streams="$PWD/s32.tif" -o="$PWD/wb-hand.tif"
+whitebox_tools -r=FD8FlowAccumulation --dem="$PWD/f32.tif" --out_type=cells --exponent=1.1 -o="$PWD/wb-mfd.tif"
+```
+
+### 7. Reihenfolge und Abnahme
+
+1. **HAND zuerst.** Sollfälle aus Abschnitt 5 in
+   [HydrologyTest](../src/test/java/ch/so/agi/terrain/hydrology/HydrologyTest.java)
+   anlegen. Netz als `Result` gegen `streams(area, window, minimum)`
+   vergleichen. Danach HAND von Datei und aus Ergebnissen, Java-API,
+   CLI und Einzelhilfe. Falsche Ergebnisarten, fehlende Eingaben,
+   verschobene Gitter, PixelIsPoint, unterschiedliche CRS, Marker,
+   Lücken, Masken, falsche Codes und Zyklus ausserhalb des Ausschnitts
+   prüfen. Unveränderte Eingaben nach mehrmaliger Nutzung belegen.
+2. **MFD.** Zuerst striktes Gefälle, dann explizite Ebenenführung
+   und die drei Einheiten. Alle Gewichte an kleinen Gittern aus den
+   empfangenen Anteilen prüfen. Bei höchstens einem tieferen Nachbarn
+   je Zelle und gleicher Ebenenregel D8-Gleichheit verlangen.
+   Verzweigungen, Wiedervereinigung, rechteckige
+   Zellen, exakte Gleichstände, offene Ränder, diagonale Lücken und
+   Abbruch während einer langen Kette prüfen. Für jede Option Kurzform,
+   explizite Vorgabe, wirksame Änderung und Fehlerfälle. Insbesondere
+   p ≤ 0, NaN, Unendlich, Breite ohne `m`, widersprüchliche Ebenen-
+   und Lückenregeln sowie verfahrensfremde Optionen.
+3. **Referenzen.** [verify.py](../src/test/reference/verify.py) bei
+   `hydrology` erweitern. Die vorhandenen unabhängigen D8-Ziele und
+   Füllstände für die Pfad- und Sortierrechnung verwenden. Masken,
+   Klassen, HAND auf diesen Testhöhen und ganze Zellzahlen exakt.
+   Für acht normierte Anteile höchstens `1e-14` absolute Summenabweichung.
+   Für MFD-Werte und Endsumme `1e-12 × max(1, |Soll|)` wegen Potenzierung
+   und Additionsfolge auf diesen Gittern. Endsumme vor der Umrechnung
+   gegen die Zahl gültiger Zellen und Endfläche gegen deren Gesamtfläche
+   prüfen. WhiteboxTools
+   gesondert auf Float32 vergleichen. Abweichungen mit Anzahl, Maximum,
+   Position und Ursache dokumentieren. Kein GIS im Standardtest.
+4. **Integration.** Drei unterschiedlich skalierte Höhenbänder und
+   getrennte Auswahl aller drei HAND-Quellen mit verschiedenen Indizes.
+   Lokale Dateien und HTTP einschliesslich wechselndem ETag.
+   Gesamtraster, ungerades `--window` und äquivalente `--bounds`,
+   16er-, 64er- und 256er-Blöcke, 1 und 4 Worker, direktes und temporäres
+   COG, `--tile-files` mit Fortsetzung und vorhandenes Ziel prüfen.
+   Wege müssen mehrere Kachelgrenzen überschreiten. Beim erneuten Öffnen
+   Werte, Einheiten, Grid, gültige Nullen, Übersichten und NoData prüfen.
+   Regressionen besonders für `flow-direction`, `flow-accumulation`,
+   `watershed`, `streams`, `twi`, `difference` und `cut-fill` ausschliessen.
+5. **Last.** Solothurn und 1024²-Zellen mit langer D8-Kette, breitem
+   Hang und Plateau. HAND mit Datei und fertigem Netz, MFD mit `stop`
+   und `route` sowie D8 als Vergleich bei gleicher Oberfläche messen.
+   Erst Werte und Bilanz prüfen. Bei identischer Kompression und
+   Blockgrösse Lese-, Rechen- und Schreibzeiten, Durchsatz, gelesene
+   Werte je Quelle, Heap, Spitzen-RSS und Cachezustand berichten.
+   Ein Warmlauf und drei Messungen mit Median und Spannweite.
+   Bei `-Xmx128m` sind 65 011 712 Byte verfügbar. 2000²-Zellen
+   überschreiten bereits mit 21 Byte je Zelle das Budget.
+   Auch mit `--window 1,1,1,1` vor den Banddaten ablehnen.
+6. **Dokumentation und Distribution.** README, Javadoc, CLI-Hilfe,
+   Einstieg, Hydrologie und Speicher in [master.adoc](master.adoc),
+   Ausgaberegeln und Rezeptindex nachführen. `docs/hydrology/hand.adoc`
+   und `mfd-accumulation.adoc` mit der D8-, Netz- und TWI-Referenz
+   verlinken. Ausführbares Java unter `examples/hydrology/` und
+   dieselben CLI-Aufrufe in `docs/recipes/hydrology/`. Bestehende T5-Beispiele
+   verlinken.
+
+| Bebildertes Rezept | Sichtbare Prüfung |
+|---|---|
+| Welches Gewässer zählt? | 5 × 3 Beispiel mit Höhen, D8-Pfeilen, zwei möglichen Zielen und HAND. 3 m bei 0/0, fehlender Wert bei 1/2. |
+| Welche Höhen verwenden? | Solothurn mit demselben Netz. HAND auf gefülltem und ursprünglichem DEM, gleiche Meterskala mit negativen Werten, markierter Weg von 77/135 nach 83/141. |
+| Wie teilt sich der Abfluss? | Verzweigung und Raute, gemessene Beiträge für p = 1 und 2, Eigenanteile und Endsumme sichtbar. |
+| Wohin fliesst eine Ebene ab? | Gefülltes Solothurn bei p = 1,1 mit `stop` und `route`. Auf gemeinsamer Skala die Endzellen markieren und die Beiträge bei 210/241 vergleichen. Logarithmische Farbskala nur für die Darstellung kennzeichnen. |
+
+Pro Verfahren zwei Rezepte mit gegenseitigen Links, Alt-Text,
+Einheiten und Herkunft. Gültige Null und NoData visuell trennen.
+Alle Bilder mit `./gradlew docImages` aus den Läufen erzeugen,
+zwei Durchgänge per SHA-256 vergleichen. Lokales Thoth Biblios
+einschliesslich Navigation und Bildern prüfen. Die
+[gemeinsame Abnahme](#gemeinsame-abnahme) mit Gradle, Javadoc,
+installierter CLI und entpackter ZIP auf Java 21 ist im
+[Etappenprotokoll](implementation-log.md#t62--erweiterte-hydrologie) dokumentiert.
 
 ## T7 – Schatten und Solarenergie
 

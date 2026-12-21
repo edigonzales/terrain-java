@@ -24,7 +24,8 @@ class HydrologyCliTest {
         if (args.length > 3) {
             args[2] = dir.resolve(args[2]).toString();
             args[3] = dir.resolve(args[3]).toString();
-            if (args[1].equals("twi") && args.length > 4) args[4] = dir.resolve(args[4]).toString();
+            int end = args[1].equals("hand") ? 6 : args[1].equals("twi") ? 5 : 4;
+            for (int i = 4; i < Math.min(end, args.length); i++) args[i] = dir.resolve(args[i]).toString();
         }
         var log = new ByteArrayOutputStream();
         var stream = new PrintStream(log);
@@ -271,5 +272,86 @@ class HydrologyCliTest {
         assertFalse(run(0,"twi --help").contains("--band "));
         assertTrue(run(0,"streams --help").contains("--min-area"));
         assertTrue(run(0,"watershed --help").contains("--snap-distance"));
+    }
+
+    @Test
+    void independentHandBandsAndCompleteGraphValidation() throws IOException {
+        var grid = RasterGrid.of(5,1,0,10,1,-1,GeoKeys.of(new short[]{1,1,1,3, 1024,0,1,1,
+                1025,0,1,2, 3072,0,1,2056}, new double[0], ""));
+        var bands = List.of(units("m",1,0), units("m",.5,10), units("m",2,-10));
+        var metadata = RasterMetadata.numeric(grid, SampleType.Float64, OptionalDouble.of(-99), bands);
+        RasterWriter.write(dir.resolve("dem"), metadata, RasterWriter.Options.DEFAULT, (x,y,w,h) -> {
+            var samples = new RasterSamples(SampleType.Float64, 3*w*h);
+            for (int i=0; i<5; i++) Arrays.fill(samples.doubles(),3*i,3*i+3,5-i);
+            return samples;
+        });
+        stack("d8",5,new double[]{2,2,2,2,0},BandMetadata.EMPTY,-1,-99);
+        run(0,"flow-accumulation d8 area --unit m2 --band 1");
+        run(0,"streams area net --min-area 5");
+        String hand = "hand dem d8 net ";
+        for (int i=0; i<3; i++) {
+            run(0,hand+"result"+i+" --direction-band 1 --stream-band 0 --dem-band "+i);
+            double scale = bands.get(i).scale().orElseThrow();
+            assertArrayEquals(new double[]{4*scale,3*scale,2*scale,scale,0},read("result"+i));
+        }
+        stack("mask",5,new double[]{0,0,0,0,1},BandMetadata.EMPTY,-1,-99);
+        run(0,"flow-direction dem arrows");
+        run(0,"hand dem arrows mask window --stream-band 1 --window 1,0,3,1");
+        run(0,"hand dem arrows net bounds --bounds 1,9,4,10");
+        assertArrayEquals(new double[]{3,2,1},read("window"));
+        assertArrayEquals(read("window"),read("bounds"));
+        run(1,"hand dem arrows net bounds");
+        stack("cycle",5,new double[]{0,0,0,2,32},BandMetadata.EMPTY,-1,-99);
+        assertTrue(run(1,"hand dem cycle net bad --direction-band 1 --window 0,0,1,1").contains("cycle"));
+        stack("hole",5,new double[5],BandMetadata.EMPTY,3,-99);
+        stack("scaled",5,new double[5],units("1",2,0),-1,-99);
+        stack("marker",5,new double[5],BandMetadata.EMPTY,-1,1);
+        for (String invalid : List.of("hole","scaled","marker")) {
+            run(1,"hand dem arrows "+invalid+" bad --stream-band 1");
+            run(1,"hand dem "+invalid+" net bad --direction-band 1");
+        }
+        for (String extra : List.of("--band 0","--min-area 1","--flats stop","--nodata-edge barrier",
+                "--compute-edges","--dem-band 3","--direction-band -1","--stream-band 2","--nodata 0",
+                "--dem_band 0","--dem-band 0 --dem-band 1")) run(1,"hand dem arrows net bad "+extra);
+        run(1,"hand dem arrows net");
+        assertFalse(run(0,"hand --help").contains("--band "));
+        assertTrue(run(0,"hand --help").contains("--stream-band"));
+        assertFalse(Files.exists(dir.resolve("bad")));
+    }
+
+    @Test
+    void distributedFlowOptionsAndResumption() throws IOException {
+        stack("split",3,new double[]{9,10,8},units("m",.5,5),-1,-99);
+        String cmd = "mfd-accumulation split ";
+        run(0,cmd+"cells --band 1");
+        run(0,cmd+"same --band 1 --unit cells --exponent 1.1 --flats stop");
+        assertArrayEquals(read("cells"),read("same"));
+        run(0,cmd+"area --band 1 --unit m2 --exponent 2");
+        assertArrayEquals(new double[]{1.2,1,1.8},read("area"),1e-14);
+        run(0,cmd+"wide --band 1 --unit m --flow-width 2 --exponent 2");
+        assertArrayEquals(new double[]{.6,.5,.9},read("wide"),1e-14);
+        run(0,cmd+"open --band 1 --flats route --nodata-edge outlet");
+        assertArrayEquals(read("cells"),read("open"));
+        for (String extra : List.of("--exponent 0","--exponent -1","--exponent NaN","--exponent Infinity",
+                "--exponent 1 --exponent 2","--flats auto","--nodata-edge outlet","--flats stop --nodata-edge barrier",
+                "--unit m2 --flow-width 1","--flow-width 1","--unit m --flow-width 0","--direction-band 0",
+                "--compute-edges","--cog --overview average","--nodata 1")) run(1,cmd+"bad "+extra);
+        assertTrue(run(0,"mfd-accumulation --help").contains("--exponent"));
+        assertFalse(Files.exists(dir.resolve("bad")));
+        stack("row",5,new double[]{5,4,3,2,1},BandMetadata.EMPTY,-1,-99);
+        run(0,"flow-direction row d8 --band 1");
+        run(0,"flow-accumulation d8 total --unit m2");
+        run(0,"streams total network --min-area 5");
+        for (boolean hand : List.of(true,false)) {
+            String folder = hand ? "heights" : "counts";
+            String parts = (hand ? "hand row d8 network " : "mfd-accumulation row ") + folder
+                    + (hand ? " --dem-band 1" : " --band 1") + " --tile-files 2,1";
+            run(0,parts);
+            assertEquals(hand ? 4 : 1,read(folder+"/00000000_tile_00000_00000.tif")[0]);
+            String last = folder+"/00000002_tile_00002_00000.tif";
+            Files.delete(dir.resolve(last));
+            run(0,parts+" --start-tile 2");
+            assertEquals(hand ? 0 : 5,read(last)[0]);
+        }
     }
 }

@@ -470,7 +470,7 @@ def hydrology(root):
         if command in ("fill-depressions", "breach-depressions"):
             print(name, "changed", np.count_nonzero(expected != z), "volume", abs(expected-z).sum()*.25)
         target = root / ("hydro-" + name + ".tif")
-        inputs = path if command == "twi" else (path,)
+        inputs = path if isinstance(path, tuple) else (path,)
         run([terrain, "hydrology", command, *inputs, target, *flags], check=True)
         with gdal.Open(str(target)) as result:
             assert result.GetGeoTransform() == transform and result.GetSpatialRef().IsSame(crs)
@@ -481,21 +481,21 @@ def hydrology(root):
             assert band.GetDescription() == description and band.GetUnitType() == unit
             assert band.GetScale() is None and band.GetOffset() is None
             actual = band.ReadAsArray().ravel()
-            if command == "twi":
+            if command in ("twi", "mfd-accumulation"):
                 diff = abs(actual-expected)
                 peak = np.nanargmax(diff)
                 print(name, "different", np.count_nonzero(diff > 0), "max", diff[peak], "at", peak%cols, peak//cols)
                 np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))
                 different = np.flatnonzero(diff > 1e-12*np.maximum(1, abs(expected)))
             else:
-                different = np.flatnonzero(actual != expected)
+                different = np.flatnonzero((actual != expected) & ~(np.isnan(actual) & np.isnan(expected)))
             if different.size:
                 i = different[0]
                 diff = abs(actual-expected)
                 peak = np.nanargmax(diff)
                 raise AssertionError((name, different.size, "first", i%cols, i//cols,
                                       "maximum", diff[peak], peak%cols, peak//cols))
-            print("hydrology", name, actual.size, "within tolerance" if command == "twi" else "identical", flush=True)
+            print("hydrology", name, actual.size, "within tolerance" if command in ("twi", "mfd-accumulation") else "identical", flush=True)
         return target
 
     def flow(heights, route=True):
@@ -580,6 +580,57 @@ def hydrology(root):
         np.testing.assert_allclose(twi, from_slope, rtol=1e-12, atol=1e-12)
         check("twi", "twi", (sca, slope), twi.ravel(), "topographic_wetness_index", "1")
 
+    def drainage():
+        from math import fsum
+        streams = root / "hydro-streams100.tif"
+        mask = flow(level)[1] >= 400
+        for name, path, heights, route in [("raw-stop", source, z, False),
+                                           ("filled-stop", filled, level, False),
+                                           ("filled-route", filled, level, True)]:
+            codes, _, _, targets = flow(heights, route)
+            arrows = root / ("hydro-" + name + ".tif")
+            # Follow each full path independently, remembering only the first stream.
+            first = np.full(z.size, -1)
+            steps = np.zeros(z.size, dtype=int)
+            for i in range(z.size):
+                j = i
+                while j >= 0:
+                    if first[i] < 0 and mask[j]:
+                        first[i] = j
+                    j = targets[j]
+                    steps[i] += 1
+            for dem, values in ([(filled, level), (source, z)] if route else [(path, heights)]):
+                expected = np.where(first >= 0, values-values[first], np.nan)
+                key = "hand-" + name + "-" + dem.stem
+                print(key, "reached", np.isfinite(expected).sum(), "negative", (expected < 0).sum())
+                check(key, "hand", (dem, arrows, streams), expected, "height_above_drainage", "m")
+
+            # Sort by elevation and remaining path length. Use unscaled powers and accurate sums.
+            order = sorted(range(z.size), key=lambda i: (heights[i], steps[i]), reverse=True)
+            ends = codes == 0
+            for exponent in ([1.1] if route else [1.1, 2]):
+                cells = np.ones(z.size)
+                for i in order:
+                    lower = [(j, ((heights[i]-heights[j])/d)**exponent)
+                             for j, _, d in neighbours[i] if heights[i] > heights[j]]
+                    if lower:
+                        total = fsum(weight for _, weight in lower)
+                        assert abs(fsum(weight/total for _, weight in lower)-1) <= 1e-14
+                        for j, weight in lower:
+                            cells[j] += cells[i]*(weight/total)
+                    elif targets[i] >= 0:
+                        cells[targets[i]] += cells[i]
+                flags = ["--exponent", str(exponent), "--flats", "route" if route else "stop"]
+                for unit, factor, description, symbol in [("cells", 1, "equivalent_cells", "1"),
+                                                           ("m2", .25, "contributing_area", "m2")]:
+                    key = f"mfd-{name}-{exponent}-{unit}"
+                    result = check(key, "mfd-accumulation", path, cells*factor, description, symbol,
+                                   "--unit", unit, *flags)
+                    with gdal.Open(str(result)) as ds:
+                        balance = fsum(ds.ReadAsArray().ravel()[ends])
+                    print(key, "ends", ends.sum(), "balance", balance)
+                    assert abs(balance-z.size*factor) <= 1e-12*z.size*factor
+
     def network(name, path, heights, route=True):
         codes, counts, closed, targets = flow(heights, route)
         end = np.argmax(counts)
@@ -607,6 +658,8 @@ def hydrology(root):
     filled = check("filled", "fill-depressions", source, level, "filled_elevation", "m")
     network("filled-route", filled, level)
     network("filled-stop", filled, level, False)
+    network("raw-stop", source, z, False)
+    drainage()
     limited = z.copy()
     for group in groups(level > z, level):
         if max(level[group]-z[group]) <= .25:

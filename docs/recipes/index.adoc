@@ -33,6 +33,10 @@ In <<recipes-catchments,Catchments and wetness>>, <<recipe-chains,separate two c
 <<recipe-streams,choose where a stream starts>>, <<recipe-snap,move a survey point to a stream>>
 and <<recipe-wetness,interpret a wetness contrast>>.
 
+In <<recipes-drainage,Height above drainage and multiple flow>>,
+<<recipe-connected,trace a path to the first stream>>, <<recipe-reference,compare two height references>>,
+<<recipe-split,split a contribution>> and <<recipe-distributed,route flow over flats>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

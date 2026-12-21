@@ -178,14 +178,25 @@ class RangeInputTest {
     void drainageReadsTheFullStableGridBeforeWriting() throws IOException {
         var log = new ByteArrayOutputStream();
         var stream = new PrintStream(log);
-        for (String mode : List.of("local", "ok", "changed")) {
-            String source = mode.equals("local") ? dir.resolve("source.tif").toString() : url + "/" + mode;
-            String[] args = {"hydrology", "flow-direction", source, dir.resolve(mode+".tif").toString(),
-                    "--window", "1,1,1,1"};
-            assertEquals(mode.equals("changed") ? 1 : 0, TerrainCli.run(args, stream, stream), log.toString());
+        String input = dir.resolve("source.tif").toString();
+        String d8 = dir.resolve("d8.tif").toString();
+        String area = dir.resolve("area.tif").toString();
+        String net = dir.resolve("streams.tif").toString();
+        assertEquals(0,TerrainCli.run(new String[]{"hydrology","flow-direction",input,d8},stream,stream));
+        assertEquals(0,TerrainCli.run(new String[]{"hydrology","flow-accumulation",d8,area,"--unit","m2"},stream,stream));
+        assertEquals(0,TerrainCli.run(new String[]{"hydrology","streams",area,net,"--min-area","10"},stream,stream));
+        for (String command : List.of("flow-direction","hand","mfd-accumulation")) {
+            for (String mode : List.of("local", "ok", "changed")) {
+                String source = mode.equals("local") ? input : url + "/" + mode;
+                var target = dir.resolve(command+mode+".tif");
+                var args = command.equals("hand")
+                        ? new String[]{"hydrology",command,source,d8,net,target.toString(),"--window","1,1,17,19"}
+                        : new String[]{"hydrology",command,source,target.toString(),"--window","1,1,17,19"};
+                assertEquals(mode.equals("changed") ? 1 : 0, TerrainCli.run(args, stream, stream), log.toString());
+                if (mode.equals("changed")) assertFalse(Files.exists(target));
+            }
+            assertEquals(-1, Files.mismatch(dir.resolve(command+"local.tif"), dir.resolve(command+"ok.tif")));
         }
-        assertEquals(-1, Files.mismatch(dir.resolve("local.tif"), dir.resolve("ok.tif")));
-        assertFalse(Files.exists(dir.resolve("changed.tif")));
     }
 
     @Test

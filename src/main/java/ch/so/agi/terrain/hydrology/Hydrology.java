@@ -22,10 +22,12 @@ import java.util.OptionalDouble;
  * Masks and NoData precede band scale and offset. No implicit depression treatment.
  * Every valid outer cell can drain. Diagonal neighbours count even across a corner.
  * Invalid inputs, overflow and requests exceeding the memory budget raise
- * IllegalArgumentException. Except for streams and TWI, operations need the whole source in memory.
+ * IllegalArgumentException. Only windowed streams and TWI can run without the entire source in memory.
  * The budget is half the maximum heap less 2 MiB. Allow 24 bytes per cell for
  * depth, fill or routed directions, 16 for stopped directions, 37 for breach
- * and 21 for accumulation or watershed (plus 80 bytes per outlet). Each additional retained result uses 8 bytes per cell.
+ * and 21 for D8 accumulation or watershed (plus 80 bytes per outlet). MFD needs 21 bytes per cell
+ * with STOP or 29 with ROUTE. HAND needs 29 bytes per cell with a stream file or 37 with a stream result.
+ * A full stream mask needs 16 bytes per cell including the area. Each extra retained result uses 8 bytes per cell.
  */
 public final class Hydrology {
     private final Drainage drainage;
@@ -48,9 +50,12 @@ public final class Hydrology {
 
     /** Contribution per valid cell, including the target itself. */
     public enum Unit {
-        /** One cell. */ CELLS,
+        /** Cell count for D8, fractional cell equivalents for MFD. */ CELLS,
         /** Horizontal cell area in square metres. */ M2,
-        /** Specific contributing area in metres, using the mean cell spacing as flow width. */ M
+        /** Specific contributing area in metres, using the mean cell spacing as flow width. */ M;
+
+        /** Default contribution unit for D8 and multiple flow. */
+        public static final Unit DEFAULT = CELLS;
     }
 
     /** Inclusive limits on a complete proposed cut. Empty means unlimited.
@@ -212,7 +217,7 @@ public final class Hydrology {
      * @throws IOException on input errors or interruption
      */
     public static Result flowAccumulation(RasterSource directions, int band) throws IOException {
-        return flowAccumulation(directions, band, Unit.CELLS);
+        return flowAccumulation(directions, band, Unit.DEFAULT);
     }
 
     /** Validates the full network and accumulates contributions downstream.
@@ -235,7 +240,7 @@ public final class Hydrology {
      * @throws IOException on interruption
      */
     public static Result flowAccumulation(Result directions) throws IOException {
-        return flowAccumulation(directions, Unit.CELLS);
+        return flowAccumulation(directions, Unit.DEFAULT);
     }
 
     /** Accumulates contributions on the original full grid.
@@ -246,6 +251,125 @@ public final class Hydrology {
      */
     public static Result flowAccumulation(Result directions, Unit unit) throws IOException {
         return new Result(directions.map.accumulate(unit, OptionalDouble.empty()));
+    }
+
+    /** Multiple flow to all lower neighbours in proportion to slope raised to the exponent.
+     * @param exponent positive finite power, larger values favour steeper paths
+     * @param flats STOP retains contributions without descent. ROUTE follows a single D8 flat step there if possible.
+     */
+    public record MfdOptions(double exponent, Flats flats) {
+        /** Strict downslope FD8 with exponent 1.1. */
+        public static final MfdOptions DEFAULT = new MfdOptions(1.1, Flats.STOP);
+
+        /** Checks the exponent and flat rule. */
+        public MfdOptions {
+            if (!(exponent > 0 && Double.isFinite(exponent))) {
+                throw new IllegalArgumentException("--exponent must be positive and finite");
+            }
+            Objects.requireNonNull(flats);
+        }
+    }
+
+    /** Accumulates multiple flow directly from heights with {@link MfdOptions#DEFAULT}.
+     * @return fractional cell equivalents including each target
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result mfdAccumulation() throws IOException {
+        return mfdAccumulation(Unit.DEFAULT);
+    }
+
+    /** Accumulates multiple flow with {@link MfdOptions#DEFAULT}.
+     * @param unit cell equivalents, horizontal area or specific area
+     * @return contributions including each target
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result mfdAccumulation(Unit unit) throws IOException {
+        return mfdAccumulation(unit, MfdOptions.DEFAULT);
+    }
+
+    /** Splits each contribution between all lower neighbours using normalised powers of gradient.
+     * A cell without a receiver retains its entire contribution. The gap rule only affects routed flats.
+     * @param unit cell equivalents, horizontal area or specific area using mean cell spacing
+     * @param options slope exponent and flat rule
+     * @return contributions including each target
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result mfdAccumulation(Unit unit, MfdOptions options) throws IOException {
+        return new Result(drainage.mfd(Objects.requireNonNull(unit), OptionalDouble.empty(), options));
+    }
+
+    /** Divides multiple-flow contributing area by a fixed width.
+     * @param flowWidthMetres positive finite width in metres
+     * @param options slope exponent and flat rule
+     * @return specific contributing area in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result mfdSpecificContributingArea(double flowWidthMetres, MfdOptions options) throws IOException {
+        return new Result(drainage.mfd(Unit.M, width(flowWidthMetres), options));
+    }
+
+    /** Builds a full stream mask for use with {@link #hand(Result, Result)}.
+     * @param area horizontal contributing area in square metres
+     * @param minAreaM2 inclusive positive finite threshold in square metres
+     * @return stream 1, background 0, NaN for gaps
+     * @throws IOException on interruption
+     */
+    public static Result streams(Result area, double minAreaM2) throws IOException {
+        return new Result(area.map.streams(minAreaM2));
+    }
+
+    /** Height above the first stream reached along each D8 path, using band 0 in both sources.
+     * @param directions complete D8 grid
+     * @param streams binary stream mask on the same grid and valid cells
+     * @return signed metres, zero on streams and NaN without a reachable stream
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result hand(RasterSource directions, RasterSource streams) throws IOException {
+        return hand(directions, 0, streams, 0);
+    }
+
+    /** Subtracts the elevation of the first connected stream cell from each source elevation.
+     * Both heights come from this DEM. A path derived from a different surface can give negative values.
+     * @param directions complete D8 grid
+     * @param directionBand zero-based direction index
+     * @param streams binary stream mask on the same grid and valid cells
+     * @param streamBand zero-based mask index
+     * @return signed metres, zero on streams and NaN without a reachable stream
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result hand(RasterSource directions, int directionBand, RasterSource streams, int streamBand) throws IOException {
+        return new Result(drainage.hand(directions, directionBand, streams, streamBand));
+    }
+
+    /** Height above the first connected stream from band 0.
+     * @param directions result of flowDirection
+     * @param streams binary stream mask on the same grid and valid cells
+     * @return signed metres, zero on streams and NaN without a reachable stream
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result hand(Result directions, RasterSource streams) throws IOException {
+        return hand(directions, streams, 0);
+    }
+
+    /** Height above the first connected stream from a selected band.
+     * @param directions result of flowDirection
+     * @param streams binary stream mask on the same grid and valid cells
+     * @param streamBand zero-based mask index
+     * @return signed metres, zero on streams and NaN without a reachable stream
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result hand(Result directions, RasterSource streams, int streamBand) throws IOException {
+        return new Result(drainage.hand(directions.map, streams, streamBand));
+    }
+
+    /** Height above the first stream reached along each D8 path.
+     * @param directions result of flowDirection
+     * @param streams full mask from {@link #streams(Result, double)} on the same grid and valid cells
+     * @return signed metres, zero on streams and NaN without a reachable stream
+     * @throws IOException on I/O errors or interruption
+     */
+    public Result hand(Result directions, Result streams) throws IOException {
+        return new Result(drainage.hand(directions.map, streams.map));
     }
 
     /** Search for the nearest stream centre within a circle around each requested point.
@@ -580,7 +704,7 @@ public final class Hydrology {
 
     /** Immutable, source-independent full grid. Windows only select output cells.
      * Cropped direction files may lose inflows or point outside their bounds.
-     * Use the complete direction grid for accumulation.
+     * Use the complete direction grid for accumulation, watersheds and HAND.
      */
     public static final class Result {
         private final Drainage.Map map;
@@ -631,7 +755,7 @@ public final class Hydrology {
             write(TerrainOutput.file(path), window);
         }
 
-        /** Writes to a file or tile directory. Directions, accumulation and watersheds require nearest overviews.
+        /** Writes to a file or tile directory. Directions, accumulation, streams and watersheds require nearest overviews.
          * @param output destination and writer settings
          * @param window target cells
          * @throws IOException on output errors or interruption
