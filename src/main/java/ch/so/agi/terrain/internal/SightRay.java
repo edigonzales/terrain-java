@@ -2,6 +2,7 @@ package ch.so.agi.terrain.internal;
 
 import static ch.so.agi.terrain.internal.Operation.finite;
 
+import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.terrain.visibility.Visibility.HorizonPoint;
 import ch.so.agi.terrain.visibility.Visibility.State;
 import java.io.IOException;
@@ -29,7 +30,27 @@ final class SightRay {
         return walk(endX, endY, distance, rise, targetHeight, null);
     }
 
-    HorizonPoint horizon(double angle, double endX, double endY, double radius) throws IOException {
+    // Pixel offsets depend on the grid and direction, not the ray origin.
+    record Bearing(double angle, double col, double row) {
+        static Bearing at(RasterGrid grid, double radius, double angle) {
+            double radians = Math.toRadians(angle);
+            double e = angle == 0 || angle == 180 ? 0 : radius * Math.sin(radians);
+            double n = angle == 90 || angle == 270 ? 0 : radius * Math.cos(radians);
+            if (angle % 90 == 45) {
+                e = Math.copySign(radius / Math.sqrt(2), e);
+                n = Math.copySign(radius / Math.sqrt(2), n);
+            }
+            return new Bearing(angle, finite(e / grid.reference().stepX()), finite(n / grid.reference().stepY()));
+        }
+    }
+
+    HorizonPoint horizon(Bearing bearing, RasterGrid grid, double radius) throws IOException {
+        double angle = bearing.angle;
+        double endX = finite(x + bearing.col), endY = finite(y + bearing.row);
+        if (endX < 0 || endY < 0 || endX > grid.width()-1 || endY > grid.height()-1) {
+            return new HorizonPoint(angle, Double.NaN, Double.NaN);
+        }
+        if (endX == x && endY == y) throw new IllegalArgumentException("Unrepresentable --radius");
         var maximum = new Maximum();
         if (Double.isNaN(ground) || walk(endX, endY, radius, 0, 0, maximum) == State.UNKNOWN) {
             return new HorizonPoint(angle, Double.NaN, Double.NaN);

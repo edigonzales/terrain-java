@@ -63,6 +63,7 @@ def compare(name, heights, convention, gap=False):
 
 parser = ArgumentParser(description=__doc__)
 parser.add_argument("--relief", action="store_true", help="also check relief against RVT-Py 2.2.1 or 2.2.3")
+parser.add_argument("--solar", action="store_true", help="also check solar geometry and radiation with SciPy and pvlib")
 args = parser.parse_args()
 print(gdal.VersionInfo("--version"))
 ramp = np.tile(np.arange(9, dtype=float) + 100, (9, 1))
@@ -784,3 +785,7 @@ with TemporaryDirectory() as directory:
     visibility(Path(directory))
     hydrology(Path(directory))
     landforms(Path(directory))
+
+if args.solar:
+    import solar
+    solar.main()

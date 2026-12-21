@@ -169,7 +169,7 @@ public final class Horizon {
     }
 
     // Integrate projected sky luminance (1 + k sin elevation) above the terrain and tangent plane.
-    private static double irradiance(double horizontal, double up, double horizon, double k) {
+    static double irradiance(double horizontal, double up, double horizon, double k) {
         double t = Math.max(Math.max(0, horizon), Math.atan2(-horizontal, up));
         double c = Math.cos(t), s = Math.sin(t);
         return horizontal * (Math.PI / 4 - t / 2 - s * c / 2) + up * c * c / 2

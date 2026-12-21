@@ -1,0 +1,34 @@
+[[shadow-mask]]
+= shadow-mask
+
+[source,text]
+----
+terrain solar shadow-mask <dem> <output> --radius <m> --sun-azimuth <degrees> --sun-elevation <degrees> [options]
+----
+
+[source,java]
+----
+var terrain = Solar.on(dem, 20);
+var mask = terrain.shadowMask(window, 180, 30);
+terrain.writeShadowMask(window, 180, 30, path);
+----
+
+Both snapshot commands require these angles.
+
+[cols="2,4,2",options="header"]
+|===
+|Option |Meaning |Degrees
+|`--sun-azimuth` |Clockwise from grid north |0 inclusive to 360 exclusive
+|`--sun-elevation` |Centre above the horizontal |0 to 90 inclusive
+|===
+
+Band `shadow_mask` (unit `1`) is 0 for sunlight and 1 for shadow.
+The sun must be strictly above both zero and the <<horizon,terrain horizon>>
+at zero eye height. A tangent counts as shadow. At 0° the mask is 1,
+at 90° it is 0, both without a ray. Even at the zenith supply a valid
+azimuth, e.g. 0°. For a <<solar-position,computed position>> use the grid
+azimuth directly and handle negative elevations as night.
+
+A <<hillshade,hillshade>> describes local orientation. A distant object
+can block the sun even on a level patch. See the <<recipe-tangent,ridge>>
+and <<recipe-surface-shadow,ground and surface>> examples.

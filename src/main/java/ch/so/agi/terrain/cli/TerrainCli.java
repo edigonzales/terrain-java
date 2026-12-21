@@ -14,6 +14,7 @@ import ch.so.agi.terrain.morphometry.Morphometry;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief;
 import ch.so.agi.terrain.relief.Relief.*;
+import ch.so.agi.terrain.solar.Solar;
 import ch.so.agi.terrain.visibility.Visibility;
 import ch.so.agi.terrain.visibility.Visibility.Observer;
 import java.io.IOException;
@@ -23,6 +24,11 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -39,10 +45,21 @@ final class TerrainCli {
             "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
             "sky-illumination", "local-dominance", "msrm", "mstp");
     private static final List<String> CHANGE = List.of("difference", "cut-fill");
+    private static final List<String> SOLAR = List.of("shadow-mask", "position", "sunshine-duration", "irradiance", "irradiation");
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX", java.util.Locale.ROOT)
+            .withResolverStyle(ResolverStyle.STRICT);
     private static final List<String> HYDROLOGY = List.of("depression-depth", "fill-depressions",
             "breach-depressions", "flow-direction", "flow-accumulation", "watershed", "streams", "twi",
             "hand", "mfd-accumulation");
     private static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
+            Map.entry("position", Set.of("--time", "--latitude", "--longitude", "--grid-convergence")),
+            Map.entry("shadow-mask", Set.of("--radius", "--sun-azimuth", "--sun-elevation")),
+            Map.entry("sunshine-duration", Set.of("--radius", "--latitude", "--longitude", "--grid-convergence",
+                    "--start", "--end", "--step-seconds")),
+            Map.entry("irradiance", Set.of("--radius", "--sun-azimuth", "--sun-elevation", "--dni", "--dhi",
+                    "--sky-model", "--directions", "--method")),
+            Map.entry("irradiation", Set.of("--radius", "--latitude", "--longitude", "--grid-convergence",
+                    "--start", "--end", "--step-seconds", "--dni", "--dhi", "--sky-model", "--directions", "--method")),
             Map.entry("geomorphons", Set.of("--inner-radius", "--flat-angle")),
             Map.entry("tpi", Set.of("--scales")),
             Map.entry("depression-depth", Set.of("--nodata-edge")),
@@ -279,6 +296,60 @@ final class TerrainCli {
               --flow-width <m>   Positive width for --unit m only (default mean cell spacing).
             """;
 
+    private static String solarHelp(String command) {
+        var help = new StringBuilder();
+        for (String name : SOLAR) {
+            if (!command.isEmpty() && !name.equals(command)) continue;
+            boolean position = name.equals("position");
+            boolean timed = name.equals("sunshine-duration") || name.equals("irradiation");
+            help.append("terrain solar ").append(name);
+            if (!position) help.append(" <file-or-url> <output> --radius <metres>");
+            if (position || timed) help.append(" --latitude <degrees> --longitude <degrees>");
+            if (position) help.append(" --time <instant>");
+            else if (timed) help.append(" --start <instant> --end <instant> --step-seconds <integer>");
+            else help.append(" --sun-azimuth <degrees> --sun-elevation <degrees>");
+            if (name.startsWith("irradi")) help.append(" --dni <W/m2> --dhi <W/m2>");
+            help.append(" [options]\n").append(switch (name) {
+                case "position" -> "  CSV trueAzimuthDegrees,gridAzimuthDegrees,elevationDegrees. Geometric centre, no refraction.\n";
+                case "shadow-mask" -> "  Shadow including tangency 1, sunlight 0. Nearest overviews only.\n";
+                case "sunshine-duration" -> "  Hours of geometric visibility above the terrain and horizontal.\n";
+                case "irradiance" -> "  Direct, diffuse and total incident power in W/m2 of sloping surface.\n";
+                case "irradiation" -> "  Direct, diffuse and total energy in Wh/m2 of sloping surface. Constant daylight inputs.\n";
+                default -> throw new IllegalArgumentException("Unknown solar command");
+            });
+        }
+        boolean all = command.isEmpty();
+        if (all || command.equals("position") || command.equals("sunshine-duration") || command.equals("irradiation")) {
+            help.append("""
+                    One WGS 84 location. Latitude north (-90,90), longitude east [-180,180].
+                      --grid-convergence <degrees>  Clockwise from true north to grid north [-180,180] (default 0)
+                    Instants in 1900–2099 UTC, whole seconds with Z or offset, e.g. 2026-06-21T14:00:00+02:00.
+                    """);
+        }
+        if (all || command.equals("sunshine-duration") || command.equals("irradiation")) {
+            help.append("Midpoints from start to exclusive later end (up to 2100-01-01T00:00:00Z). Positive step, shorter last section.\n");
+        }
+        if (all || command.equals("shadow-mask") || command.equals("irradiance")) {
+            help.append("Sun azimuth clockwise from grid north in [0,360), elevation in [0,90] degrees.\n");
+        }
+        if (all || command.startsWith("irradi")) {
+            help.append("""
+                    Nonnegative direct normal and diffuse horizontal irradiance under open sky. Zero power at night.
+                      --method zevenbergen-thorne|horn  Central (default) or weighted differences
+                      --sky-model uniform|overcast      Diffuse luminance (default uniform)
+                      --directions <integer>            Diffuse bearings from north, 3 to 65535 (default 32)
+                    Nondefault sky settings require positive --dhi.
+                    """);
+        }
+        if (!command.equals("position")) {
+            help.append("""
+                    Local or HTTP(S) DEM. Positive horizontal radius in metres. Missing required support gives NoData.
+                      --band <index>  Zero-based elevation band (default 0)
+                    """).append(EXTENT).append(WRITING);
+        }
+        return help.toString();
+    }
+
     private static String hydrologyHelp(String command) {
         var help = new StringBuilder();
         for (String name : HYDROLOGY) {
@@ -355,7 +426,7 @@ final class TerrainCli {
 
     private static final String HELP = COMMON + EXTENT + WRITING + MORPHOMETRY_HELP + RELIEF_HELP
             + "\n" + DIFFERENCE + CUT_FILL + PAIR + "\n" + measurementHelp("") + "\n" + visibilityHelp("")
-            + "\n" + hydrologyHelp("");
+            + "\n" + hydrologyHelp("") + "\n" + solarHelp("");
 
     private static String measurementHelp(String command) {
         String text = "";
@@ -403,6 +474,7 @@ final class TerrainCli {
             case "change" -> CHANGE;
             case "visibility" -> VISIBILITY;
             case "hydrology" -> HYDROLOGY;
+            case "solar" -> SOLAR;
             case "measurement" -> List.of("profile", "surface-area", "volume", "contours");
             default -> List.<String>of();
         };
@@ -414,7 +486,9 @@ final class TerrainCli {
         }
         if ((args.length == 2 && knownGroup || args.length == 3 && knownCommand)
                 && args[args.length - 1].equals("--help")) {
-            if (group.equals("hydrology")) {
+            if (group.equals("solar")) {
+                out.print(solarHelp(knownCommand ? args[1] : ""));
+            } else if (group.equals("hydrology")) {
                 out.print(hydrologyHelp(knownCommand ? args[1] : ""));
             } else if (group.equals("visibility")) {
                 out.print(visibilityHelp(knownCommand ? args[1] : ""));
@@ -448,13 +522,14 @@ final class TerrainCli {
         } catch (FileAlreadyExistsException e) {
             err.println("terrain: output already exists: " + e.getFile());
         } catch (IOException | IllegalArgumentException e) {
-            err.println("terrain: " + (group.equals("measurement") || group.equals("visibility") || group.equals("hydrology") ? group + " " + args[1] + ": " : "") + e.getMessage());
+            err.println("terrain: " + (group.equals("measurement") || group.equals("visibility") || group.equals("hydrology") || group.equals("solar") ? group + " " + args[1] + ": " : "") + e.getMessage());
         }
         return 1;
     }
 
     private static int rasterInputs(String command) {
         return switch (command) {
+            case "position" -> 0;
             case "hand" -> 3;
             case "difference", "cut-fill", "twi" -> 2;
             default -> 1;
@@ -466,7 +541,7 @@ final class TerrainCli {
     }
 
     private static boolean report(String[] args) {
-        return args[0].equals("measurement") || sightReport(args[1]) || args[1].equals("cut-fill");
+        return args[1].equals("position") || args[0].equals("measurement") || sightReport(args[1]) || args[1].equals("cut-fill");
     }
 
     private static boolean missingPaths(String[] args) {
@@ -519,7 +594,7 @@ final class TerrainCli {
                     || args[0].equals("visibility") && SIGHT.contains(option);
             boolean allowed = commandOption || switch (option) {
                 case "--band" -> rasterInputs(command) == 1;
-                case "--window", "--bounds" -> !command.equals("profile") && !sightReport(command);
+                case "--window", "--bounds" -> rasterInputs(command) > 0 && !command.equals("profile") && !sightReport(command);
                 case "--method" -> gradient || command.equals("tri");
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
@@ -590,6 +665,10 @@ final class TerrainCli {
             }
         }
         if (bounds != null && window != null) throw new IllegalArgumentException("Choose --bounds or --window");
+        if (args[0].equals("solar")) {
+            solar(args, band, options, window, bounds, out, err);
+            return;
+        }
         if (args[0].equals("hydrology")) {
             hydrology(args, band, options, window, bounds, err);
             return;
@@ -729,6 +808,63 @@ final class TerrainCli {
 
     private static OptionalDouble limit(Map<String, String> options, String name) {
         return options.containsKey(name) ? OptionalDouble.of(decimal(options.get(name), name)) : OptionalDouble.empty();
+    }
+
+    private static Instant instant(Map<String, String> options, String name) {
+        String text = required(options, name);
+        try {
+            return OffsetDateTime.parse(text, TIME).toInstant();
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException("Expected whole seconds with Z or UTC offset for " + name + ", found " + text);
+        }
+    }
+
+    private static Solar.Site site(Map<String, String> options, PrintStream err) {
+        var site = new Solar.Site(decimal(required(options,"--latitude"),"--latitude"),
+                decimal(required(options,"--longitude"),"--longitude"),limit(options,"--grid-convergence").orElse(0));
+        if (!options.containsKey("--grid-convergence")) err.println("terrain: assuming grid north equals true north");
+        return site;
+    }
+
+    private static Solar.Radiation radiation(Map<String, String> options) {
+        return new Solar.Radiation(decimal(required(options,"--dni"),"--dni"), decimal(required(options,"--dhi"),"--dhi"),
+                options.containsKey("--sky-model") ? choice(SkyModel.values(),"--sky-model",options.get("--sky-model"))
+                        : Solar.Radiation.DEFAULT_SKY,
+                options.containsKey("--directions") ? integer(options.get("--directions"),"--directions")
+                        : Solar.Radiation.DEFAULT_DIRECTIONS,
+                options.containsKey("--method") ? choice(GradientMethod.values(),"--method",options.get("--method"))
+                        : SlopeOptions.DEFAULT.method());
+    }
+
+    private static void solar(String[] args, int band, Map<String, String> options, RasterGrid.Window window,
+            RasterGrid.Bounds bounds, PrintStream out, PrintStream err) throws IOException {
+        String command = args[1];
+        if (command.equals("position")) {
+            var sun = Solar.position(site(options, err), instant(options, "--time"));
+            out.println("trueAzimuthDegrees,gridAzimuthDegrees,elevationDegrees");
+            out.println(sun.trueAzimuthDegrees()+","+sun.gridAzimuthDegrees()+","+sun.elevationDegrees());
+            return;
+        }
+        double radius = decimal(required(options,"--radius"),"--radius");
+        var target = output(Path.of(args[3]), options);
+        try (var source = open(args[2])) {
+            var input = new ElevationBand(source, band);
+            var terrain = Solar.on(input, radius);
+            assumptions("DEM", input, null, err);
+            window = extent(source, window, bounds);
+            if (command.equals("shadow-mask") || command.equals("irradiance")) {
+                double azimuth = decimal(required(options,"--sun-azimuth"),"--sun-azimuth");
+                double elevation = decimal(required(options,"--sun-elevation"),"--sun-elevation");
+                if (command.equals("shadow-mask")) terrain.writeShadowMask(target,window,azimuth,elevation);
+                else terrain.writeIrradiance(target,window,azimuth,elevation,radiation(options));
+            } else {
+                var site = site(options, err);
+                var interval = new Solar.Interval(instant(options,"--start"),instant(options,"--end"),
+                        integer(required(options,"--step-seconds"),"--step-seconds"));
+                if (command.equals("sunshine-duration")) terrain.writeSunshineDuration(target,window,site,interval);
+                else terrain.writeIrradiation(target,window,site,interval,radiation(options));
+            }
+        }
     }
 
     private static void hydrology(String[] args, int band, Map<String, String> options, RasterGrid.Window window,

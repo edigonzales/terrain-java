@@ -1,0 +1,206 @@
+[[recipes-solar]]
+== Sunlight and solar energy
+
+Run from the repository root with unused output names. The Java program
+creates two synthetic inputs with the <<recipe-ridge,ridge example>> writer.
+Use the local 0.5 m Solothurn crops, swissALTI3D 2025 (DTM, ground) and
+swissSURFACE3D Raster 2023 (DSM, surface), both ©swisstopo.
+North is up. Circles mark column 145, row 121, zero-based.
+The 65 × 65 window is centred there. Rays may extend outside that window.
+
+[source,bash]
+----
+./gradlew installDist
+javac -cp 'build/install/terrain/lib/*' -d build/sun examples/visibility/Lookout.java examples/solar/Sunlight.java
+java -cp 'build/sun:build/install/terrain/lib/*' Sunlight
+terrain=build/install/terrain/bin/terrain
+dtm=examples/fixtures/solothurn.tif
+dsm=examples/fixtures/solothurn-dsm.tif
+site=(--latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354)
+day=(--start 2026-06-21T00:00:00Z --end 2026-06-22T00:00:00Z)
+----
+
+The site represents the centre of the crop. Use the same inputs in Java.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=settings,indent=0]
+----
+
+[[recipe-tangent]]
+=== When does the sun clear a ridge?
+
+The crest is 10 m higher and 10 m east. Test the <<shadow-mask,shadow mask>>
+at the first of 21 centres spaced 1 m apart.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=tangent,indent=0]
+----
+
+[source,bash]
+----
+for h in 44 45 46; do
+  $terrain solar shadow-mask build/sun-ridge.tif build/mask-$h.tif \
+    --radius 20 --sun-azimuth 90 --sun-elevation "$h" --window 0,0,1,1
+done
+----
+
+.The crest blocks the centre at 44° and 45° (1). At 46° the centre clears the ridge (0).
+image::solar/ridge.png[Three rays from the first cell and the ridge profile in metres,width=100%]
+
+[[recipe-surface-shadow]]
+=== How does the surface change the shadow?
+
+Run the <<shadow-mask,mask>> on each open source `dem` with sunlight from the south.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=mask,indent=0]
+----
+
+[source,bash]
+----
+for dem in "$dtm" "$dsm"; do
+  $terrain solar shadow-mask "$dem" "build/shadow-${dem##*/}" \
+    --radius 20 --sun-azimuth 180 --sun-elevation 30
+done
+----
+
+.The southern horizon rises from 25.18° to 41.35° at the circle. Grey cells lack full support. Source ©swisstopo.
+image::solar/masks.png[Ground in sunlight and surface in shadow at the same location,width=100%]
+
+[[recipe-solstices]]
+=== Where is the sun at noon UTC?
+
+Sample the <<solar-position,solar position>> every five minutes on both dates.
+Index 144 is noon UTC. The plot shows the part above the horizontal.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=paths,indent=0]
+----
+
+[source,bash]
+----
+for m in 06 12; do
+  $terrain solar position "${site[@]}" --time "2026-$m-21T12:00:00Z"
+done
+----
+
+June noon gives 195.867343° true and 195.793803° grid azimuth.
+December gives 187.783718° and 187.710178°. Subtract the clockwise
+grid convergence once. For an exactly vertical sun use grid azimuth 0°
+in a snapshot. Its direction in the horizontal plane is immaterial.
+
+.Solothurn on 21 June and 21 December 2026. The dots give elevations of 65.56° and 18.98° at 12:00 UTC.
+image::solar/paths.png[Elevation above the horizontal against true azimuth in degrees,width=100%]
+
+[[recipe-sun-hours]]
+=== How long is the sun visible?
+
+Use the same `terrain` as for each mask. Calculate <<sunshine-duration,geometric sunshine hours>>
+over a full UTC day with five-minute steps.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=hours,indent=0]
+----
+
+[source,bash]
+----
+for dem in "$dtm" "$dsm"; do
+  $terrain solar sunshine-duration "$dem" "build/hours-${dem##*/}" \
+    --radius 20 --window 113,89,65,65 "${site[@]}" "${day[@]}" --step-seconds 300
+done
+----
+
+.At the circle the ground receives 620 minutes and the surface 605 minutes. Both scales run from 0 to 16 h. Source ©swisstopo.
+image::solar/hours.png[Hours of geometric sunshine on ground and surface on 21 June,width=100%]
+
+[[recipe-sun-steps]]
+=== Does halving the time step change the answer?
+
+At the marked DSM cell repeat the <<sunshine-duration,duration>> calculation.
+Use the <<horizon,horizon>> at zero eye height to explain the result.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=steps,indent=0]
+----
+
+[source,bash]
+----
+for s in 600 300 150; do
+  $terrain solar sunshine-duration "$dsm" "build/step-$s.tif" \
+    --radius 20 --window 145,121,1,1 "${site[@]}" "${day[@]}" --step-seconds "$s"
+done
+$terrain visibility horizon "$dsm" --xy 2607622.75,1228789.25 --observer-height 0 \
+  --radius 20 --azimuths "$(seq 0 359 | paste -sd, -)" > build/sun-horizon.csv
+----
+
+.Count time with the orange path above the blue horizon. The three estimates give 600, 605 and 605 minutes. A 60 s run gives 606 minutes. The 1° profile is for display only. Source ©swisstopo.
+image::solar/steps.png[Sun path against the local horizon by grid azimuth with duration in minutes,width=100%]
+
+[[recipe-plane]]
+=== Check power on level ground
+
+At the centre of a 5 × 5 plane the entire sky is visible. Use
+<<irradiance,irradiance>> with 800 W/m² normal to the beam and
+100 W/m² diffuse on an open horizontal surface.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=plane,indent=0]
+----
+
+[source,bash]
+----
+$terrain solar irradiance build/sun-plane.tif build/plane-power.tif --window 2,2,1,1 \
+  --radius 2 --sun-azimuth 180 --sun-elevation 30 --dni 800 --dhi 100
+----
+
+.The direct contribution is 800 × sin(30°) = 400 W/m². Add 100 W/m² of diffuse light.
+image::solar/plane.png[Direct and diffuse irradiance sum to 500 watts per square metre,width=100%]
+
+[[recipe-power]]
+=== What remains in shadow?
+
+Keep the open-sky inputs fixed. Change the elevation from 30° to 60°.
+Use `surface` from the <<recipe-sun-steps,time step example>> for both <<irradiance,power maps>>.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=power,indent=0]
+----
+
+[source,bash]
+----
+for h in 30 60; do
+  $terrain solar irradiance "$dsm" "build/power-$h.tif" --window 113,89,65,65 \
+    --radius 20 --sun-azimuth 180 --sun-elevation "$h" --dni 800 --dhi 100
+done
+----
+
+.At the circle diffuse power stays at 66.26 W/m². Direct power increases from 0 to 579.69 W/m². Source ©swisstopo.
+image::solar/power.png[Direct diffuse and total irradiance at two elevations on one scale in watts per square metre,width=100%]
+
+[[recipe-energy]]
+=== Sum energy over a day
+
+Use <<irradiation,irradiation>> on the same DSM and area. Here each
+daylight section receives the same open-sky inputs as the snapshots.
+
+[source,java]
+----
+include::../../../examples/solar/Sunlight.java[tag=energy,indent=0]
+----
+
+[source,bash]
+----
+$terrain solar irradiation "$dsm" build/day-energy.tif --window 113,89,65,65 \
+  --radius 20 "${site[@]}" "${day[@]}" --step-seconds 300 --dni 800 --dhi 100
+----
+
+.With constant daylight DNI 800 and DHI 100 W/m² the circle receives 5489.66 + 1043.58 = 6533.24 Wh/m² on 21 June. Source ©swisstopo.
+image::solar/energy.png[Direct diffuse and total energy on the sloping surface in watt hours per square metre,width=100%]

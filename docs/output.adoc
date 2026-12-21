@@ -33,6 +33,10 @@ watershed IDs and stream masks. <<hand,HAND>> also supports average
 overviews. Reserve zero for valid HAND values and both 0 and 1 for
 stream classes, even in windows where these values are absent. In visibility rasters
 −1 means out of range and zero means blocked. Both are valid samples.
+Use nearest for <<shadow-mask,shadow masks>>. Reserve 0 for all solar rasters
+and 1 for masks as well. Averaging bands with different valid cells can
+break the direct plus diffuse identity in overviews. Use `--cog-temp`
+to avoid repeating expensive solar series for overviews.
 The NoData option only affects numeric files. It never changes input validity.
 
 A direct COG with overviews requests the base twice.

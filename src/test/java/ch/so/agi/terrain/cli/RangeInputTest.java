@@ -229,16 +229,19 @@ class RangeInputTest {
     }
 
     @Test
-    void bufferedMorphometryReadsSubsetsAndRejectsChangedSources() throws IOException {
+    void bufferedTerrainReadsSubsetsAndRejectsChangedSources() throws IOException {
         var log = new ByteArrayOutputStream();
         var stream = new PrintStream(log);
-        for (String operation : List.of("geomorphons", "tpi")) {
+        for (String operation : List.of("geomorphons", "tpi", "shadow-mask")) {
             for (String mode : List.of("local", "ok", "changed")) {
                 bytes.set(0);
                 boolean forms = operation.equals("geomorphons");
                 var source = mode.equals("local") ? dir.resolve("source.tif").toString() : url+"/"+mode;
                 var target = dir.resolve(operation+mode+".tif");
-                var args = new String[]{"morphometry", operation, source, target.toString(), "--window", "129,257,17,19",
+                var args = operation.equals("shadow-mask")
+                        ? new String[]{"solar",operation,source,target.toString(),"--window","129,257,17,19",
+                                "--radius","5","--sun-azimuth","155","--sun-elevation","35"}
+                        : new String[]{"morphometry", operation, source, target.toString(), "--window", "129,257,17,19",
                         forms ? "--radius" : "--scales", forms ? "5" : "1,5,10"};
                 assertEquals(mode.equals("changed") ? 1 : 0, TerrainCli.run(args, stream, stream), log.toString());
                 if (mode.equals("ok")) assertTrue(bytes.get() > 0 && bytes.get() < data.length);

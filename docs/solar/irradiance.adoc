@@ -1,0 +1,53 @@
+[[irradiance]]
+= irradiance
+
+[source,text]
+----
+terrain solar irradiance <dem> <output> --radius <m> --sun-azimuth <degrees> --sun-elevation <degrees> \
+  --dni <W/m2> --dhi <W/m2> [options]
+----
+
+[source,java]
+----
+var light = new Solar.Radiation(800, 100);
+var power = terrain.irradiance(window, 180, 30, light);
+terrain.writeIrradiance(window, 180, 30, light, path);
+----
+
+Use the <<shadow-mask,snapshot angles>>. The following inputs also
+apply to <<irradiation,energy>>. Supply both intensities for an open site.
+
+[cols="2,4,3,2",options="header"]
+|===
+|Option |Meaning |Values |Default
+|`--dni` |Direct normal irradiance |Finite ≥ 0 W/m² |Required
+|`--dhi` |Diffuse horizontal irradiance |Finite ≥ 0 W/m² |Required
+|`--sky-model` |Angular distribution of diffuse light |uniform, overcast |uniform
+|`--directions` |Equally spaced sky bearings from grid north |3 to 65535 |32
+|`--method` |Gradient for the surface normal |zevenbergen-thorne, horn |zevenbergen-thorne
+|===
+
+Read `direct_irradiance`, `diffuse_irradiance` and `total_irradiance` in
+`W/m2` of sloping surface, in that order. Java interleaves the three
+values per cell. Use `new Solar.Radiation(800, 100, Relief.SkyModel.OVERCAST,
+64, Morphometry.GradientMethod.HORN)` for a weighted gradient and a
+denser overcast sky. When DHI is zero only the default sky settings apply.
+
+The upward <<normals,unit normal>> uses actual grid spacing and unscaled
+physical heights. Direct power is DNI times the positive part of the dot
+product of the normal and the sun direction. A hidden sun or a back-facing
+surface gives zero. Diffuse power remains available in shadow.
+
+At sky elevation θ the relative brightness is `1 + k sin θ` with k = 0
+for uniform and k = 2 for overcast. At each bearing take the horizontal
+normal component along that bearing b and the upward component u.
+Integrate `(b cos θ + u sin θ) (1 + k sin θ) cos θ` analytically
+from the largest of zero, the terrain horizon and `atan2(−b,u)` to π/2
+in radians. Multiply the mean across bearings by DHI divided by
+`(1/2 + k/3)`. Increase the bearing count to resolve narrow obstructions.
+
+At zero solar elevation all three values are zero on valid centres.
+Zero input gives zero for its component. Unknown required rays or missing
+gradient support affect only the components that need them. The total
+requires both. Compare the <<recipe-plane,horizontal plane>> and
+<<recipe-power,two solar elevations>>.

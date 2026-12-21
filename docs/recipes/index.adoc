@@ -37,6 +37,12 @@ In <<recipes-drainage,Height above drainage and multiple flow>>,
 <<recipe-connected,trace a path to the first stream>>, <<recipe-reference,compare two height references>>,
 <<recipe-split,split a contribution>> and <<recipe-distributed,route flow over flats>>.
 
+In <<recipes-solar,Sunlight and solar energy>>, check a <<recipe-tangent,ridge>>,
+compare <<recipe-surface-shadow,shadows>>, trace <<recipe-solstices,solar paths>>,
+measure <<recipe-sun-hours,sunshine>>, test <<recipe-sun-steps,time steps>>,
+check <<recipe-plane,a plane>>, compare <<recipe-power,power maps>> and
+sum <<recipe-energy,daily energy>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

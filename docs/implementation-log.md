@@ -1685,3 +1685,137 @@ Vier Abbildungen visuell geprüft. Alle 55 PNGs nach wiederholtem
 Arbeitsbaum mit 140 eindeutigen IDs und 607 internen Links ohne fehlende
 Ziele. Alle Bilder mit Alt-Text und bytegleich zu den Quelldateien.
 Die JVM-Warnungen zu JRuby und nativem Zugriff beim Start von Biblios bleiben.
+
+## T7 – Schatten und Solarenergie
+
+[Verfahren und Parameter](roadmap.md#t7--schatten-und-solarenergie),
+21. Dezember 2026, Basis `a505448`. Apple M5, macOS 27.0.1 ARM64,
+Gradle 9.9.3 mit Temurin 25.0.5, Release 21. Temurin 21.0.10 für
+Beispiele, installierte CLI und entpackte ZIP. Keine neuen Gradle-
+oder Laufzeitabhängigkeiten.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline docImages
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+python3 src/test/reference/verify.py --solar
+```
+
+### Ergebnisse
+
+275 JUnit-Tests erfolgreich, keine übersprungen. Auf dem Grat ergeben
+44°, 45° und 46° die Klassen 1, 1 und 0. Die freie Ebene liefert bei
+30° und DNI/DHI 800/100 W/m² die Leistungen 400 + 100 = 500 W/m².
+Auf der 45° nach Westen geneigten Fläche bei 45° aus Westen ergeben sich
+800 + 85,355339 W/m². Ein 601-s-Intervall zählt unabhängig vom letzten
+Rest auf der besonnten Ebene genau 601 s. Die Tests prüfen auch
+Nacht, fehlende Richtungen trotz Hindernis, getrennte Gültigkeit der
+Komponenten, Überlauf, UTC-Offsets, ungültige Zeiten und Optionen.
+
+Die [optionale Solarprüfung](../src/test/reference/solar.py) läuft auch
+einzeln nach `installDist`. GDAL 3.13.3, pvlib 0.16.2 und SciPy 1.18.1.
+Ort und Stichprobe gemäss [Prüfwerten](roadmap.md#t7-prüfwerte).
+Beim Vergleich von 8640 Java-Richtungen in einer JVM mit pvlib SPA
+lagen alle innerhalb 0,02°. Maximum 0,011724° bei 21,31° N,
+157,86° W am 15.04.2050 um 05:00 UTC. Die einfache USNO-Näherung
+und SPA verwenden verschiedene Sonnen- und Beobachtermodelle.
+
+An Zelle 145/121 des DTM und DOM schnitt SciPy das bilineare Gelände
+in Teilstücke und bestimmte deren quadratische Profile über je drei
+Höhen. Für 1152 Tageslichtstrahlen (21. Juni und 21. Dezember,
+300 s, beide Sonnenmodelle) keine abweichende Sichtentscheidung.
+Grösste absolute Differenz zum T4-Horizont 3,35 × 10⁻¹¹° im DTM
+bei 151,583748° im Dezember. Die Auswertung der Polynome unterscheidet
+sich in der Rundung. Alle zehn Dauern (Juni mit 600/300/150/60 s,
+Dezember mit 300 s, beide Quellen) auf Sekunden exakt. Bei gleichen
+Sonnenrichtungen und numerischer Himmelsintegration mit `quad` sowie
+`pvlib.irradiance.beam_component` keine Energieabweichung über der
+Toleranz, maximal 3,64 × 10⁻¹² Wh/m² im DOM am 21. Juni bei 150 s.
+Die bisherigen Referenzläufe einschliesslich Sichtbarkeit und RVT-Py
+2.2.3 blieben erfolgreich.
+
+| Junischritt | DTM min | DOM min | DTM Wh/m² | DOM Wh/m² |
+|---|---:|---:|---:|---:|
+| 600 s | 620 | 600 | 6840,32 | 6483,56 |
+| 300 s | 620 | 605 | 6846,86 | 6533,24 |
+| 150 s | 622,5 | 605 | 6843,57 | 6515,82 |
+| 60 s | 622 | 606 | 6844,22 | 6528,15 |
+
+Bei 300 s weicht das DOM vom 60-s-Lauf um −1 Minute und
++5,09 Wh/m² ab. Halbieren verkleinert den Fehler nicht zwingend.
+Bei 100 W/m² DHI und gleichmässigem Himmel liefern 16, 32, 64 und
+1440 Richtungen dort 66,1314, 66,2593, 66,2144 und 66,1745 W/m².
+Im Dezember erhält die Zelle bei 300 s ohne direkte Sonne dennoch
+546,64 Wh/m² diffuse Energie. Die Werte sind Modellvergleiche mit
+konstanten Tageslichteingaben. Es gibt keine Validierung gegen
+Wetterstationen oder Ertragsdaten.
+
+### Speicher und Laufzeit
+
+Temporär instrumentierte Kopie der Berechnung mit vier Workern,
+`-Xmx128m`, neuen BigTIFFs, Deflate, Prädiktor 3, Blöcke 256 × 256,
+keine Übersichten. Je Fall eine JVM, ein Warmlauf, drei Messungen,
+neuer Reader je Lauf, warmer Dateisystemcache. Lesen misst die
+gepufferten Höhenblöcke, Rechnen die Fensterzeit abzüglich Lesen.
+Rest enthält Schreiben, Öffnen, Metadaten und Vorbereitung der Richtungen.
+Gesamtdauer ohne JVM-Start und nachgelagerte Kontrolle. Alle Zeiten
+in ms als separate Mediane, Gesamt mit Minimum und Maximum. RSS in MiB
+als Prozessmaximum über alle vier Läufe (`/usr/bin/time -l`).
+Gezählt sind Horizontaufrufe einschliesslich unvollständiger Richtungen.
+
+Maske und ganzer Tag (300 s) umfassen 70 180 Ausgabezellen und
+88 088 gelesene Zellen einschliesslich Überlappung. Sonst Innenfenster
+`113,89,65,65` mit 4225 Ausgabezellen und 21 025 gelesenen Zellen.
+Radius 20 m. Zeitvergleich mit `irradiation` am 21.06.2026 UTC und
+32 Richtungen. Richtungsvergleich mit `irradiance` bei 180°/30° wie
+die Maske. DNI/DHI 800/100 W/m², gleichmässiger Himmel.
+
+| Quelle | Fall | Gesamt (min–max) | Lesen | Rechnen | Rest | Strahlen | Zellen/s | RSS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| DTM | Maske | 14.32 (13.44–15.96) | 2.87 | 5.72 | 5.73 | 70180 | 4901865 | 95.2 |
+| DOM | Maske | 15.58 (14.18–16.58) | 2.34 | 6.60 | 6.69 | 70180 | 4504493 | 95.4 |
+| DTM | 600 s | 161.07 (156.39–163.55) | 1.10 | 151.95 | 8.02 | 492252 | 26230 | 141.0 |
+| DOM | 600 s | 186.16 (180.17–186.27) | 0.84 | 177.45 | 8.00 | 479421 | 22695 | 136.7 |
+| DTM | 300 s | 283.97 (275.14–284.87) | 1.14 | 274.19 | 8.16 | 851403 | 14878 | 161.9 |
+| DOM | 300 s | 278.21 (276.05–281.86) | 0.82 | 268.88 | 8.21 | 825717 | 15187 | 160.3 |
+| DTM | 150 s | 488.37 (477.70–492.45) | 1.11 | 479.55 | 7.75 | 1565532 | 8651 | 181.5 |
+| DOM | 150 s | 457.40 (452.26–458.18) | 0.81 | 448.04 | 7.76 | 1514016 | 9237 | 157.1 |
+| DTM | 16 Az. | 29.10 (28.64–30.32) | 1.11 | 20.10 | 7.90 | 71723 | 145189 | 109.1 |
+| DOM | 16 Az. | 29.84 (29.14–30.97) | 0.81 | 20.84 | 7.82 | 71278 | 141574 | 107.4 |
+| DTM | 32 Az. | 55.81 (48.26–57.38) | 1.10 | 46.36 | 8.09 | 139323 | 75705 | 104.4 |
+| DOM | 32 Az. | 51.90 (51.05–55.56) | 0.82 | 43.12 | 7.95 | 138878 | 81414 | 105.6 |
+| DTM | 64 Az. | 91.13 (90.23–94.43) | 1.07 | 81.84 | 7.82 | 274523 | 46361 | 111.5 |
+| DOM | 64 Az. | 98.68 (96.91–104.25) | 0.81 | 89.27 | 7.94 | 274078 | 42815 | 113.0 |
+| DTM | Tag 300 s | 3294.11 (3266.79–3309.94) | 2.99 | 3265.04 | 26.12 | 9395816 | 21305 | 164.7 |
+| DOM | Tag 300 s | 3307.05 (3288.46–3377.43) | 2.36 | 3275.59 | 29.11 | 8962580 | 21221 | 165.1 |
+
+Ein ebener Float64-Test mit 3000 × 3000 Zellen, 1 m und 1200 m Radius
+ergab an 1500/1500 mit 64 MiB Heap (bewegliche Blöcke) und 256 MiB
+(gemeinsamer Puffer) bytegleiche 400/100/500 W/m².
+Bei 128 MiB scheiterten 6 311 433 600 Sekundenabschnitte von 1900 bis
+2100 vor der Allokation. Die Schätzung von 1 009 829 376 256 Byte
+überstieg das Budget von 65 011 712 Byte. Ein unterbrochener Tageslauf
+mit 10-s-Schritten meldete `InterruptedIOException` ohne Zieldatei.
+
+### Dateien und Handbuch
+
+PixelIsPoint, skaliertes zweites Band, Rohmarker, interne Maske,
+äquivalente Bounds, Dateikacheln mit Wiederaufnahme und HTTP mit
+ETag-Wechsel geprüft. Leistungsraster mit 16/64/256er Blöcken,
+einem Worker direkt und vier Workern über `--cog-temp` nach dem Lesen
+zellgleich zur API. Übersichten und Markerkollisionen geprüft.
+Alle fünf ZIP-Befehle mit Einzelhilfe, gültigem und ungültigem
+Aufruf unter Java 21 geprüft. Vier Raster bytegleich zur Installation,
+Positionsbericht identisch. Die Fehlerfälle lieferten Exit-Code 1
+mit leerem stdout und ohne neue Zieldatei.
+
+Die [acht Rezepte](recipes/solar/sunlight.adoc) ausgeführt.
+Alle 14 CLI-Raster und die 360 Horizonthöhen stimmen exakt mit
+[Sunlight.java](../examples/solar/Sunlight.java) überein.
+Alle 63 PNGs in zwei Läufen SHA-256-identisch. Thoth Biblios
+`0.0.1-20261007.115442-55` aus dem Arbeitsbaum gebaut. 155 eindeutige
+IDs, 684 interne Links ohne fehlende Ziele, alle 63 Bilder bytegleich
+zu den Quellen. JRuby/JFFI melden beim Start Warnungen zu Unsafe und
+nativem Zugriff. Geprüft auf macOS ARM64 mit lokalen Daten und einem
+lokalen HTTP-Testserver.

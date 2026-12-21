@@ -1,0 +1,38 @@
+[[sunshine-duration]]
+= sunshine-duration
+
+[source,text]
+----
+terrain solar sunshine-duration <dem> <output> --radius <m> --latitude <degrees> --longitude <degrees> \
+  --start <instant> --end <instant> --step-seconds <integer> [options]
+----
+
+[source,java]
+----
+var day = new Solar.Interval(Instant.parse("2026-06-21T00:00:00Z"),
+                             Instant.parse("2026-06-22T00:00:00Z"), 300);
+var hours = terrain.sunshineDuration(window, site, day);
+terrain.writeSunshineDuration(window, site, day, path);
+----
+
+Both time series require a <<solar-position,site and UTC times>>.
+Set `--grid-convergence` there for the projection in use.
+
+[cols="2,4,3",options="header"]
+|===
+|Required option |Meaning |Values
+|`--start` |Inclusive instant |1900–2099 UTC
+|`--end` |Exclusive instant after start |Up to 2100-01-01T00:00:00Z
+|`--step-seconds` |Maximum section length |1 to 2147483647 whole seconds
+|===
+
+Band `sunshine_duration` in `h` counts geometric visibility independent of
+the surface normal. Split from the start, shorten the final section to fit
+and classify the entire section at its midpoint, retaining half seconds.
+Sum visible seconds and divide by 3600. A valid centre gets 0 at night.
+One missing required daylight ray makes the duration unknown.
+
+Short clear periods may fall between midpoints. Halve the step and compare
+results. There is no fixed error bound for a complex horizon.
+See <<recipe-sun-hours,ground and surface duration>> and
+<<recipe-sun-steps,the effect of the step size>>.

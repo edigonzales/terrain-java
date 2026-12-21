@@ -97,7 +97,7 @@ public class Lookout {
     }
     // end::reach[]
 
-    private static void write(Path path, int width, int height, int step, DoubleBinaryOperator elevation)
+    static void write(Path path, int width, int height, int step, DoubleBinaryOperator elevation)
             throws IOException {
         var grid = RasterGrid.of(width, height, -.5*step, (height-.5)*step, step, -step,
                 GeoKeys.projected(2056, OptionalInt.of(5728)));

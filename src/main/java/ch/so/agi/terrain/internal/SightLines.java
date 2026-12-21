@@ -102,21 +102,7 @@ public final class SightLines {
         var ray = new SightRay(new Surface(dem), p.x, p.y, observer.heightMetres(), q);
         for (double a : angles) {
             Elevation.checkInterrupted();
-            double radians = Math.toRadians(a);
-            double east = a == 0 || a == 180 ? 0 : Math.sin(radians);
-            double north = a == 90 || a == 270 ? 0 : Math.cos(radians);
-            double e = east * radius, n = north * radius;
-            if (a % 90 == 45) {
-                e = Math.copySign(radius / Math.sqrt(2), east);
-                n = Math.copySign(radius / Math.sqrt(2), north);
-            }
-            double x = finite(p.x + e / dx), y = finite(p.y - n / dy);
-            if (x < 0 || y < 0 || x > grid.width() - 1 || y > grid.height() - 1) {
-                result.add(new HorizonPoint(a, Double.NaN, Double.NaN));
-            } else {
-                if (x == p.x && y == p.y) throw new IllegalArgumentException("Unrepresentable --radius");
-                result.add(ray.horizon(a, x, y, radius));
-            }
+            result.add(ray.horizon(SightRay.Bearing.at(grid, radius, a), grid, radius));
         }
         return List.copyOf(result);
     }

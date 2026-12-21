@@ -7,6 +7,7 @@ Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
 Für einen oder mehrere Standorte berechnet Terrain Horizont, Sichtlinien und Sichtbarkeitskarten.
+Die Solarverfahren berechnen Sonnenstand, Schatten, Sonnenscheindauer, Strahlungsleistung und Energie.
 Die Hydrologie ermittelt Senkentiefen, füllt oder durchbricht Senken und berechnet D8-Richtung und Abflussakkumulation.
 Sie berechnet auch die Höhe über dem ersten erreichten Gewässer (HAND) und verteilt Beiträge auf mehrere Nachbarn (MFD).
 Sie grenzt Einzugsgebiete ab und liefert ein potenzielles Gewässernetz sowie den topografischen Nässeindex (TWI).
@@ -18,7 +19,7 @@ GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfa
 
 Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die
 [Kommandoreferenz](https://edigonzales.github.io/terrain-java/terrain/main/#command-reference)
-mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen, Vermessung, Sichtbarkeit und Hydrologie sowie
+mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen, Vermessung, Sichtbarkeit, Hydrologie und Solarenergie sowie
 [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
 [swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
@@ -63,6 +64,9 @@ Der Build bezieht `raster-java` und darüber `crs-java` als
 `-PsogeoSnapshotsUrl=/pfad/zum/maven-repository` kannst du ein lokales
 Repository mit beiden Artefakten verwenden. Die Tests erzeugen ihre
 Eingaben lokal. Der [GDAL-Vergleich](docs/implementation-log.md) läuft separat.
+Der [Solarvergleich](src/test/reference/solar.py) prüft nach `installDist`
+Sonnenstände, Horizonte und Energiebilanzen mit `python3 src/test/reference/solar.py`.
+Dafür werden GDAL mit Python-Bindings, SciPy und pvlib benötigt.
 
 Wie bei Raster Java nutzt Gradle für Plugins und Abhängigkeiten zuerst den
 [SOGEO-Mirror](https://jars.sogeo.services/maven-all/), wenn
@@ -109,7 +113,7 @@ auf stderr und Exit-Code 1. Hilfe und Erfolg liefern 0.
 
 ### Grosse Raster und Ausgabe
 
-Alle Verfahren lesen auch HTTP(S)-Quellen mit Byte-Range-Unterstützung.
+Alle Rasterverfahren lesen auch HTTP(S)-Quellen mit Byte-Range-Unterstützung.
 Die [Ausgabeoptionen](docs/output.adoc) gelten für Rasterausgaben in Java und CLI.
 
 ```sh
@@ -305,6 +309,42 @@ Horizont und Sichtlinie liefern CSV bzw. einen Bericht auf stdout.
 Die Karten zählen sichtbare Beobachter. 0 bedeutet verdeckt, −1 ausser
 Reichweite und NoData unbekannt. Das Fenster beschränkt nur die Ziele.
 Für Klassen und Anzahlen gilt `--overview nearest`.
+
+## Schatten und Solarenergie
+
+Die [Java-API](src/main/java/ch/so/agi/terrain/solar/Solar.java)
+und `terrain solar` verwenden dieselben Parameter. Der Sonnenstand braucht
+nur Ort und Zeit. Die übrigen Verfahren verwenden ein Höhenraster und
+einen horizontalen Suchradius in Metern.
+
+```sh
+dem=examples/fixtures/solothurn-dsm.tif
+terrain solar position --latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354 \
+  --time 2026-06-21T12:00:00Z
+terrain solar shadow-mask "$dem" shadow.tif --radius 20 --sun-azimuth 180 --sun-elevation 30
+terrain solar sunshine-duration "$dem" hours.tif --radius 20 \
+  --latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354 \
+  --start 2026-06-21T00:00:00Z --end 2026-06-22T00:00:00Z --step-seconds 300
+terrain solar irradiance "$dem" power.tif --radius 20 --sun-azimuth 180 --sun-elevation 30 \
+  --dni 800 --dhi 100
+terrain solar irradiation "$dem" energy.tif --radius 20 \
+  --latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354 \
+  --start 2026-06-21T00:00:00Z --end 2026-06-22T00:00:00Z --step-seconds 300 \
+  --dni 800 --dhi 100
+```
+
+Azimute zählen im Uhrzeigersinn ab Gitternord. `position` liefert zusätzlich
+den geografischen Azimut. Der gemeinsame WGS-84-Ort und die Gitterkonvergenz
+gelten für das ganze Raster. Bei Schatten oder Tangente ist die Maske 1,
+bei Sonne 0. Ein unvollständiger benötigter Strahl ergibt NoData.
+Die Dauer in Stunden zählt Sicht zum Sonnenmittelpunkt je Schrittmitte.
+
+Leistung (W/m²) und Energie (Wh/m²) enthalten je drei Bänder für direkte,
+diffuse und gesamte Einstrahlung auf die geneigte Fläche. Die
+[acht Beispiele](docs/recipes/solar/sunlight.adoc) vergleichen unter anderem
+Boden und Oberfläche in Solothurn. Die Rechnung hält direkte Normalstrahlung
+(`--dni`) und diffuse Horizontalstrahlung (`--dhi`) tagsüber konstant.
+Wetter, Bodenreflexion und Anlagenertrag bleiben unberücksichtigt.
 
 ## Verfahren und Optionen
 

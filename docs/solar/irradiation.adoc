@@ -1,0 +1,30 @@
+[[irradiation]]
+= irradiation
+
+[source,text]
+----
+terrain solar irradiation <dem> <output> --radius <m> --latitude <degrees> --longitude <degrees> \
+  --start <instant> --end <instant> --step-seconds <integer> --dni <W/m2> --dhi <W/m2> [options]
+----
+
+[source,java]
+----
+var energy = terrain.irradiation(window, site, day, light);
+terrain.writeIrradiation(TerrainOutput.file(path).withThreads(4), window, site, day, light);
+----
+
+Use the <<solar-position,site>>, <<sunshine-duration,interval>> and
+<<irradiance,open-sky intensities and surface settings>> together.
+Bands `direct_irradiation`, `diffuse_irradiation` and `total_irradiation`
+give energy per square metre of sloping surface in `Wh/m2`.
+
+Both inputs stay constant during daylight. Multiply direct power at
+each midpoint by the actual section length in hours and sum with
+compensation. Multiply diffuse power by all daylight hours, including
+time in terrain shadow. Night contributes zero. Add the two integrated
+components to get the total. A missing required contribution leaves
+that component and the total unknown.
+
+For varying inputs split the interval into separate runs and add
+corresponding energy bands on the same grid. See the
+<<recipe-energy,daily balance>> for a constant-input comparison.

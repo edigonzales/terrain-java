@@ -1,0 +1,43 @@
+[[solar-position]]
+= position
+
+[source,text]
+----
+terrain solar position --latitude <degrees> --longitude <degrees> --time <instant> [--grid-convergence <degrees>]
+----
+
+[source,java]
+----
+var site = new Solar.Site(47.21, 7.539243, 0.07354);
+var sun = Solar.position(site, Instant.parse("2026-06-21T12:00:00Z"));
+----
+
+Use the same site conventions for <<sunshine-duration,duration>> and <<irradiation,energy>>.
+
+[cols="2,4,3,2",options="header"]
+|===
+|Option |Meaning |Values |Default
+|`--latitude` |WGS 84, north positive |−90° to 90° exclusive |Required
+|`--longitude` |WGS 84, east positive |−180° to 180° inclusive |Required
+|`--grid-convergence` |Clockwise from true north to grid north |−180° to 180° inclusive |0° with CLI warning
+|`--time` |Single instant for position only |Whole seconds with UTC offset |Required
+|===
+
+Supply times as `YYYY-MM-DDThh:mm:ssZ` or with an offset such as `+02:00`
+in place of `Z`. No fractions or leap seconds. The UTC range covers
+1900 through 2099. One site applies to the entire raster. Check that
+local variation in solar angles and convergence is acceptable for the area.
+
+The CSV header is `trueAzimuthDegrees,gridAzimuthDegrees,elevationDegrees`.
+One row follows, with clockwise azimuths wrapped to [0,360) and signed
+elevation from −90° to 90°. Subtract convergence from true azimuth to get
+grid azimuth. Both azimuths are NaN for a vertical direction.
+This report takes no raster or output options.
+
+Terrain uses the https://aa.usno.navy.mil/faq/sun_approx[USNO approximate solar coordinates]
+with UTC approximating UT1. It derives the hour angle from the equation of
+time and east longitude and projects the direction onto local east, north
+and up. The largest angular separation from pvlib SPA in the 8640 sample
+positions was 0.011724°. Other times and places can differ. Near the zenith
+compare direction vectors because the azimuth is unstable.
+See <<recipe-solstices,the June and December paths>>.

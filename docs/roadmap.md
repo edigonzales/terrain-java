@@ -1,6 +1,6 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2, T6.1 und T6.2 sind auf der JVM unter macOS ARM64
+**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2, T6.1, T6.2 und T7 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
 umfassen neun morphometrische Verfahren, fünfzehn Reliefverfahren,
 Höhendifferenz, Volumenbilanz, je vier Verfahren für Vermessung und Sichtbarkeit
@@ -8,6 +8,8 @@ sowie zehn Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss),
 [Einzugsgebiete, Gewässernetz und Nässeindex](#t52--einzugsgebiete-und-gewässernetz)
 sowie [HAND und Mehrfachabfluss](#t62--erweiterte-hydrologie).
 [T6.1](#t61--geomorphons-und-geländemassstäbe) ergänzt Geomorphons und TPI für mehrere Radien.
+[T7](#t7--schatten-und-solarenergie) ergänzt fünf Verfahren für Sonnenstand,
+Schatten, potenzielle Sonnenscheindauer, Strahlungsleistung und Energie.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -55,7 +57,7 @@ für zusätzliche Klassen oder Module.
 | [T5.2](#t52--einzugsgebiete-und-gewässernetz) | Einzugsgebiete, Gewässernetz und Nässeindex | T1, T5.1 |
 | [T6.1](#t61--geomorphons-und-geländemassstäbe) | Geomorphons und Mehrskalenanalyse | T1, T2.2 |
 | [T6.2](#t62--erweiterte-hydrologie) | Höhe über dem Gewässer (HAND) und Mehrfachabfluss (MFD) | T5.1, T5.2 |
-| [T7](#t7--schatten-und-solarenergie) | Schatten, potenzielle Sonnenscheindauer und Einstrahlung | T1, T4 |
+| [T7](#t7--schatten-und-solarenergie) | Schatten, Sonnenstand, potenzielle Sonnenscheindauer und Einstrahlung | T1, T2.1, T2.4, T4 |
 
 ## Was aus terrainvis bleibt
 
@@ -126,8 +128,7 @@ Alle Verfahren der Morphometrie und Reliefdarstellung unterstützen die [gemeins
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T7 beschreiben den geplanten Umfang.
-  Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
+- **Parameter.** Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
   Regeln und die wirksamen Werte jedes Presets. Prüfe je Option die
@@ -5437,24 +5438,537 @@ installierter CLI und entpackter ZIP auf Java 21 ist im
 
 ## T7 – Schatten und Solarenergie
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**[Umgesetzt und geprüft](implementation-log.md#t7--schatten-und-solarenergie).**
+Die [Java-API](../src/main/java/ch/so/agi/terrain/solar/Solar.java)
+und `terrain solar` bieten fünf Verfahren. Die [acht Rezepte](recipes/solar/sunlight.adoc)
+verwenden dieselben Eingaben für Java und CLI. Die [Prüfwerte](#t7-prüfwerte)
+dienen dem [separaten Referenzlauf](../src/test/reference/solar.py).
+
+| Schritt | Frage | Befehl | Ergebnis |
+|---|---|---|---|
+| 1 | Verdeckt das Gelände den Sonnenmittelpunkt? | `shadow-mask` | `shadow_mask`, Einheit `1`, 1 im Schatten, 0 in der Sonne |
+| 2 | Wo steht die Sonne an einem Ort zu einem Zeitpunkt? | `position` | Ein Datensatz mit wahrem Azimut, Gitterazimut und Höhe in Grad |
+| 2 | Wie lange ist die Sonne geometrisch sichtbar? | `sunshine-duration` | `sunshine_duration` in `h` |
+| 3 | Welche Leistung trifft die Geländeoberfläche? | `irradiance` | Direkt, diffus und gesamt in `W/m2` |
+| 3 | Welche Energie kommt im Zeitraum an? | `irradiation` | Direkt, diffus und gesamt in `Wh/m2` |
+
+Ein gemeinsamer Sonnenstand gilt je Zeitpunkt für das gesamte DEM oder DOM.
+Gebäude und Vegetation wirken genau so, wie die Höhen sie abbilden.
+Der Suchradius begrenzt den Geländeanteil. Berge jenseits davon fehlen.
+Die Dauer beschreibt die Sicht zum Sonnenmittelpunkt. Die Leistung
+hängt zusätzlich von der Flächennormale und den vorgegebenen
+Strahlungskomponenten ab. Keine Wetter-, Wolken-, Ertrags- oder
+Anlagensimulation. Keine automatische Beschaffung von Strahlungsdaten.
+
+### 1. Java und CLI
+
+Beispielaufrufe für den [Solothurner Ausschnitt](../examples/fixtures/README.md).
+Alle Zeitangaben in UTC. Die beiden Intensitäten sind ein kontrolliertes
+Rechenbeispiel. Die Abfrage `position` benötigt weder eine Rasterdatei
+noch den CRS-Katalog.
+
+```sh
+dem=examples/fixtures/solothurn-dsm.tif
+terrain solar shadow-mask "$dem" shadow.tif --radius 20 --sun-azimuth 180 --sun-elevation 30
+terrain solar position --latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354 \
+  --time 2026-06-21T12:00:00Z
+terrain solar sunshine-duration "$dem" hours.tif --radius 20 \
+  --latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354 \
+  --start 2026-06-21T00:00:00Z --end 2026-06-22T00:00:00Z --step-seconds 300
+terrain solar irradiance "$dem" power.tif --radius 20 --sun-azimuth 180 --sun-elevation 30 \
+  --dni 800 --dhi 100
+terrain solar irradiance "$dem" diffuse.tif --radius 20 --sun-azimuth 180 --sun-elevation 30 \
+  --dni 0 --dhi 100 --sky-model overcast --directions 64 --method horn --window 145,121,1,1
+terrain solar irradiation "$dem" energy.tif --radius 20 \
+  --latitude 47.21 --longitude 7.539243 --grid-convergence 0.07354 \
+  --start 2026-06-21T00:00:00Z --end 2026-06-22T00:00:00Z --step-seconds 300 \
+  --dni 800 --dhi 100
+```
+
+Java mit `ch.so.agi.terrain.solar.Solar`, dessen geschachtelten Typen,
+`java.time.Instant`, `RasterGrid.Window` und geöffnetem `RasterSource dem`.
+Die kurze Form bindet Band 0. Wie bei [Visibility](../src/main/java/ch/so/agi/terrain/visibility/Visibility.java)
+bleibt die Quelle während des Aufrufs offen und unverändert.
+
+```java
+var terrain = Solar.on(dem, 20);
+var window = new Window(0, 0, 290, 242);
+var mask = terrain.shadowMask(window, 180, 30);
+var site = new Site(47.21, 7.539243, 0.07354);
+var noon = Solar.position(site, Instant.parse("2026-06-21T12:00:00Z"));
+var day = new Interval(Instant.parse("2026-06-21T00:00:00Z"),
+                       Instant.parse("2026-06-22T00:00:00Z"), 300);
+var hours = terrain.sunshineDuration(window, site, day);
+var light = new Radiation(800, 100);
+var power = terrain.irradiance(window, 180, 30, light);
+var energy = terrain.irradiation(window, site, day, light);
+terrain.writeShadowMask(window, noon.gridAzimuthDegrees(), noon.elevationDegrees(), Path.of("noon.tif"));
+terrain.writeIrradiation(TerrainOutput.file(Path.of("day.tif")), window, site, day, light);
+
+var second = Solar.on(new ElevationBand(dem, 1), 20);
+var sky = new Radiation(0, 100, Relief.SkyModel.OVERCAST, 64, GradientMethod.HORN);
+var diffuse = second.irradiance(new Window(145, 121, 1, 1), 180, 30, sky);
+```
+
+Bei den vier Rasterverfahren je eine Methode für `RasterSamples` und
+`write…` mit `Path` zuletzt bzw. `TerrainOutput` zuerst. Dieselben Argumente
+und derselbe Rechenweg. `position` liefert ein `Position`-Record. In der
+CLI nur die CSV-Kopfzeile
+`trueAzimuthDegrees,gridAzimuthDegrees,elevationDegrees` und eine
+Datenzeile auf stdout, Dezimalpunkt, unabhängig von Locale und Zeitzone.
+Hinweise und Fehler auf stderr. Positionswinkel nur bei Sonne über
+dem Horizont an die Tageslichtverfahren weitergeben. Bei exakt 90°
+und undefiniertem Azimut für den richtungsunabhängigen Aufruf 0°
+einsetzen und diese Konvention im Beispiel ausweisen.
+
+### 2. Parameter und Grenzen
+
+| Geltung | Java | CLI | Einheit, Wertebereich, Kombination und Vorgabe |
+|---|---|---|---|
+| Alle Raster | `Solar.on(dem, radiusMetres)` oder `on(ElevationBand, radiusMetres)` | Eingabe, `--band`, `--radius` | Ein Höhenband in m, Index ab 0, Standard 0. Horizontaler Radius in m, endlich > 0, Pflicht. Für Sonne und Himmel gleich. |
+| Alle Raster | `Window`, `Path` oder `TerrainOutput` | Ziel, `--window` oder `--bounds` und [Schreiboptionen](output.adoc) | CLI standardmässig ganze Quelle. Fenster in Pixeln, Bounds in Quellkoordinaten. Ausgabe begrenzen, benötigte Umgebung mitlesen. |
+| Maske und Leistung | `sunAzimuthDegrees`, `sunElevationDegrees` | `--sun-azimuth`, `--sun-elevation` | Beide Pflicht, endlich. Azimut im Uhrzeigersinn ab Gitternord in [0, 360), Höhe über der Horizontalen in [0, 90], Grad wie bei [Hillshade](relief/hillshade.adoc). |
+| Position, Dauer, Energie | `Site(latitudeDegrees, longitudeDegrees[, gridConvergenceDegrees])` | `--latitude`, `--longitude`, `--grid-convergence` | WGS 84 in Grad. Breite nordpositiv (−90, 90), Länge ostpositiv [−180, 180], beide Pflicht. Konvergenz [−180, 180], Standard 0° bei gleichgesetztem Nord. Alle endlich. |
+| Position | `Instant time` | `--time` | Pflichtzeitpunkt mit UTC-Bezug. |
+| Dauer und Energie | `Interval(Instant start, Instant end, int stepSeconds)` | `--start`, `--end`, `--step-seconds` | Alle Pflicht. Halboffen [Beginn, Ende), Ende nach Beginn. Ganze Sekunden 1 bis 2 147 483 647. Ein Schritt darf länger als das Intervall sein. |
+| Leistung und Energie | `Radiation(dni, dhi)` | `--dni`, `--dhi` | Beide Pflicht, endlich ≥ 0 W/m². Direkte Normalstrahlung und diffuse Horizontalstrahlung am freien Standort. Null gezielt zulassen. |
+| Leistung und Energie | `Radiation(…, skyModel, directions, method)` | `--sky-model` | `uniform` (Standard) oder `overcast` aus `Relief.SkyModel`. Bestimmt nur die Winkelverteilung der diffusen Strahlung. |
+| Leistung und Energie | `directions` | `--directions` | 3 bis 65 535 gleichmässige Himmelsrichtungen ab Gitternord, Standard 32. Nur für den diffusen Anteil. |
+| Leistung und Energie | `method` | `--method` | `zevenbergen-thorne` (Standard) oder `horn` wie T1 für die Normale. Höhenmassstab 1. |
+
+- `Site` bezeichnet einen expliziten Referenzort. Die Konvergenz γ ist hier
+  der im Uhrzeigersinn positive Winkel von geografisch Nord nach Gitternord.
+  `A_grid = wrap360(A_true − γ)`. Bei weggelassener Konvergenz die Annahme
+  auf stderr nennen. Keine automatische Transformation, Ortswahl aus dem
+  Ausgabefenster oder erneute Drehung eines vorgegebenen Gitterazimuts.
+  `crs-java` prüft den Rasterbezug und transformiert keine Koordinaten.
+  Bei grossen Gebieten räumliche Änderung von Sonnenstand und Konvergenz
+  beurteilen. Einzelne Standorte sind eine lokale Näherung.
+- Externe Zeiten sekundengenau als ISO 8601 mit `Z` oder numerischem
+  UTC-Offset `±HH:MM`. Strikt einlesen, in `Instant` umrechnen, dann
+  vergleichen. Ohne Offset, mit Schaltsekunde, ungültigem Datum oder
+  Sekundenbruchteil ablehnen. In Java ebenfalls nur ganzsekündige
+  Eingaben. Als geprüften Arbeitsbereich 1900-01-01T00:00:00Z bis
+  ausschliesslich 2100-01-01T00:00:00Z vorsehen. Das exklusive Ende
+  darf genau auf der oberen Grenze liegen. Kein Zugriff auf die Systemuhr.
+- Einzelaufnahmen verwenden explizite Winkel. Zeitreihen verwenden Ort und
+  Zeitintervall. Keine konkurrierenden Winkel- und Zeitvorgaben, keine
+  `--xy`-Deutung als Länge und Breite. Position hat weder Pfad noch
+  Rasteroptionen. Keine Höhenüberhöhung, künstliche Randfortsetzung,
+  Augenhöhe, Refraktion oder Gewichtung aus `--compute-shadow`.
+  Bei DNI oder DHI 0 die jeweilige Komponente ohne Strahlensuche auf 0
+  setzen. Bei DHI 0 sind nur die Standardwerte für Himmelsmodell
+  und Richtungszahl zulässig. Normale nur bei einer tatsächlich
+  benötigten Leistung bestimmen.
+- `RasterCli` und installierte Hilfe bei `ba8ecb9` geprüft. Bestehende
+  Optionen unverändert lassen. Neue Namen mit `--` und Bindestrichen.
+  Standardwerte einmal in Java definieren. Keine stillen Ersatzwerte,
+  Aliasse oder doppelten Schalter.
+
+### 3. Vom Horizont zum Schatten
+
+1. [Elevation.survey](../src/main/java/ch/so/agi/terrain/internal/Elevation.java)
+   bindet das nordorientierte projizierte Metergitter wie T4. Einheiten,
+   Höhenbezug und Bandrolle prüfen. Maske, NoData und NaN vor Skalierung
+   und Offset anwenden. Ein fehlendes Zentrum bleibt in allen Bändern
+   NoData, auch bei Nacht. Bei fehlender Einheit oder fehlendem Höhenbezug
+   die bisherigen DEM-Hinweise verwenden.
+2. [SightLines.horizon](../src/main/java/ch/so/agi/terrain/internal/SightLines.java)
+   enthält bereits die Umrechnung von Azimut und Radius in einen
+   Strahlendpunkt. Diesen kleinen Teil mit T7 teilen, einschliesslich
+   exakter Achsen, Diagonalen, rechteckiger Zellen und Prüfung des
+   äussersten Zellzentrums. [SightRay](../src/main/java/ch/so/agi/terrain/internal/SightRay.java)
+   bestimmt den grössten Winkel H entlang der bilinearen Fläche bis
+   einschliesslich Radius. Auge 0 m, ebene Geometrie, `q = 0`. Auch
+   Maximum im Inneren eines Teilstücks und Grenzsteigung am Start prüfen.
+   Für T7 genügt der Winkel. Die Distanz bleibt in T4 verfügbar.
+3. Eine Sonne mit Höhe h ist sichtbar genau bei `h > max(0, H)`.
+   In Grad mit dem Horizontergebnis vergleichen. Kein Epsilon. Bei
+   Tangente ist der Mittelpunkt verdeckt wie beim Sonnenanteil von
+   [Sky Illumination](relief/sky-illumination.adoc). Die Sichtlinie
+   zwischen zwei Punkten in T4 behält ihre eigene Tangentenregel.
+   Die Maske ist 0 bei Sicht und 1 bei Verdeckung. Eine Höhe von 0°
+   ergibt 1, der Zenit 0, jeweils ohne horizontalen Strahl. Ein
+   negativer Geländehorizont verlängert den Tag nicht.
+4. Ein benötigter Strahl über den Quellrand oder durch eine Datenlücke
+   ist unbekannt, auch bei einem früheren Hindernis. Fehlende Stütze
+   ohne Einfluss auf das Ergebnis erfordert keine Suche. Kein Abbruch
+   am Ausgabefenster oder an Dateikacheln. `--radius` ist ein bewusstes
+   Ende, keine automatische Verkürzung an der Quelle.
+5. [Hillshade](relief/hillshade.adoc) misst die lokale Orientierung.
+   Die Schattenmaske braucht keine Flächennormale. Bestehende
+   Reliefprodukte behalten ihre Abtastung an Zellzentren. T7 verwendet
+   den T4-Horizont für direkte und diffuse Strahlen. Sonnenazimute
+   immer einzeln berechnen. Keine Rundung auf einen Himmelssektor.
+
+### 4. Sonnenstand und Dauer
+
+Die kompakte Rechnung des US Naval Observatory für
+[Sonnenkoordinaten und Zeitgleichung](https://aa.usno.navy.mil/faq/sun_approx)
+mit der [Umrechnung in Horizontkoordinaten](https://aa.usno.navy.mil/faq/alt_az)
+kombinieren. Sie benötigt nur `java.time` und `Math`. Sonnenmittelpunkt
+ohne atmosphärische Refraktion, Scheibenradius, Beobachterhöhe oder
+topozentrische Parallaxe. UTC nähert UT1 an. Winkel in den Formeln in
+Grad, für trigonometrische Funktionen in Radiant umrechnen.
+
+```text
+D = Sekunden seit 2000-01-01T12:00:00Z / 86400
+g = 357.529 + 0.98560028 D
+q = 280.459 + 0.98564736 D
+L = q + 1.915 sin(g) + 0.020 sin(2g)
+ε = 23.439 − 0.00000036 D
+α = atan2(cos(ε) sin(L), cos(L))
+δ = asin(sin(ε) sin(L))
+H = wrap360(UTC-Tagessekunden / 240 − 180 + Länge + q − α)
+E = −cos(δ) sin(H)
+N = cos(φ) sin(δ) − sin(φ) cos(δ) cos(H)
+U = sin(φ) sin(δ) + cos(φ) cos(δ) cos(H)
+A_true = wrap360(atan2(E, N))
+h = atan2(U, hypot(E, N))
+```
+
+φ ist die geografische Breite. H bezeichnet hier den Stundenwinkel.
+Für Zeiten vor 1970 Tagessekunden mit positivem Modulo berechnen.
+Bei senkrechter Richtung ist das Azimut undefiniert, beide Azimute
+als NaN ausgeben. Die Zeitintegration braucht dort keine Richtung.
+Näherungsfehler nahe dem Zenit als Winkel zwischen Einheitsvektoren
+vergleichen. `position` liefert auch negative Höhen.
+
+Den Zeitraum in aufeinanderfolgende Abschnitte mit höchstens
+`stepSeconds` teilen. Den letzten Rest mit seiner wirklichen Länge
+berücksichtigen. Je Abschnitt genau zur Mitte rechnen, bei ungerader
+Länge einschliesslich der halben Sekunde. Keine Rundung auf Minuten,
+Interpolation von Endwerten oder Suche nach zusätzlichen Durchgängen.
+Für Sonne über 0° und sichtbaren Mittelpunkt die Abschnittssekunden
+als `long` addieren. Erst am Ende durch 3600 teilen. Nacht zählt 0.
+Ein unbekannter benötigter Tagesstrahl macht die Dauer unbekannt.
+
+Der Mittelpunkt klassifiziert jeweils den ganzen Abschnitt. Ein einzelner
+Durchgang kann bis zu einen halben Schritt verschoben erscheinen. Schmale
+Lichtfenster können ganz entfallen. Keine pauschale Fehlerschranke für
+einen zerklüfteten Horizont. Bei ein und demselben Standort die Schrittweite
+halbieren und den Unterschied in Minuten sowie die Laufzeit ausweisen.
+
+### 5. Leistungs- und Energiebilanz
+
+**Modellentscheidung.** Die Nutzer geben für den freien Himmel DNI und
+DHI vor. DNI ist Leistung je m² senkrecht zum Sonnenstrahl, DHI je m²
+unverschattete Horizontalfläche. Bei `irradiation` gelten beide Werte
+während aller Tageslichtabschnitte eines Aufrufs als konstant. Das
+ermöglicht einen reproduzierbaren Vergleich der Geländegeometrie. Für
+wechselnde Bedingungen getrennte Zeitintervalle mit eigenen Werten rechnen.
+Keine erfundenen Vorgaben für Atmosphäre oder Transparenz. Keine
+Bodenreflexion, Mehrfachstreuung, Dämmerung oder automatische Umrechnung
+von Globalstrahlung. Flächenbezug im Ergebnis ist jeweils ein
+Quadratmeter der geneigten Oberfläche.
+
+**Direkt.** Die Normale n wie bei T1 aus dem Gradienten bestimmen.
+`Operation.Gradient.central` bzw. `horn` mit den tatsächlichen Schrittweiten
+und korrektem Vorzeichen nach Norden verwenden. Mit den Komponenten
+p nach Osten und q nach Norden gilt `n = (−p, −q, 1) / hypot(hypot(p, q), 1)`.
+`Illumination.Sun.at` und `intensity` liefern Richtung s und positive
+Projektion. Für sichtbare Sonne ist `P_direct = DNI × max(0, n · s)`,
+sonst 0. Rückseitige Flächen empfangen keine direkte Leistung. Die
+Sonnenscheindauer verwendet allein die geometrische Sicht.
+
+**Diffus.** DHI mit der sichtbaren, auf die Fläche projizierten
+Himmelshelligkeit gewichten. Wie bei T2.4 gilt für die Himmelshöhe θ
+die relative Leuchtdichte `1 + k sin θ`. `uniform` setzt k = 0,
+`overcast` setzt k = 2. Der einheitliche Himmel ist der einfachste
+Vergleich zur analytischen geneigten Fläche. Die bisherige Vorgabe
+`overcast` für `relief sky-illumination` bleibt bestehen.
+Aus [Horizon.irradiance](../src/main/java/ch/so/agi/terrain/internal/Horizon.java)
+nur das analytische Integral je Richtung mit T7 teilen. Kein zweiter
+Integrationskern und keine Übernahme der gemischten Reliefhelligkeit.
+
+```text
+A_j = 360° j / directions, j = 0 … directions − 1
+b_j = n_east sin A_j + n_north cos A_j
+t_j = max(0, Horizont(A_j), atan2(−b_j, n_up))
+I_j = Integral von t_j bis π/2 über
+      (b_j cos θ + n_up sin θ) × (1 + k sin θ) × cos θ dθ
+F = Mittelwert(I_j) / (1/2 + k/3)
+P_diffuse = DHI × F
+P_total = P_direct + P_diffuse
+```
+
+Grenzen und Integral in Radiant. Auf der freien Horizontalfläche ist
+F = 1. Den Himmelsfaktor pro Zelle nur einmal für den gesamten
+Zeitraum bestimmen. Der direkte Schatten schaltet das diffuse Licht
+nicht aus. Komponenten getrennt über `P × Abschnittssekunden / 3600`
+in Wh/m² integrieren. Für den direkten Anteil [CompensatedSum](../src/main/java/ch/so/agi/terrain/internal/CompensatedSum.java)
+verwenden. Den konstanten diffusen Anteil mit den Tageslichtstunden
+multiplizieren. Den Gesamtwert erst aus den beiden fertigen Komponenten
+bilden. Überlauf und nicht darstellbare Ergebnisse mit Zellposition melden.
+
+**Ausgabevertrag.** Je drei Float64-Bänder in fester Reihenfolge
+`direct_irradiance`, `diffuse_irradiance`, `total_irradiance` bzw.
+`direct_irradiation`, `diffuse_irradiation`, `total_irradiation`.
+Eindeutig bekannte Nullwerte erhalten. Bei fehlender erforderlicher
+Normale oder unbekanntem Strahl die betroffene Komponente und damit
+auch die Summe auf NoData setzen. Eine bekannte andere Komponente
+bleibt gültig. Für h ≤ 0 auf gültigen Zentren alle Leistungen 0.
+Bei reinem Nachtintervall liefern Dauer und Energie gültige Nullen,
+auch ohne Nachbarhöhen. Bei bekanntem Schatten ist der direkte Beitrag auch ohne Normale
+null. Bei bekannter Rückseite ist er auch ohne Horizont null.
+Eine fehlende Normale beeinflusst weder Schattenmaske noch Dauer. Keine Skalierung, Farbgebung oder Rundung
+in den Rechenmethoden.
+
+### 6. Einbau und Aufwand
+
+- `solar/Solar.java` als kleiner Einstieg. Bindung an Band und Radius
+  wie bei T4, Sonnenrechnung unabhängig davon. [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+  um Gruppe, Einzelhilfe, zulässige Optionen und Aufruf ergänzen.
+  Beim Positionsbericht `rasterInputs = 0`, `report = true` und damit
+  `firstOption = 2`. In `execute` Rasteroptionen wie `--window`,
+  `--bounds` und `--band` ausschliessen und vor jedem Dateizugriff
+  verzweigen. Die vier anderen Befehle haben eine Quelle und ein Ziel.
+  Zeitfehler als verständliche Argumentfehler behandeln. Gemeinsame
+  Schreib-, Hilfs- und Fehlerpfade behalten.
+- Im Paket `internal` einen Fensterkern über
+  [Calculation](../src/main/java/ch/so/agi/terrain/internal/Calculation.java),
+  [Surface](../src/main/java/ch/so/agi/terrain/internal/Surface.java)
+  und [TerrainWriter](../src/main/java/ch/so/agi/terrain/internal/TerrainWriter.java)
+  verwenden. Je Ausgabefenster den Kern mit Puffer
+  `ceil(radius / dx)` und `ceil(radius / dy)` pro Seite einlesen.
+  Für Gradienten mindestens eine Zelle je Seite. Vor Indexarithmetik
+  an der Quelldimension begrenzen. Unvollständige Richtungen weiterhin
+  am echten Quellrand erkennen. Kein Zugriff auf die nächste Kachel als
+  Ersatz für eine fehlende Stütze. Lesefehler weitergeben.
+- Je Ort und Zeitabschnitt die Sonnenrichtung einmal vor dem Rasterlauf
+  bestimmen. Gemeinsam genutzte, unveränderliche Folge mit Winkel und
+  Abschnittslänge, nur Tageslicht auswerten. Keine Zeitfolge pro Zelle
+  und kein Rasterstapel für einzelne Zeitpunkte. Schleifen in fester
+  Reihenfolge. Keine CSV- oder Objektlisten pro Zellstrahl. Einen
+  `SightRay` pro benötigtem Zentrum verwenden. Keine Richtungsinterpolation,
+  globale Horizontdatenbank oder zusätzlichen Gradle-Aufgaben.
+- Vor Reservierung die Abschnittszahl `1 + (Sekunden − 1) / Schritt`
+  in `long` ermitteln. Arraygrenze, Produkt aus Zellen und Bandzahl
+  und Speicher gemeinsam prüfen. Bei drei primitiven Feldern
+  (Azimut, Höhe, Länge) mit zwei `double` und einem `int` mindestens
+  20 Byte je Abschnitt plus Arrayköpfe veranschlagen. Bei anderer
+  Speicherung die tatsächlichen Felder berücksichtigen. Zu grosse
+  Anfragen vor DEM-Lesen mit benötigter Grösse, Budget und Abhilfe
+  ablehnen. Keine implizite Vergrösserung des Zeitschritts.
+- Pro Rechenfenster Ausgabepuffer `8 × Bänder × Breite × Höhe`,
+  Zeitfolge, eventuelle Richtungsfelder und gepufferten Eingang mit
+  `Elevation.bytesPerCell()` gegen das Heapbudget prüfen. Passt der
+  gemeinsame Leseblock nicht, wie T4 je Worker eine bewegliche
+  `Surface` mit `Elevation.BLOCK_BUDGET` einplanen. Nur bei passendem
+  Budget starten. `Calculation.rows` für unabhängige Zeilen verwenden.
+  Keine verschachtelten Pools. Abbruch bei Vorbereitung, je Zeile,
+  in langen Zeit- und Richtungsschleifen sowie im Strahl prüfen.
+- Aufwand je gültiger Zelle bis zu `O((S + A) × (1 + r/dx + r/dy))`
+  für S Tageslichtabschnitte und A diffuse Richtungen. Für die Maske
+  höchstens ein Strahl. Für die Dauer entfällt A. Keine diffuse
+  Integration je Zeitpunkt. Laufzeit und Kachelüberlappung bei
+  grossen Radien im Handbuch erklären.
+- Ohne Höhenbezug ausgeben, horizontales CRS und Pixelkonvention
+  erhalten. NaN als Standardmarker. Für die Maske 0 und 1 als Marker
+  sperren, nur nächste Nachbarn für Übersichten. Für Stunden, Leistung
+  und Energie auch Mittelwerte erlauben. Gültige Null und echte
+  Kollisionen einschliesslich Übersichtsmittel prüfen. Bei Mittelwerten
+  über verschiedene gültige Teilmengen gilt die Komponentenbilanz auf
+  Basisauflösung. `--cog-temp` bei teuren Zeitreihen dokumentieren,
+  da direkte COGs die Basis für Übersichten erneut anfordern können.
+
+### T7-Prüfwerte
+
+**Vorversuch vom 21. Dezember 2026.** Temporäre Python-Rechnung mit
+pvlib 0.16.2, pyproj 3.8.0 und SciPy 1.18.1. Die Referenzwerkzeuge
+bleiben ausserhalb von Bibliothek, Standardtests und Bildgenerator.
+Die folgenden Werte beziehen sich auf den festen Beispielort
+47,21° N, 7,539243° E, γ = +0,07354°. Er ist aus der Mitte des
+Ausschnitts (2 607 622,5 / 1 228 789,5 m, EPSG 2056) abgeleitet.
+`Transformer.from_crs(2056, 4326, always_xy=True)` für den WGS-84-Ort,
+`Proj(2056).get_factors` mit den invers projizierten geografischen
+Koordinaten im **Quelldatum** für die Konvergenz.
+
+**Sonnenstand.** Geometrische Höhe `elevation` und `azimuth` aus
+[pvlib SPA](https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.solarposition.spa_python.html)
+mit `altitude=0`, `pressure=0` und festem `delta_t=69` in Sekunden.
+Eingaben sind UTC-Zeitpunkte, Azimute hier ab geografisch Nord.
+
+| Zeitpunkt UTC | Näherung Azimut / Höhe (°) | SPA Azimut / Höhe (°) |
 |---|---|---|
-| Schatten | Sonnenazimut und Höhenwinkel in Grad | Beide erforderlich, Winkelkonvention wie T2.1 |
-| Sonnenstand und Sonnenscheindauer | Ort, Zeitpunkt bzw. Zeitraum und Zeitschritt | Eindeutige Zeitbasis, Ende nach Beginn, positiver Schritt in Sekunden |
-| Einstrahlung | Modell und benötigte physikalische Eingaben | Erst nach Wahl des Modells Wertebereiche und Vorgaben festlegen. |
+| 20.03.2026 06:00 | 94,252924 / 3,732948 | 94,259068 / 3,734152 |
+| 21.06.2026 00:00 | 6,900821 / −19,064126 | 6,902940 / −19,063745 |
+| 21.06.2026 04:00 | 57,804064 / 2,828002 | 57,804234 / 2,828892 |
+| 21.06.2026 12:00 | 195,867343 / 65,558316 | 195,873598 / 65,559283 |
+| 21.06.2026 18:00 | 291,192060 / 12,424577 | 291,195336 / 12,422540 |
+| 21.12.2026 12:00 | 187,783718 / 18,984979 | 187,783047 / 18,980676 |
 
-1. Geometrische Schattenmaske für gegebenen Sonnenazimut und Höhenwinkel
-   aus dem Horizont ableiten. Reliefschummerung und Schlagschatten
-   getrennt anbieten.
-2. Sonnenstand für Ort und Zeitpunkt und daraus die potenzielle
-   Sonnenscheindauer für ein Zeitintervall berechnen. Zeitbasis,
-   Zeitschritt und Behandlung des Horizontdurchgangs dokumentieren.
-3. Direkte und diffuse Einstrahlung erst mit definiertem Strahlungsmodell
-   und nachvollziehbaren Eingaben ergänzen. Momentanleistung in W/m² von
-   integrierter Energie in Wh/m² trennen. Wetter und Ertragsprognosen für
-   konkrete Solaranlagen liegen ausserhalb des Umfangs.
+Zusätzlich jede volle Stunde am 15. jedes Monats 1900, 1950, 2000,
+2026, 2050 und 2099. Neben Solothurn die Paare (Breite, Länge)
+`(0, 0)`, `(69.65, 18.96)`, `(-33.86, 151.21)` und `(21.31, -157.86)`.
+Grösster Winkel zwischen den Richtungsvektoren unter 8640 Paaren
+0,011724° am letzten Ort am 15.04.2050 um 05:00 UTC. Für diese
+Prüfmenge 0,02° zulassen, passend zur einfachen Ephemeride und den
+abweichenden Beobachtermodellen. Keine globale Genauigkeitsgarantie.
+Gegen die sechs gerundeten Näherungswerte höchstens 0,000001°.
+Am 21.06. um 12:00 UTC muss der Gitterazimut 195,793803° betragen.
 
-**Abnahme.** Prüfe die Maske mit dem 45°-Hindernis aus T4 bei 44° und 46°.
-Vergleiche Sonnenstände mit einer unabhängigen Referenz für dieselben
-Zeitpunkte. Prüfe den Tagesverlauf mit halbiertem Zeitschritt sowie die
-Summe von direktem und diffusem Anteil auf einer unverschatteten Ebene.
+**Dauer und Energie.** Zwei [lokale Raster](../examples/fixtures/README.md)
+von ©swisstopo, DTM 2025 und DOM 2023. Beide 290 × 242, 0,5 m.
+Prüfzelle 145/121 ab 0, Zentrum 2 607 622,75 / 1 228 789,25 m.
+Radius 20 m. Für jeden Tageslichtmittelpunkt der obigen Näherung den
+Gitterazimut an die vorhandene T4-CLI übergeben. Damit wird die
+Verknüpfung mit T4 geprüft. Der unabhängige Test der Strahlgeometrie
+folgt separat. Jeweils 00:00 bis 00:00 UTC am Folgetag.
+
+```sh
+terrain visibility horizon examples/fixtures/solothurn-dsm.tif \
+  --xy 2607622.75,1228789.25 --observer-height 0 --radius 20 --azimuths 90,180
+```
+
+| Tag 2026 | Schritt (s) | Freie Ebene (min) | DTM (min) | DOM (min) | DOM gesamt (Wh/m²) |
+|---|---:|---:|---:|---:|---:|
+| 21. Juni | 600 | 940 | 620 | 600 | 6483,555889 |
+| 21. Juni | 300 | 945 | 620 | 605 | 6533,243955 |
+| 21. Juni | 150 | 942,5 | 622,5 | 605 | 6515,819376 |
+| 21. Juni | 60 | 943 | 622 | 606 | 6528,154423 |
+| 21. Dezember | 600 | 500 | 220 | 0 | – |
+| 21. Dezember | 300 | 495 | 225 | 0 | – |
+| 21. Dezember | 150 | 497,5 | 225 | 0 | – |
+| 21. Dezember | 60 | 497 | 226 | 0 | – |
+
+Mit 300 s im Juni am DOM direkt 5489,660015 und diffus 1043,583940 Wh/m².
+Die konstante diffuse Eingabe gilt auch während der geometrischen
+Verschattung. Bei 150 s nähert sich die Sonne an dieser Zelle dem
+Geländehorizont bis auf rund 0,00694°. Kleine Änderungen am Sonnenmodell
+können dort einen ganzen Abschnitt umklassieren. Dauer daher zunächst
+mit identischen Sonnenrichtungen vergleichen. Unterschiede zu SPA in
+einem zweiten Lauf mit betroffenen Zeiten und Horizontabständen ausweisen.
+
+**Unabhängige Strahlprüfung.** Für die 300-s-Läufe je Oberfläche,
+Datum und Sonnenmodell die Schnittparameter mit allen Spalten- und
+Zeilenlinien der Zellzentren vorab sortiert. Mit
+`scipy.interpolate.RegularGridInterpolator` die Höhe an beiden Enden
+und in der Mitte jedes Abschnitts bestimmt. Aus den drei Werten das
+quadratische Höhenprofil rekonstruiert und das Maximum von
+Höhendifferenz durch Distanz an Grenzen und inneren Extremstellen
+einschliesslich Startgrenzwert berechnet. Für beide Sonnenmodelle
+je 189 Tageslichtstrahlen im Juni und 99 im Dezember je Oberfläche.
+Über die 1152 Strahlen weichen die Winkel von T4 um höchstens
+3,35 × 10⁻¹¹° ab (DTM, Dezember, Näherung bei 151,583748° ab
+Gitternord). Keine abweichende Schattenklasse. Auch der Wechsel
+zwischen SPA und Näherung änderte in diesen vier 300-s-Tagesläufen
+keine Klassifikation.
+
+**Strahlung.** In den Tabellen DNI 800 und DHI 100 W/m², `uniform`,
+32 Richtungen, zentrale Differenzen. Sonnenazimut 180° ab Gitternord.
+Für die direkte Komponente [pvlib beam_component](https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.beam_component.html)
+mit Neigung und Fallrichtung sowie der Sicht aus T4 verwenden.
+Für die diffuse Komponente mit `scipy.integrate.quad` unabhängig über
+die positive Projektion jeder Richtung integrieren.
+
+| Quelle | Horizont Süd (°) | Sonnenhöhe (°) | Direkt | Diffus | Gesamt (W/m²) |
+|---|---:|---:|---:|---:|---:|
+| DTM | 25,175014 | 30 | 38,047560 | 80,950475 | 118,998034 |
+| DOM | 41,347935 | 30 | 0 | 66,259298 | 66,259298 |
+| DTM | 25,175014 | 60 | 308,118986 | 80,950475 | 389,069461 |
+| DOM | 41,347935 | 60 | 579,690955 | 66,259298 | 645,950253 |
+
+Am DOM ergibt die numerische Integration für 8, 16, 32, 64 und
+1440 Richtungen bei gleichmässigem Himmel die Faktoren 0,688920,
+0,661314, 0,662593, 0,662144 und 0,661745. Bei `overcast` ergeben
+32 und 1440 Richtungen 0,727980 und 0,727155. Den Einfluss der
+Richtungszahl getrennt vom Fehler der Höhenintegration bei festem
+Azimut messen. Die 32 Richtungen sind ein Ausgangswert wie bei T2.4.
+
+### 7. Implementierungsfolge und Abnahme
+
+Die folgenden Schritte dokumentieren den Prüfplan. Messwerte, Laufzeiten
+und Grenzen stehen im [Etappenprotokoll](implementation-log.md#t7--schatten-und-solarenergie).
+
+1. **Maske.** Zuerst [Lookout.ridge](../examples/visibility/Lookout.java)
+   und [VisibilityTest](../src/test/java/ch/so/agi/terrain/visibility/VisibilityTest.java)
+   als Sollfälle übernehmen. Auf 21 × 1 Zentren im Abstand 1 m liegt
+   der Grat bei x = 10 auf 110 m, sonst 100 m. Bei x = 0, Radius
+   20 m und Azimut 90° sind die Klassen für 44°, 45° und 46° genau
+   1, 1 und 0. Bei Radius 9 m ist die Sonne bei 44° sichtbar, bei
+   10 m verdeckt. Die lokale Schummerung einer ebenen Zelle bleibt
+   unabhängig vom entfernten Grat. Erst dann die Endpunktrechnung
+   mit T4 teilen und Maske, Schreibpfad und CLI ergänzen. Den
+   [T4-Vergleich](../src/test/reference/verify.py) um die unabhängige
+   Strahlprüfung aus den Vorversuchen erweitern. Zwischenhöhe, Achsen,
+   Ecken und rechteckige Pixel prüfen. T4 und T2.4 unverändert gegen ihre Referenzen prüfen.
+2. **Position.** Kleine JUnit-Sollfälle gemäss Tabelle. Offsetgleichheit
+   `12:00:00Z` und `14:00:00+02:00` desselben Tages, Jahreswechsel, Schaltjahr,
+   negative Längen, Konvergenz beider Vorzeichen und Umlauf bei 0°.
+   Zenit, Horizont, Polartag und Polarnacht prüfen. Bei den Polen ist
+   die Nordrichtung nicht eindeutig, deshalb die Pole selbst ablehnen.
+   Extern die 8640 Sonnenstände in einem JVM-Lauf über die API mit SPA
+   vergleichen. pvlib nur im expliziten Referenzlauf importieren.
+3. **Dauer.** Auf freier Ebene im Juni von 12:00:00 bis 12:10:01 UTC
+   mit 300 s genau `601 / 3600` Stunden, bei einem 900-s-Schritt
+   derselbe Wert. In einem reinen Nachtintervall 0. Sekunden auch über
+   einen Offsetwechsel korrekt zählen. Für einen einzelnen Abschnitt
+   muss die Klasse der Mittelpunktsmaske die gesamte Dauer erklären.
+   Eine fehlende nötige Stütze in nur einem Tageslichtschritt muss
+   NoData ergeben. Den Verlauf über DTM und DOM mit halbierten
+   Schritten gemäss Tabelle prüfen. Kein Monotoniekriterium.
+4. **Leistung vor Energie.** Auf freier horizontaler Fläche bei 30°
+   und 800/100 W/m² genau 400 direkt, 100 diffus und 500 gesamt
+   innerhalb Gleitkommatoleranz. Beide Himmelsmodelle prüfen.
+   Bei 45° Neigung nach Westen, Sonne aus Westen auf 45° und
+   gleichmässigem Himmel 800 direkt und `100 × (1 + cos 45°) / 2`
+   ≈ 85,355339 diffus gemäss [isotroper Vergleichsfläche](https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.isotropic.html).
+   Eine verschattete Zelle behält ihren diffusen Anteil. Bei offenem
+   Himmel und DNI 0 ergeben zwei Tageslichtstunden auf der Ebene
+   0 + 200 = 200 Wh/m². Bei nur einem Schritt stimmt jede Energie mit
+   der Mittelpunktsleistung mal der tatsächlichen Dauer in Stunden
+   überein. Dazu Restschritt, Teilintervalle mit gleichen Stützzeiten,
+   beide Komponenten 0, getrennte Gültigkeit und Überlauf prüfen.
+5. **Numerik und Dateiausgabe.** Klassen, Masken und auf ganze Sekunden
+   zurückgerechnete Dauer exakt vergleichen. Gegen ungerundete Referenzen
+   mit identischen Sonnenwinkeln und Azimuten `1e-10 × max(1, |Soll|)`
+   für Leistung und Energie wegen Trigonometrie und Summation, für
+   obige gerundete Tabellen 0,000001 in der jeweiligen Einheit.
+   Abweichungszahl, Maximum, Position und Ursache angeben. Standard
+   gegen explizite Werte, Änderung und Fehler je Parameter. Insbesondere
+   falsche Zeitbasis, Schritt 0, verbotene Kombinationen und Fremdoptionen.
+   Zwei unterschiedlich skalierte Bänder, Rohmarker, interne Maske,
+   PixelIsPoint, Rand, Lücke hinter einem Hindernis, Ausschnitt und
+   äquivalente Bounds. Einzelzelle gegen Gesamtlauf, Rasterblöcke
+   16/64/256, 1/4 Worker, HTTP mit ETag-Wechsel, COG direkt und temporär,
+   Fortsetzung von Dateikacheln, Abbruch und vorhandenes Ziel. Nach
+   erneutem Öffnen alle Bänder, Einheiten, Lage, Übersichten und Marker
+   prüfen. Berichtsbefehle aus T3, T4 und Mehrfacheingaben aus T6.2
+   gegen Fehler bei der neuen Anzahl von Pflichtpfaden absichern.
+6. **Last.** Auf beiden Solothurner Quellen 20 m Radius. Maske auf dem
+   ganzen Raster, Tageslauf zuerst im Innenfenster `113,89,65,65`,
+   dann ganzer Ausschnitt. 600, 300 und 150 s sowie für den Himmel
+   16, 32 und 64 Richtungen jeweils getrennt variieren. Vor einer
+   Optimierung Abweichungen gegen 60 s bzw. dichtere Himmelsabtastung
+   und Rechenaufwand vergleichen. Identische Schreiboptionen, ein
+   Warmlauf und drei Messungen mit Median und Spannweite. Lesen,
+   Rechnen, Schreiben, Strahlenzahl, gelesene und ausgegebene Zellen,
+   Durchsatz, Heap, Spitzen-RSS und Cachezustand nennen. Unter
+   `-Xmx128m` extrem feine Zeitfolge über den gesamten Datumsbereich
+   ohne grosse Allokation ablehnen. Beweglichen Leseblock und
+   Unterbrechung eines langen Laufs gesondert prüfen.
+7. **Dokumentation und Distribution.** README, Javadoc, CLI-Hilfe,
+   Einstieg, Ausgabe und [Handbuch](master.adoc) nachführen.
+   `docs/solar/` für die fünf Referenzeinträge, `docs/recipes/solar/`
+   und [Rezeptindex](recipes/index.adoc) mit gegenseitigen Links.
+   `examples/solar/` enthält ausführbare Java-Beispiele und die
+   Bilderzeugung über [DocImages](../examples/DocImages.java).
+   Standardfall zuerst, pro Rezept gleiche Eingabe und Zahlen für Java
+   und CLI. Abbildungen aus den tatsächlichen Läufen erzeugen.
+
+| Verfahren | Bebilderte Rezepte und überprüfbares Ergebnis |
+|---|---|
+| Schattenmaske | Grat mit 44°, 45° und 46° im Profil. Zusätzlich Schatten bei 30° aus Süden auf DTM und DOM, gleiche Klassenfarben und eigene Farbe für NoData. |
+| Sonnenstand | Sonnenbahn am 21. Juni und 21. Dezember in Solothurn. UTC, geografisch Nord, Gitterkorrektur und Mittagswerte ausweisen. |
+| Sonnenscheindauer | Juni auf DTM und DOM, gleiche Stundenskala. Zweites Beispiel mit 600, 300 und 150 s für die markierte Zelle und den zugehörigen Horizont. |
+| Leistung | Freie Ebene mit 400 + 100 W/m². Zweites Beispiel mit direktem, diffusem und gesamtem Anteil am DOM, 30° und 60° bei derselben Skala. |
+| Energie | Tagesbilanz am DOM mit 300 s, Komponenten in Wh/m² und markierter Kontrollzelle. Die Annahme konstanter DNI und DHI im Bildtext nennen. |
+
+Alle Abbildungen mit Quelle, Alt-Text, Legende und Einheiten lokal
+ablegen. Zwei Läufe von `./gradlew docImages` per SHA-256 vergleichen.
+Thoth Biblios aus dem Arbeitsbaum mit Navigation, Werten und Bildern
+prüfen. [Gemeinsame Abnahme](#gemeinsame-abnahme) mit Gradle, Javadoc,
+installierter CLI und entpackter ZIP unter Java 21. Ergebnisse,
+Messungen und offene Grenzen im [Etappenprotokoll](implementation-log.md)
+festhalten. Erst danach den Umsetzungsstand oben aktualisieren.

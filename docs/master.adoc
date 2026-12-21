@@ -12,14 +12,14 @@ include::getting-started.adoc[leveloffset=+1]
 Choose <<morphometry,Morphometry>> to measure shape, <<relief,Relief>> for
 lighting and visualisation, <<change,Change>> to compare two surveys,
 <<measurement,Measurement>> for profiles, areas, volumes and contours,
-<<visibility,Visibility>> for horizons and sight lines or <<hydrology,Hydrology>>
-for depressions, drainage paths, contributing areas and wetness.
+<<visibility,Visibility>> for horizons and sight lines and <<hydrology,Hydrology>>
+for depressions, drainage paths, contributing areas and wetness. Use <<solar,Solar>> for shadow, sunshine and solar energy.
 Run `terrain --help` for all commands or `terrain relief --help` for one group.
 
 [[inputs]]
 === Common options and raster conventions
 
-For single inputs in `morphometry`, `relief` and `hydrology` use `terrain <group> <command> <file-or-url> <output> [options]`.
+For single inputs in `morphometry`, `relief`, `hydrology` and the raster commands in `solar` use `terrain <group> <command> <file-or-url> <output> [options]`.
 The <<twi,twi>> and <<change,change>> commands take two inputs and select a band per source.
 <<hand,HAND>> takes a DEM, D8 directions and a stream mask.
 Supply a north-up GeoTIFF, BigTIFF or COG with a known projected CRS in metres.
@@ -306,6 +306,37 @@ include::hydrology/twi.adoc[leveloffset=+3]
 include::hydrology/hand.adoc[leveloffset=+3]
 include::hydrology/mfd-accumulation.adoc[leveloffset=+3]
 
+[[solar]]
+=== Solar
+
+Use `ch.so.agi.terrain.solar.Solar` for geometric sunlight.
+The <<solar-position,position report>> stands alone. For rasters bind
+`Solar.on(dem, radiusMetres)` or `Solar.on(new ElevationBand(dem, 1), radiusMetres)`
+for the second band. Keep the source open and stable. Each method accepts
+an output window. Its writer takes a final path or an initial `TerrainOutput`.
+See <<inputs,inputs>>, <<output,writing>> and <<recipes-solar,examples>>.
+
+All four rasters require a finite positive horizontal `--radius` in metres.
+Within that distance each ray follows the bilinear surface between cell
+centres. Buildings and trees matter only where present in the heights.
+Anything farther away is ignored. A missing centre always gives NoData.
+A required ray needs support to the full radius, even beyond an obstruction
+or output window. Missing heights and the true source edge can make it
+unknown. No curvature, refraction, solar disc, weather, reflected light
+or photovoltaic yield model is applied.
+
+A longer radius crosses more cells and increases overlap between blocks.
+Time series share midpoint directions across cells. Finer steps add rays.
+Diffuse light uses one horizon per sky bearing per cell for the whole
+period. When the buffered source exceeds the working budget each worker
+reads moving blocks. Reduce the window, worker count or time span if needed.
+
+include::solar/shadow-mask.adoc[leveloffset=+3]
+include::solar/position.adoc[leveloffset=+3]
+include::solar/sunshine-duration.adoc[leveloffset=+3]
+include::solar/irradiance.adoc[leveloffset=+3]
+include::solar/irradiation.adoc[leveloffset=+3]
+
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
@@ -320,3 +351,4 @@ include::recipes/visibility/lookout.adoc[leveloffset=+1]
 include::recipes/hydrology/runoff.adoc[leveloffset=+1]
 include::recipes/hydrology/catchments.adoc[leveloffset=+1]
 include::recipes/hydrology/drainage.adoc[leveloffset=+1]
+include::recipes/solar/sunlight.adoc[leveloffset=+1]
