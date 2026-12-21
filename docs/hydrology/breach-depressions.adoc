@@ -1,0 +1,47 @@
+[[breach-depressions]]
+= breach-depressions
+
+Cut a level drainage channel from each closed floor.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology breach-depressions <file-or-url> <output> [options]
+----
+
+.Java API
+[source,java]
+----
+var terrain = Hydrology.on(dem);
+var cut = terrain.breachDepressions();
+var limits = new BreachLimits(OptionalDouble.of(0.25), OptionalDouble.of(2));
+var limited = terrain.breachDepressions(limits);
+----
+
+[cols="2,3,2,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--max-depth` |Greatest lowering along one path (m) |Nonnegative |Unlimited
+|`--max-length` |Horizontal length including the last step (m) |Positive |Unlimited
+|===
+
+Use either or both inclusive limits. In Java use `OptionalDouble.empty()`
+to omit one.
+
+.Algorithm and output
+A closed floor consists of connected equal heights with no lower neighbour
+or <<hydrology,open edge>>. Start at its first cell reached by
+<<depression-depth,Priority-Flood>>. Follow the recorded predecessors to
+the first originally lower cell or an open edge, whichever comes first.
+The route minimises the highest elevation crossed on the way out.
+It can be longer or require more excavation than another route.
+
+Test both limits against the original path. Skip the entire path if a
+limit fails. There is no alternative search or automatic fill. For each
+accepted path lower higher cells to the floor height. Where paths overlap,
+keep the lowest proposed height. This may also drain a skipped floor.
+The `breached_elevation` band (m) retains the vertical CRS. Recheck
+remaining depth when limits apply.
+
+.Examples
+<<recipe-dam,Choose how to handle a dam>> and <<recipe-runoff,trace runoff in Solothurn>>.

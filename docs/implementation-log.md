@@ -1164,3 +1164,128 @@ bebilderte Beispiele pro Verfahren. Zwei Läufe von `./gradlew docImages`
 liefern 40 bytegleiche PNGs. Die vier neuen Bilder wurden visuell geprüft.
 Thoth Biblios Build 55 aus dem Arbeitsbaum liefert dieselben 40 Dateien.
 Alle 411 internen Verweise einschliesslich Navigation sind auflösbar.
+
+## T5.1 – Senken und Abfluss
+
+[Verfahren und Parameter](roadmap.md#t51--senken-und-abfluss), 21. Dezember 2026,
+Basis `8c3ac88`. macOS ARM64, Apple M5, Gradle 9.9.3, Temurin 25.0.5,
+Release 21. Installierte CLI, entpackte Distribution und
+[Runoff.java](../examples/hydrology/Runoff.java) mit Temurin 21.0.10
+geprüft. Keine neue Abhängigkeit. Gemeinsame Optionen mit
+`raster-java` bei `ba8ecb9` abgeglichen.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline docImages
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+```
+
+### Werte und Dateien
+
+225 JUnit-Tests im abschliessenden Lauf, alle erfolgreich. Handfälle
+für offene und geschlossene Mulden, gemeinsame Gerinne, Absenkungs-
+und Längengrenzen, D8-Gleichstände, zwei Abläufe auf einer Ebene,
+Richtungszyklen und Flächensummen. 25 kleine Zufallsraster mit festem
+Startwert gegen Erreichbarkeit bei jeder Höhenstufe. Nach vollständiger
+Füllung oder vollständigem Durchbruch blieben weder positive Tiefen noch
+innere Enden. Bei der 5er-Kette liefern drei Dateien 1,2 / 3,4 / 5,
+auch nach Wiederaufnahme. Die 33er-Kette über drei 16er-Blöcke endet bei 33.
+
+Zweites skaliertes Höhenband, zweites Richtungsband, beide
+Pixelkonventionen, EPSG 5728, Masken, NaN, endliches NoData,
+auslasslose Insel, vollständig fehlendes Raster und Unterbrechung geprüft.
+Der HTTP-Test mit lokalem Server lieferte denselben Ausschnitt wie die
+Datei. Geändertes ETag, ungültige Richtung ausserhalb des Fensters und
+Marker im Wertebereich der D8-Codes führen zum Abbruch. Die installierte
+CLI meldete falsche Optionen, Grenzen und bestehendes Ziel auf stderr
+mit Status 1. Die Prüfsumme der vorhandenen Datei blieb gleich.
+
+[Referenzvergleich](../src/test/reference/verify.py) mit GDAL 3.13.3
+und NumPy 2.5.3, zusätzlicher Lauf mit GDAL 3.12.3, NumPy 2.4.6 und
+RVT-Py 2.2.3 für die Reliefverfahren. Für Solothurn wiederholte
+Verbesserung der Überlaufhöhen und Verfolgung jedes einzelnen Abflusswegs.
+Beim Durchbruch die festgelegte Vorgängerwahl mit Python-Heap und
+umgekehrter Reihenfolge der Böden nachgerechnet. Alle 27 Karten mit
+je 70 180 Zellen stimmen in Gitter, Band, Einheit, Gültigkeit und
+Werten überein. Grösste Abweichung 0, keine abweichende Position.
+Die [Wertetabellen](roadmap.md#6-vorversuch-am-solothurner-geländemodell)
+gelten unverändert. Am Auslass 210/241 nach vollständiger Füllung
+35 280 Zellen und 8820 m² im Vollbild, per Fenster und per Bounds.
+
+### WhiteboxTools 2.4.0
+
+Separater Vergleich mit der macOS-ARM64-Version, `--max_procs=1`
+nach einem Threadfehler beim Füllen mit der Standardkonfiguration.
+Für beide Werkzeuge unkomprimierte Float64-Eingaben ohne Lücken,
+EPSG 2056, Ursprung 2600000/1200000, Zellen 0,5 × 0,5 m,
+NoData −9999. Testflächen waren eine 9 × 9 Rampe
+`100 − 0,25 × Spalte − 2 × Zeile`, das 5 × 5 Dammprofil aus der
+Roadmap und die unveränderten Höhen des Solothurner Ausschnitts.
+
+- `FillDepressions --fix_flats=false` stimmt auf Rampe und Damm überein.
+  In Solothurn hob WhiteboxTools 113 Zellen zusätzlich an, davon 32
+  am Rand. Maximum 0,04901123046875 m bei 38/0. Terrain hält alle
+  gültigen Randzellen offen. Mit einem ein Pixel breiten Aussenring
+  1 m unter dem Minimum in WhiteboxTools und anschliessendem Entfernen
+  des Rings stimmen alle Füllhöhen und daraus abgeleiteten Tiefen überein.
+- `D8Pointer` mit Standardcodes auf denselben gefüllten Höhen wie
+  `--flats stop` ergibt überall dieselbe Richtung. Mit `route` erhalten
+  7402 zusätzliche Zellen in Solothurn einen Pfeil über die Ebene.
+  Am Damm zeigt die Mitte nach Norden (128) statt zu enden (0).
+- `D8FlowAccumulation --pntr` mit `--out_type=cells` und
+  `--out_type="catchment area"` ohne Logarithmus und Clipping auf
+  identischen vollständigen Terrain-Richtungen mit `route` stimmt
+  in beiden Einheiten exakt überein. Zwei parallele Fünferketten
+  ergaben je 1 bis 5. Die zweite Zeile umgeht ein Problem mit
+  einzeiligen Whitebox-Ausgabedateien.
+- `BreachDepressions --fill_pits=false --flat_increment=0` ergibt
+  am Damm wie Terrain das Profil 9, 10, 10, 14, 14 m, maximale
+  Absenkung 1 m und Aushub 0,25 m³. Mit `--flat_increment=0.0001`
+  sinkt die zweite Höhe auf 9,9999 m und der Aushub steigt auf
+  0,250025 m³. Resttiefe in allen drei Fällen 0. Bei mehrdeutigen
+  Wegen gilt die dokumentierte Terrain-Regel. Für beliebige Durchbrüche
+  ist keine Gleichheit der beiden Strategien zugesichert.
+
+### Speicher und Laufzeit
+
+Temporäre Zähler in einer separaten Kopie des Rechenkerns, je Eingabe
+eine JVM, ein Warmlauf und drei Messungen im warmen Dateisystemcache.
+Ein bereits geöffneter Reader, pro Lauf ein vollständiges neues Ergebnis
+und eine neue Datei. Zeit bis zum letzten Leseblock, globale Rechnung und
+Schreiben einschliesslich Publikation in ms. Mediane je Spalte unabhängig,
+Gesamtzeit mit Minimum und Maximum. Durchsatz in Millionen Ausgabezellen/s.
+Spitzen-RSS in MiB laut `/usr/bin/time -l` für den gesamten Prozess
+einschliesslich anschliessender Wertkontrolle. Standardausgabe mit
+einem Worker. `-Xmx128m` ausser in der letzten Zeile mit `-Xmx512m`.
+
+| Fall | Lesen | Rechnen | Schreiben | Gesamt | Mio./s | RSS | Fenster | Max. Heap-Einträge / FIFO | Wegschritte |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| Solothurn, Durchbruch | 1,68 | 6,73 | 24,54 | 32,96 (32,59–40,61) | 2,13 | 139,1 | 2 | 2165 / 2 | 11 375 |
+| Gefälle, D8 | 4,83 | 21,93 | 26,59 | 53,31 (53,28–61,09) | 19,67 | 115,1 | 16 | 0 / 1 048 576 | 0 |
+| Ebene, D8 | 5,77 | 27,32 | 27,70 | 60,79 (57,68–63,94) | 17,25 | 115,5 | 16 | 0 / 4092 | 0 |
+| Gemeinsame Wege, Durchbruch | 6,18 | 105,58 | 31,38 | 143,08 (141,25–157,15) | 7,33 | 119,3 | 16 | 6135 / 2044 | 567 808 |
+| Gemeinsame Wege, 2000² | 22,49 | 412,59 | 118,29 | 553,33 (551,46–580,73) | 7,23 | 270,5 | 64 | 11 991 / 3996 | 4 130 936 |
+
+Synthetische Float64-GeoTIFFs mit Deflate, 1024² bzw. 2000² Zellen
+à 1 m². Gefälle 5 − 0,25 × Spalte, Ebene 5 m. Für gemeinsame Wege auf
+der Ebene den Rand auf 10 m setzen, am Westrand in der mittleren
+Zeile einen Auslass auf 0 m, alle 32 Zellen ab 16/16 einen Boden auf 1 m.
+Unter `-Xmx128m` scheitert 2000² auch bei Einzelausgabe 1 × 1 vor dem
+Einlesen mit 148 000 000 Byte Bedarf bei 65 011 712 Byte Budget.
+
+Jeder Lauf las genau einmal 70 180, 1 048 576 bzw. 4 000 000 Werte.
+Solothurn zusätzlich mit vier Workern, BigTIFF-COG, Deflate und
+Prädiktor 3. Gesamtmediane 37,63 ms (16 direkt), 28,47 ms (64 temporär)
+und 27,44 ms (256 direkt). Jeweils zwei gelesene Quellfenster und
+11 375 Wegschritte, alle erneut gelesenen Werte identisch.
+
+### Handbuch
+
+Alle vier [Rezepte](recipes/hydrology/runoff.adoc) mit Java und CLI
+ausgeführt. Zwei Läufe von `./gradlew docImages` lieferten für alle
+44 PNG-Dateien identische SHA-256. Die vier neuen Bilder geprüft.
+Lokaler Thoth-Biblios-Build aus dem Arbeitsbaum mit 120 eindeutigen IDs,
+477 internen Sprunglinks ohne fehlende Ziele und 44 eingebundenen Bildern
+identisch zu den Quelldateien. Die JVM meldet beim Start von Biblios
+Warnungen zu JRuby und nativem Zugriff.

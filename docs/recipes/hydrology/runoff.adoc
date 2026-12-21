@@ -1,0 +1,133 @@
+[[recipes-hydrology]]
+== Hydrology
+
+Run from the repository root with unused output names. The Java example
+creates the four small inputs under `build/` and reads the local Solothurn
+crop. The excerpts use the records and paths in `Runoff.java`. The shell
+commands use the same inputs.
+
+[source,bash]
+----
+./gradlew installDist
+javac -cp 'build/install/terrain/lib/*' -d build/runoff examples/hydrology/Runoff.java
+java -cp 'build/runoff:build/install/terrain/lib/*' Runoff
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-basin]]
+=== Measure a depression
+
+How much material would it take to raise the floor to its spill level?
+Four central cells at 10 m lie inside an 11 m rim. Compare a closed bowl
+with a second grid where a 10 m channel reaches the northern edge.
+Calculate the <<depression-depth,depth>> and <<fill-depressions,filled heights>>
+independently on each original.
+
+[source,java]
+----
+include::../../../examples/hydrology/Runoff.java[tag=basin,indent=0]
+----
+
+[source,bash]
+----
+for shape in bowl open; do
+  dem=build/hydro-$shape.tif
+  $terrain hydrology depression-depth "$dem" build/$shape-depth.tif
+  $terrain hydrology fill-depressions "$dem" build/$shape-fill.tif
+done
+----
+
+Each closed floor cell rises by 1 m. At 1 m² per cell the total is
+4 m³. The other floor can drain across a level path. All depths are zero.
+
+.The blue cells rise by 1 m. North is up. Gold marks the open floor and its channel to the edge.
+image::hydrology/basins.png[Original and filled heights and the rise in metres on two six by six grids,width=100%]
+
+[[recipe-dam]]
+=== Choose between raising a floor and cutting a dam
+
+A 10 m floor sits behind an 11 m dam. Compare <<fill-depressions,filling>>
+and <<breach-depressions,breaching>> along column 2, from a 9 m outlet
+in the north to the southern rim. The surrounding terrain is 14 m high.
+
+[source,java]
+----
+include::../../../examples/hydrology/Runoff.java[tag=dam,indent=0]
+----
+
+[source,bash]
+----
+dam=build/hydro-dam.tif
+$terrain hydrology fill-depressions "$dam" build/dam-fill.tif
+$terrain hydrology breach-depressions "$dam" build/dam-cut.tif
+$terrain hydrology breach-depressions "$dam" build/dam-limited.tif --max-depth 1 --max-length 1.9
+----
+
+Filling raises the floor to 11 m. Breaching lowers the dam to 10 m.
+Both change one cubic metre. The cut reaches the lower cell after two
+1 m steps. Limits of 1 m depth and 2 m length allow it. Reducing either
+to 0.9 m or 1.9 m respectively keeps the original profile.
+
+.Elevations at cell centres along the same 4 m profile. Orange shows each intervention. The limited cut follows the dark line.
+image::hydrology/dam.png[Elevation profiles in metres showing one raised floor cell and one lowered dam cell,width=100%]
+
+[[recipe-branches]]
+=== Combine two branches
+
+Five valid cells form a Y. Route both sides with <<flow-direction,D8>>,
+then <<flow-accumulation,accumulate>> the full map. Request only the
+outlet when writing area.
+
+[source,java]
+----
+include::../../../examples/hydrology/Runoff.java[tag=branches,indent=0]
+----
+
+[source,bash]
+----
+$terrain hydrology flow-direction build/hydro-branches.tif build/branches-d8.tif
+$terrain hydrology flow-accumulation build/branches-d8.tif build/branches-cells.tif
+$terrain hydrology flow-accumulation build/branches-d8.tif build/branches-area.tif --unit m2 --window 1,2,1,1
+----
+
+Each branch supplies two cells. The outlet contributes one more.
+Five cells of 6 m² give 30 m² even for this single output pixel.
+
+.White cells are missing. The two southern arrows turn diagonally towards the outlet at column 1 and row 2.
+image::hydrology/branches.png[Elevations in metres and D8 codes 8 then 4 and 16 leading to code zero with five contributing cells,width=100%]
+
+[[recipe-runoff]]
+=== Trace runoff in Solothurn
+
+How much can a proposed channel change drainage? Use the local 290 × 242
+swissALTI3D crop (2025, ©swisstopo, 0.5 m cells). Inspect
+<<depression-depth,depression depths>>, then compare the original surface
+and an unlimited <<breach-depressions,breach>>. Use the same
+<<flow-direction,flat routing>> and <<flow-accumulation,cell counts>>
+for both surfaces.
+
+[source,java]
+----
+include::../../../examples/hydrology/Runoff.java[tag=solothurn,indent=0]
+----
+
+[source,bash]
+----
+dem=examples/fixtures/solothurn.tif
+$terrain hydrology depression-depth "$dem" build/site-depth.tif
+$terrain hydrology breach-depressions "$dem" build/site-breached.tif
+$terrain hydrology flow-direction "$dem" build/site-original-d8.tif
+$terrain hydrology flow-direction build/site-breached.tif build/site-breached-d8.tif
+for model in original breached; do
+  $terrain hydrology flow-accumulation build/site-$model-d8.tif build/site-$model-cells.tif
+done
+----
+
+The deepest depression measures 0.7591 m. Subtracting breached heights
+from original heights reveals 4850 lowered cells. The largest count
+moves from 1158 at column 66, row 241 to 35 217 at column 210, row 241.
+This amounts to 8804.25 m² inside the crop. Channels are hypothetical.
+The crop excludes any upstream terrain beyond its border.
+
+.Top row shows rise and cut in metres on a shared square-root scale. Bottom row uses a common logarithmic scale in cells. Orange rings mark the largest counts on the southern source edge. North is up. ©swisstopo 2025.
+image::hydrology/solothurn.png[Depression and cut depths above two contributing area maps with the largest outlet moving east after breaching,width=100%]

@@ -7,6 +7,7 @@ Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
 Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
 Für einen oder mehrere Standorte berechnet Terrain Horizont, Sichtlinien und Sichtbarkeitskarten.
+Die Hydrologie ermittelt Senkentiefen, füllt oder durchbricht Senken und berechnet D8-Richtung und Abflussakkumulation.
 Für zwei Aufnahmen berechnet Terrain die Höhenänderung sowie Abtrag und Auftrag.
 Die Java-API liefert die Werte eines Fensters im Speicher oder schreibt
 GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfahren.
@@ -15,7 +16,7 @@ GeoTIFF, BigTIFF und COG in Kacheln. Die CLI `terrain` verwendet dieselben Verfa
 
 Das englische [Handbuch](https://edigonzales.github.io/terrain-java/terrain/main/) enthält die
 [Kommandoreferenz](https://edigonzales.github.io/terrain-java/terrain/main/#command-reference)
-mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen, Vermessung und Sichtbarkeit sowie
+mit CLI-Parametern und Java-Aufrufen für Morphometrie, Relief, Geländeveränderungen, Vermessung, Sichtbarkeit und Hydrologie sowie
 [bebilderte Rezepte](docs/recipes/index.adoc). Die Beispiele zeigen einen
 [synthetischen Hügel](docs/recipes/morphometry/slope.adoc) sowie Ausschnitte aus
 [swissALTI3D](docs/recipes/morphometry/local-terrain.adoc) und
@@ -116,7 +117,7 @@ terrain morphometry slope dem.tif parts --tile-files 2000,2000
 `--tile` bestimmt die internen TIFF-Blöcke. `--tile-files` schreibt
 separate georeferenzierte Dateien und lässt vollständig ungültige Kerne aus.
 Nur dabei kannst du mit `--start-tile` ab einer bestimmten ID fortsetzen.
-Bei teuren COGs mit Übersichten vermeidet `--cog-temp` die zweite
+Bei lokalen Verfahren mit COG-Übersichten vermeidet `--cog-temp` die zweite
 Berechnung durch eine temporäre BigTIFF-Datei im angegebenen Verzeichnis.
 
 ## Java-API
@@ -154,7 +155,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
 
 ## Voraussetzungen und Ergebnis
 
-- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit mindestens einem numerischen Höhenband.
+- Ein nordorientiertes GeoTIFF (lokal oder über HTTP(S)) mit einem numerischen Höhenband oder für die Akkumulation einem D8-Richtungsband.
   Das projizierte CRS muss im Katalog von `crs-java` als metrisch bekannt
   sein, etwa EPSG:2056. Ein deklarierter Höhenbezug muss auflösbar sein
   und Meter verwenden. Terrain setzt diese Einheiten voraus.
@@ -166,7 +167,7 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
   Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
 - Numerische Rasterausgaben enthalten Float64-Werte mit standardmässig NaN als NoData.
   Simple Red Relief und `mstp --color` liefern UInt8-RGBA mit transparenten Lücken. Das horizontale
-  CRS und die Pixelkonvention bleiben erhalten. Der Höhenbezug entfällt.
+  CRS und die Pixelkonvention bleiben erhalten. Nur aufgefüllte und durchbrochene Höhenmodelle behalten den Höhenbezug.
 
 ## Geländeveränderung, Abtrag und Auftrag
 
@@ -212,6 +213,37 @@ Ausschnitts. Jedes Rechteck braucht vier gültige Höhen. Für das Volumen
 gilt der Höhenbezug des DEM, hier LN02 laut Originalkachel. Die
 [Beispiele](docs/recipes/measurement/survey.adoc) zeigen auch eine
 angeschnittene Rampe und einen Sattel.
+
+## Senken und Abfluss
+
+```sh
+dem=examples/fixtures/solothurn.tif
+terrain hydrology depression-depth "$dem" depth.tif
+terrain hydrology fill-depressions "$dem" filled.tif
+terrain hydrology breach-depressions "$dem" breached.tif --max-depth 0.25 --max-length 2
+terrain hydrology flow-direction filled.tif direction.tif
+terrain hydrology flow-accumulation direction.tif cells.tif
+terrain hydrology flow-accumulation direction.tif area.tif --unit m2 --window 210,241,1,1
+```
+
+Die [Java-API](src/main/java/ch/so/agi/terrain/hydrology/Hydrology.java)
+verknüpft fertige Ergebnisse direkt. D8 verwendet genau das übergebene
+Höhenmodell. Auffüllen und Durchbrechen sind unabhängige Eingriffe.
+Alle gültigen Randzellen können entwässern. `--nodata-edge outlet`
+öffnet zusätzlich Zellen neben Datenlücken. Standard ist `barrier`.
+Auf Ebenen führt `--flats route` über die wenigsten Schritte zum Gefälle
+oder offenen Rand. `stop` beendet den Weg ohne tieferen Nachbarn.
+
+Für die Akkumulation das gesamte unskalierte Richtungsband verwenden.
+Die Codes beginnen im Nordosten bei 1 und verdoppeln sich im Uhrzeigersinn
+bis 128 im Norden. 0 ist ein gültiges Ende. Jede Zelle zählt sich selbst mit.
+Am Beispielauslass sind es 35 280 Zellen oder 8820 m² innerhalb der Quelle.
+
+Das ganze Quellraster muss in den Speicher passen. Fenster und Kacheln
+begrenzen nur die Ausgabe. Die globale Rechnung läuft einmal pro Aufruf.
+Für Richtung und Akkumulation gilt `--overview nearest`.
+Die [vier Rezepte](docs/recipes/hydrology/runoff.adoc) zeigen, wie die Wahl
+des Höhenmodells den Abflussweg beeinflusst.
 
 ## Sichtbarkeit
 

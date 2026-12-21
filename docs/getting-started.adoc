@@ -29,6 +29,8 @@ Use <<recipes-change,Change>> to map height differences and measure cut and fill
 Try <<recipes-measurement,Measurement>> for profiles, surface area, volume above a plane and contours.
 Use <<recipes-visibility,Visibility>> to check a sight line, find the horizon or count visible observers.
 
+Try <<recipes-hydrology,Hydrology>> to measure depressions and trace drainage to an outlet.
+
 Run `./gradlew docImages` from the repository root to rebuild all figures.
 The task runs the examples in a temporary directory and renders the actual
 results with Java2D. The inputs are local. Use the same JDK and system fonts

@@ -1,0 +1,33 @@
+[[fill-depressions]]
+= fill-depressions
+
+Raise depressions to their spill levels.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology fill-depressions <file-or-url> <output> [--max-depth <metres>] [options]
+----
+
+.Java API
+[source,java]
+----
+var terrain = Hydrology.on(dem);
+var filled = terrain.fillDepressions();
+var limited = terrain.fillDepressions(0.25);
+----
+
+.Algorithm and output
+The optional `--max-depth` is a nonnegative maximum rise in metres,
+unlimited by default. Group eight-connected cells with positive
+<<depression-depth,depth>> at the same spill level. Raise the entire
+group if its greatest depth is within the limit, including equality.
+Otherwise leave the group unchanged. Zero retains all original heights.
+
+The `filled_elevation` band (m) preserves the vertical CRS. Filling leaves
+flat surfaces. Use <<flow-direction,flat routing>> to cross them.
+Check residual depths after a limited fill. For actual volume sum the
+changes in height over valid cells and multiply by cell area.
+
+.Examples
+<<recipe-basin,Measure a depression>> and <<recipe-dam,choose how to handle a dam>>.

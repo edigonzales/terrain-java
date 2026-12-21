@@ -425,8 +425,171 @@ def visibility(root):
             print(name, site, expected.size, "identical visibility values")
 
 
+def hydrology(root):
+    """Full source, open perimeter. Derive spill levels by repeated relaxation."""
+    from collections import deque
+    from heapq import heapify, heappop, heappush
+    from math import hypot, inf
+
+    source = Path("examples/fixtures/solothurn.tif")
+    with gdal.Open(str(source)) as dem:
+        transform = dem.GetGeoTransform()
+        crs = dem.GetSpatialRef()
+        assert dem.GetRasterBand(1).GetMaskBand().ReadAsArray().all()
+        z = dem.ReadAsArray().astype(float)
+    rows, cols = z.shape
+    assert (cols, rows) == (290, 242) and transform == (2607550, .5, 0, 1228850, 0, -.5)
+    z = z.ravel()
+    steps = [(1,-1), (1,0), (1,1), (0,1), (-1,1), (-1,0), (-1,-1), (0,-1)]
+    neighbours = [[(i + y*cols+x, 1 << k, hypot(.5*x, .5*y)) for k, (x, y) in enumerate(steps)
+                   if 0 <= i%cols+x < cols and 0 <= i//cols+y < rows] for i in range(z.size)]
+    edge = [i for i, nb in enumerate(neighbours) if len(nb) < 8]
+    level = np.full(z.size, inf)
+    level[edge] = z[edge]
+    pending = deque(edge)
+    while pending:
+        i = pending.popleft()
+        for j, _, _ in neighbours[i]:
+            candidate = max(level[i], z[j])
+            if candidate < level[j]:
+                level[j] = candidate
+                pending.append(j)
+
+    def groups(mask, heights):
+        remaining = set(np.flatnonzero(mask).tolist())
+        while remaining:
+            group = [remaining.pop()]
+            for i in group:
+                for j, _, _ in neighbours[i]:
+                    if j in remaining and heights[i] == heights[j]:
+                        group.append(j)
+                        remaining.remove(j)
+            yield group
+
+    def check(name, command, path, expected, description, unit, *flags):
+        if command in ("fill-depressions", "breach-depressions"):
+            print(name, "changed", np.count_nonzero(expected != z), "volume", abs(expected-z).sum()*.25)
+        target = root / ("hydro-" + name + ".tif")
+        run([terrain, "hydrology", command, path, target, *flags], check=True)
+        with gdal.Open(str(target)) as result:
+            assert result.GetGeoTransform() == transform and result.GetSpatialRef().IsSame(crs)
+            band = result.GetRasterBand(1)
+            assert result.RasterCount == 1 and band.DataType == gdal.GDT_Float64
+            assert band.GetMaskBand().ReadAsArray().all() and np.isnan(band.GetNoDataValue())
+            assert band.GetDescription() == description and band.GetUnitType() == unit
+            assert band.GetScale() is None and band.GetOffset() is None
+            actual = band.ReadAsArray().ravel()
+            different = np.flatnonzero(actual != expected)
+            if different.size:
+                i = different[0]
+                diff = abs(actual-expected)
+                peak = np.argmax(diff)
+                raise AssertionError((name, different.size, "first", i%cols, i//cols,
+                                      "maximum", diff[peak], peak%cols, peak//cols))
+            print("hydrology", name, actual.size, "identical", flush=True)
+        return target
+
+    def flow(heights, route=True):
+        # Strict downhill steps first, then shortest paths on equal-height components.
+        codes = np.zeros(z.size)
+        targets = [-1] * z.size
+        distance = np.full(z.size, -1)
+        for i, nb in enumerate(neighbours):
+            slope, code, target = max((((heights[i]-heights[j])/d, c, j) for j, c, d in nb),
+                                      key=lambda item: item[0])
+            if slope > 0:
+                codes[i], targets[i], distance[i] = code, target, 0
+        distance[edge] = 0
+        if route:
+            layer = set(np.flatnonzero(distance == 0))
+            while layer:
+                following = set()
+                for i in layer:
+                    for j, _, _ in neighbours[i]:
+                        if distance[j] < 0 and heights[j] == heights[i]:
+                            distance[j] = distance[i]+1
+                            following.add(j)
+                layer = following
+            for i in np.flatnonzero(distance > 0):
+                targets[i], codes[i] = next((j, c) for j, c, _ in neighbours[i]
+                                             if heights[j] == heights[i] and distance[j] == distance[i]-1)
+        # Walk the entire downstream path from every start, without counting incoming links.
+        counts = np.zeros(z.size)
+        for i in range(z.size):
+            while i >= 0:
+                counts[i] += 1
+                i = targets[i]
+        assert counts[codes == 0].sum() == z.size
+        return codes, counts, distance < 0
+
+    def network(name, path, heights, route=True):
+        codes, counts, closed = flow(heights, route)
+        end = np.argmax(counts)
+        print(name, "ends", (codes == 0).sum(), "interior", (codes == 0).sum() - (codes[edge] == 0).sum(),
+              "peak", counts[end], "at", end%cols, end//cols)
+        arrows = check(name, "flow-direction", path, codes, "d8_direction", "1",
+                       *([] if route else ["--flats", "stop"]))
+        for mode, values, band, unit in [("cells", counts, "contributing_cells", "1"),
+                                         ("m2", counts*.25, "contributing_area", "m2")]:
+            check(name+mode, "flow-accumulation", arrows, values, band, unit, "--unit", mode)
+        if name == "filled-route":
+            for key, value in [("--window", "210,241,1,1"), ("--bounds", "2607655,1228729,2607655.5,1228729.5")]:
+                target = root / (name + key + ".tif")
+                run([terrain, "hydrology", "flow-accumulation", arrows, target, "--unit", "m2", key, value], check=True)
+                with gdal.Open(str(target)) as result:
+                    assert result.GetGeoTransform() == (2607655, .5, 0, 1228729.5, 0, -.5)
+                    np.testing.assert_array_equal(result.ReadAsArray(), [[8820]])
+                    assert counts[241*cols+210] == 35280
+        return closed
+
+    closed = network("raw", source, z)
+    check("depth", "depression-depth", source, level-z, "depression_depth", "m")
+    filled = check("filled", "fill-depressions", source, level, "filled_elevation", "m")
+    network("filled-route", filled, level)
+    network("filled-stop", filled, level, False)
+    limited = z.copy()
+    for group in groups(level > z, level):
+        if max(level[group]-z[group]) <= .25:
+            limited[group] = level[group]
+    path = check("limited", "fill-depressions", source, limited, "filled_elevation", "m", "--max-depth", ".25")
+    network("limited-route", path, limited)
+
+    # Reconstruct the proposed paths from independently known spill levels.
+    order = dict(zip(edge, range(len(edge))))
+    parent = {}
+    heap = [(level[i], order[i], i) for i in edge]
+    heapify(heap)
+    while heap:
+        _, _, i = heappop(heap)
+        for j, _, d in neighbours[i]:
+            if j not in order:
+                order[j] = len(order)
+                parent[j] = i, d
+                heappush(heap, (level[j], order[j], j))
+    paths = []
+    for floor in groups(closed, z):
+        start = i = min(floor, key=order.get)
+        path, length = [], 0
+        while i in parent and z[i] >= z[start]:
+            i, d = parent[i]
+            length += d
+            path.append(i)
+        paths.append((path, z[start], length))
+    for name, depth, length in [("cut", inf, inf), ("shallow", .25, inf), ("short", .25, 2)]:
+        result = z.copy()
+        for path, base, distance in reversed(paths):
+            if distance <= length and max(z[path])-base <= depth:
+                result[path] = np.minimum(result[path], base)
+        options = [] if depth == inf else ["--max-depth", str(depth)]
+        if length != inf:
+            options.extend(["--max-length", str(length)])
+        path = check(name, "breach-depressions", source, result, "breached_elevation", "m", *options)
+        network(name+"-route", path, result)
+
+
 with TemporaryDirectory() as directory:
     derivatives(Path(directory))
     differences(Path(directory))
     relief(Path(directory), args.relief)
     visibility(Path(directory))
+    hydrology(Path(directory))

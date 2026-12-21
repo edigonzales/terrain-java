@@ -25,6 +25,10 @@ In <<recipes-visibility,Visibility>>, <<recipe-ridge,look across a ridge>>,
 <<recipe-skyline,compare terrain and surface>>, <<recipe-pair,combine two viewpoints>>
 and <<recipe-reach,check curvature over 8 km>>.
 
+In <<recipes-hydrology,Hydrology>>, <<recipe-basin,measure a depression>>,
+<<recipe-dam,compare filling and breaching>>, <<recipe-branches,combine two branches>>
+and <<recipe-runoff,trace runoff in Solothurn>>.
+
 [[recipes-morphometry]]
 == Morphometry
 

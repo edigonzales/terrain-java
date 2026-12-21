@@ -1,0 +1,37 @@
+[[flow-direction]]
+= flow-direction
+
+Find one downhill neighbour on the supplied DEM. Conditioning is optional and explicit.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology flow-direction <file-or-url> <output> [--flats route|stop] [options]
+----
+
+.Java API
+[source,java]
+----
+var terrain = Hydrology.on(dem);
+var directions = terrain.flowDirection();
+var steepOnly = terrain.flowDirection(Flats.STOP);
+directions.write(output);
+----
+
+.Algorithm and output
+The dimensionless `d8_direction` band uses the <<hydrology,D8 codes>>.
+Choose the greatest positive drop divided by horizontal centre distance.
+Respect both cell dimensions and use the diagonal distance for corners.
+A downhill step takes precedence even on an open edge. Ties use the
+first neighbour clockwise from NE.
+
+With `--flats route` (default), use the fewest equal-height D8 steps
+to a downhill cell or open edge. Compare physical elevations exactly.
+Where several neighbours reduce that distance by one, use the same
+clockwise order. An open cell with no descent ends the path. Every
+cell on a flat without a drain also ends a path. With `--flats stop`
+all cells without a lower neighbour end the path regardless of gap rule.
+Ends have code 0. Write the full map for <<flow-accumulation,accumulation>>.
+
+.Examples
+<<recipe-branches,Combine two branches>> and <<recipe-runoff,trace runoff in Solothurn>>.

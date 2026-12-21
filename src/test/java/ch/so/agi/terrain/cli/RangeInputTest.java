@@ -173,4 +173,18 @@ class RangeInputTest {
     void timeoutClosesTheRequest() {
         assertThrows(IOException.class, () -> RasterReader.open(URI.create(url + "/timeout"), Duration.ofMillis(50)));
     }
+
+    @Test
+    void drainageReadsTheFullStableGridBeforeWriting() throws IOException {
+        var log = new ByteArrayOutputStream();
+        var stream = new PrintStream(log);
+        for (String mode : List.of("local", "ok", "changed")) {
+            String source = mode.equals("local") ? dir.resolve("source.tif").toString() : url + "/" + mode;
+            String[] args = {"hydrology", "flow-direction", source, dir.resolve(mode+".tif").toString(),
+                    "--window", "1,1,1,1"};
+            assertEquals(mode.equals("changed") ? 1 : 0, TerrainCli.run(args, stream, stream), log.toString());
+        }
+        assertEquals(-1, Files.mismatch(dir.resolve("local.tif"), dir.resolve("ok.tif")));
+        assertFalse(Files.exists(dir.resolve("changed.tif")));
+    }
 }

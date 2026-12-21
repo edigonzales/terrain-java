@@ -103,6 +103,7 @@ public final class DocImages {
             change(dir, "earthworks", Earthworks.solothurn(dir));
             SurveyImages.run(dir);
             VisibilityImages.run(dir);
+            RunoffImages.run(dir);
         } finally {
             try (var files = Files.list(dir)) {
                 for (Path file : files.toList()) Files.delete(file);

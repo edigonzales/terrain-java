@@ -1,0 +1,41 @@
+[[flow-accumulation]]
+= flow-accumulation
+
+Count upstream contributions including each target itself.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology flow-accumulation <file-or-url> <output> [--unit cells|m2] [options]
+----
+
+.Java API
+[source,java]
+----
+var directions = Hydrology.on(dem).flowDirection();
+var cells = Hydrology.flowAccumulation(directions);
+var area = Hydrology.flowAccumulation(directions, Unit.M2);
+area.write(window, output);
+----
+
+For an open direction file use `Hydrology.flowAccumulation(source)`,
+`Hydrology.flowAccumulation(source, band)` or
+`Hydrology.flowAccumulation(source, band, Unit.M2)`. Band 0 and
+`Unit.CELLS` are the defaults.
+
+.Algorithm and output
+Supply a complete <<flow-direction,D8 direction>> band. The unit must be
+absent or `1`, scale 1 and offset 0. Masked and missing cells contribute
+nothing. Invalid codes, arrows outside the grid or into gaps, and cycles
+anywhere on the grid abort the calculation.
+
+Each valid cell starts at one. Once all upstream neighbours have
+contributed, pass the entire count downstream. A zero code keeps its
+count. The sum at all ends equals the number of valid cells.
+`--unit cells` writes `contributing_cells` (unit `1`). With `--unit m2`,
+multiply the final counts by horizontal cell width times height for
+`contributing_area` (m²), also for point sampling. This measures area
+within the source. Discharge requires additional information.
+
+.Examples
+<<recipe-branches,Combine two branches>> and <<recipe-runoff,trace runoff in Solothurn>>.

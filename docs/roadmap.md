@@ -1,9 +1,10 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2 und T4 sind auf der JVM unter macOS ARM64
+**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4 und T5.1 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
 umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren,
-Höhendifferenz, Volumenbilanz sowie je vier Verfahren für Vermessung und Sichtbarkeit.
+Höhendifferenz, Volumenbilanz, je vier Verfahren für Vermessung und Sichtbarkeit
+sowie fünf Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss).
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -47,7 +48,7 @@ für zusätzliche Klassen oder Module.
 | [T3.1](#t31--geländeveränderung-abtrag-und-auftrag) | DEM of Difference, Abtrag und Auftrag | T0 |
 | [T3.2](#t32--vermessung) | Profile, Flächen, Volumen und Höhenlinien | T1, T3.1 |
 | [T4](#t4--sichtbarkeit) | Horizontprofil, Sichtlinie, einfache und kumulative Sichtbarkeit | T2.2, T2.3, T2.5, T3.2 |
-| [T5.1](#t51--senken-und-abfluss) | Senken, Abflussrichtung und D8-Akkumulation | T0 |
+| [T5.1](#t51--senken-und-abfluss) | Senkentiefe, Auffüllen, Durchbrechen, D8-Richtung und Akkumulation | T0, T2.5, T3.2 |
 | [T5.2](#t52--einzugsgebiete-und-gewässernetz) | Einzugsgebiete, Gewässernetz und Nässeindex | T1, T5.1 |
 | [T6.1](#t61--geomorphons-und-geländemassstäbe) | Geomorphons und Mehrskalenanalyse | T1, T2.2 |
 | [T6.2](#t62--erweiterte-hydrologie) | HAND und verteilte Abflussrichtungen | T5.2 |
@@ -122,7 +123,7 @@ Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T5.1 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T5.2 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -3663,32 +3664,509 @@ prüfen. Für T4 waren keine Änderungen an Nachbarprojekten nötig.
 
 ## T5.1 – Senken und Abfluss
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
-|---|---|---|
-| Senken | Auffüllen oder Durchbrechen, maximale Eingriffstiefe in m | Separater Aufruf, keine automatische Änderung vor D8. Grenze ≥ 0. |
-| Abfluss | Richtung und Akkumulation separat, Ausgabe als Zellzahl oder Fläche in m² | Zunächst D8, eigene Zelle mitzählen. Bei gleichem Gefälle feste Reihenfolge. |
+**[Umgesetzt und geprüft](implementation-log.md#t51--senken-und-abfluss).** Die erste
+globale Berechnung in Terrain Java behandelt ein vollständiges
+Höhenraster. Eine Aufbereitung ist eine fachliche Entscheidung.
+Ein gefülltes Gewässer, ein durchbrochener Damm und eine unveränderte
+Mulde können drei verschiedene Abflussnetze ergeben. Die Originalhöhen
+bleiben bei allen Aufrufen erhalten.
 
-Hier entsteht erstmals ein Bedarf für eine globale Verarbeitung des
-Abflussgebiets. Beginne mit einem nachvollziehbaren Verfahren im Speicher.
-Prüfe den Platzbedarf vor der Allokation. Ergänze eine plattenbasierte
-Variante erst für eine belegte Grössengrenze.
+| Verfahren in `terrain hydrology` | Eingabe | Ergebnisband | Einheit |
+|---|---|---|---|
+| `depression-depth` | DEM | `depression_depth` — nötige Anhebung bis zum Überlauf, sonst 0 | m |
+| `fill-depressions` | DEM | `filled_elevation` — auf Überlaufhöhe angehobenes DEM | m |
+| `breach-depressions` | DEM | `breached_elevation` — DEM mit eingeschnittenen Abflusswegen | m |
+| `flow-direction` | unverändertes, gefülltes oder durchbrochenes DEM | `d8_direction` — ein Zielnachbar oder 0 | 1 |
+| `flow-accumulation` | vollständiges D8-Richtungsraster | `contributing_cells` oder `contributing_area` einschliesslich der Zielzelle | 1 oder m² |
 
-1. Senken erkennen. Auffüllen und Durchbrechen als getrennte Verfahren
-   auf einem neuen Höhenraster anbieten. Offene Ränder, echte Senken,
-   NoData und erlaubte Eingriffstiefe festlegen.
-2. D8-Richtung nach stärkstem Gefälle mit korrekter Diagonaldistanz
-   ermitteln. Richtungscodes, Gleichstände, Ebenen, Auslässe und Senken
-   dokumentieren. Zyklen in übergebenen Richtungsrastern erkennen.
-3. Beiträge in Abflussreihenfolge akkumulieren. Zellenzahl einschliesslich
-   der eigenen Zelle und Einzugsfläche unterscheiden. Für eine BBOX die
-   ausserhalb zufliessenden Beiträge erhalten oder die fachliche
-   Begrenzung auf ein Teilgebiet explizit ausweisen.
+Die positive Tiefe identifiziert Senken. Das Binärbild folgt aus
+`depth > 0`. Füllvolumen ist die Summe der Tiefen mal Zellfläche.
+Für einen begrenzten Eingriff die **tatsächlichen** Höhenänderungen
+summieren. Keine automatische Korrektur vor D8, kein implizites
+Auffüllen nach einem Durchbruch. Abfluss über die Geländeoberfläche
+beschreibt weder Wassermengen noch Überflutungstiefen. Einzugsgebiete,
+Netze und TWI folgen in [T5.2](#t52--einzugsgebiete-und-gewässernetz),
+verteilte Abflüsse in [T6.2](#t62--erweiterte-hydrologie).
 
-**Abnahme.** Eine isolierte 1 m tiefe Senke mit 4 m² Grundfläche benötigt
-4 m³ Füllvolumen. Prüfe dieselbe Senke mit offenem Auslass. Eine Kette
-aus fünf Zellen über drei Kacheln liefert am Ende 5. Zwei je zwei Zellen
-lange Äste mit gemeinsamem Auslass liefern ebenfalls 5. Vergleiche mit
-WhiteboxTools nach Angleichung der Richtungscodes und Zählweise.
+### 1. Bedienung und Parameter
+
+Die ersten drei Befehle lesen unabhängig dasselbe DEM.
+Die letzten beiden verwenden bewusst die vollständig gefüllte Variante.
+
+```sh
+dem=examples/fixtures/solothurn.tif
+terrain hydrology depression-depth "$dem" depth.tif
+terrain hydrology fill-depressions "$dem" filled.tif
+terrain hydrology breach-depressions "$dem" breached.tif --max-depth 0.25 --max-length 2
+terrain hydrology flow-direction filled.tif direction.tif
+terrain hydrology flow-accumulation direction.tif cells.tif
+terrain hydrology flow-accumulation direction.tif area.tif --unit m2 --window 210,241,1,1
+```
+
+Java-API in [`Hydrology`](../src/main/java/ch/so/agi/terrain/hydrology/Hydrology.java).
+Die fünf Berechnungen liefern jeweils ein fertiges `Hydrology.Result`.
+Java kann damit ohne temporäre Dateien weiterrechnen.
+
+```java
+var terrain = Hydrology.on(dem);
+var depth = terrain.depressionDepth();
+var filled = terrain.fillDepressions();
+var directions = Hydrology.on(filled).flowDirection();
+var counts = Hydrology.flowAccumulation(directions);
+RasterSamples outlet = counts.samples(new Window(210, 241, 1, 1));
+directions.write(Path.of("direction.tif"));
+counts.write(TerrainOutput.file(Path.of("cells.tif")).withThreads(2), window);
+```
+
+```java
+var terrain = Hydrology.on(new ElevationBand(stack, 1), NoDataEdge.OUTLET);
+var limited = terrain.fillDepressions(0.25);
+var cut = terrain.breachDepressions(new BreachLimits(OptionalDouble.of(0.25), OptionalDouble.of(2)));
+var raw = terrain.flowDirection(Flats.STOP);
+var area = Hydrology.flowAccumulation(directionFile, 0, Unit.M2);
+area.write(window, Path.of("area.tif"));
+```
+
+| Verfahren | Java | CLI | Bedeutung, gültige Werte, Vorgabe |
+|---|---|---|---|
+| DEM-Verfahren | `on(RasterSource)`, `on(ElevationBand)` | `<file-or-url> --band <index>` | Lokale oder HTTP(S)-Quelle in Basisauflösung. Höhenband ab 0, Standard 0. |
+| Senken und D8 mit Weiterleitung über Ebenen | zusätzlich `NoDataEdge` bei `on` | `--nodata-edge barrier\|outlet` | `barrier` schliesst Lücken gegen Abfluss ab. `outlet` öffnet gültige Nachbarzellen zur Lücke hin. Standard `barrier`. |
+| Auffüllen | `fillDepressions(double maxDepthMetres)` | `--max-depth` | Grösste erlaubte Anhebung in m je zusammenhängender Senke. Endlich ≥ 0, ohne Angabe unbegrenzt. |
+| Durchbrechen | `BreachLimits.maxDepthMetres()` | `--max-depth` | Grösste erlaubte Absenkung einer Zelle je vorgeschlagenem Weg in m. Endlich ≥ 0, ohne Angabe unbegrenzt. |
+| Durchbrechen | `BreachLimits.maxLengthMetres()` | `--max-length` | Gesamter horizontaler Weg in m vom Start bis zum Ziel. Endlich > 0, ohne Angabe unbegrenzt. Beide Grenzen unabhängig kombinierbar. |
+| Richtung | `flowDirection(Flats)` | `--flats route\|stop` | `route` leitet über gleiche Höhen zu einem Gefälle oder offenen Rand weiter. `stop` beendet jeden Weg ohne tieferen Nachbarn. Standard `route`. |
+| Akkumulation | `flowAccumulation(RasterSource, int band, Unit)` oder `flowAccumulation(Result, Unit)` | `<file-or-url> --band <index>` | D8-Codes ab Band 0, Standard 0. Keine Höheneinheit, Skalierung oder automatische Erkennung des Eingabetyps. |
+| Akkumulation | `Unit.CELLS`, `Unit.M2` | `--unit cells\|m2` | Zellzahl als Standard oder horizontale Einzugsfläche in m². |
+| Alle | `Result.samples(Window)`, `write(Window, Path)`, `write(TerrainOutput, Window)` | `--window` oder `--bounds`, `<output>` | Nur Ausgabe begrenzen. Ohne Auswahl ganze Quelle. Für die gesamte Karte `samples()` und `write(Path)`. |
+| Alle Dateien | `TerrainOutput` | [Schreiboptionen](output.adoc) | Neue Datei oder Kachelverzeichnis. Für Richtungen und Akkumulation nur `--overview nearest`. |
+
+Die Kurzformen setzen die Vorgaben in Java. Für die Akkumulation
+genügen `flowAccumulation(directionFile)` bzw. `flowAccumulation(directions)`.
+Alle drei Varianten von `on` haben eine Form mit Randregel als letztem
+Argument. `BreachLimits` enthält zwei `OptionalDouble`.
+`breachDepressions()` setzt beide leer.
+Grenzen einschliesslich Gleichheit prüfen. Tiefe 0 lässt das DEM
+unverändert. Eine Tiefengrenze gilt ausschliesslich beim Eingriff.
+`depression-depth` zeigt stets den ganzen Befund. Bei `stop` endet
+auch eine Zelle neben einer Lücke ohne Gefälle mit Code 0, unabhängig
+von der Randregel. Keine Option für einen konstanten künstlichen
+Höhenversatz, keine Richtungsauswahl ausser D8 und kein `--compute-edges`.
+
+`on` bindet eine geprüfte Quelle. Sie bleibt bis zum Abschluss der
+Berechnung offen und unverändert. Das fertige Ergebnis hat ein eigenes
+Gitter und eigene Werte. `on(Result)` akzeptiert ausschliesslich
+aufbereitete Höhen, `flowAccumulation(Result)` ausschliesslich Richtungen.
+Ohne explizite Wahl die Randregel des Höhenergebnisses übernehmen.
+Bei Dateiübergabe die gewünschte Randregel erneut angeben.
+`samples` liefert eine veränderbare Kopie in Zeilenfolge.
+Eine Ausgabe oder Änderung dieser Kopie darf die nächste Rechnung
+nicht beeinflussen. Keine allgemeine Verarbeitungskette oder
+weitere Implementierung von `RasterSource`.
+
+### 2. Anschluss an den vorhandenen Code
+
+- [`Elevation.survey`](../src/main/java/ch/so/agi/terrain/internal/Elevation.java)
+  prüft DEM, Bandrolle, metrische Projektion, Höhenbezug und eindeutige
+  Z-Abbildung. Maske und NoData am Rohwert prüfen, dann Scale und Offset
+  genau einmal anwenden. Fehlende Höheneinheit und fehlendes vertikales
+  CRS wie in T4 auf stderr melden. Ungültige Zellen bleiben ungültig.
+- Für Richtungsdaten den Rohwert des gewählten Bandes lesen. Nur
+  numerisches, dimensionsloses Band (Einheit fehlt oder `1`),
+  Scale 1, Offset 0, kein RGB oder Alpha. Projektion, Meter und
+  Gitterlage wie beim DEM prüfen. Den gemeinsamen Teil der Band-
+  und Gitterprüfung aus `Elevation` erst beim zweiten Aufrufer lösen.
+  Keine Annahme «fehlende Höhenangabe bedeutet Meter» für Codes.
+- Ein Float64-Band je Ausgabe, intern NaN für fehlende Werte.
+  Bei den beiden neuen **Höhenmodellen** den vorhandenen Höhenbezug
+  und die Pixelkonvention erhalten. Mit `RasterGrid.of` die Lage des
+  Ausgabefensters neu bilden. Keine alte Z-Skalierung oder Bandumrechnung
+  mitschreiben. Für Tiefe, Richtungen und Akkumulation wie bei
+  `Elevation.horizontal` nur das horizontale CRS übernehmen.
+  Bandnamen gemäss Tabelle, Flächeneinheit im Dateiband `m2`.
+- [`TerrainCli`](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+  um Gruppe, fünf Befehle, Einzelhilfe und passende `OPTIONS` ergänzen.
+  Bei `flow-accumulation` gehört `--unit` in den befehlsspezifischen
+  Eintrag, damit der bisherige Parser für `SlopeUnit` unberührt bleibt.
+  Vor der lokalen Geländeberechnung verzweigen. `open`, `extent`,
+  `output`, `decimal` und die Auswahl von Enum-Werten weiterverwenden.
+  Argumentfolge und Schreibweise von `--band`, `--window`, `--bounds`
+  und den gemeinsamen Schreiboptionen mit der lokalen Hilfe und
+  [`RasterCli` bei `ba8ecb9`](https://github.com/edigonzales/raster-java/blob/ba8ecb92335bad54bd3f3643e2f097885fd9e738/src/main/java/ch/so/agi/raster/RasterCli.java)
+  abgeglichen. Terrain behält seine dokumentierten Schreibvorgaben.
+  Alle Indizes beginnen bei 0. Keine Aliasse.
+- [`Calculation`](../src/main/java/ch/so/agi/terrain/internal/Calculation.java)
+  und [`TerrainWriter`](../src/main/java/ch/so/agi/terrain/internal/TerrainWriter.java)
+  bekommen für die Ausgabe das **bereits berechnete** Gesamtergebnis.
+  `calculate` kopiert nur den angeforderten Block. Der Writer ersetzt
+  NaN beim Kodieren direkt im Puffer. Daher nie das Originalarray
+  herausgeben. Auch beim zweiten Lesedurchlauf eines direkten COGs,
+  bei `--cog-temp`, `--tile-files` und `--start-tile` bleibt es bei einer
+  globalen Rechnung je Aufruf. Ein fester Puffer um die Ausgabekachel
+  kann das Einzugsgebiet nicht erfassen.
+
+**Ausschnitte.** An derselben Zelle müssen Zellzahl und Einzugsfläche
+bei Vollbild, Fenster und BBOX übereinstimmen. Ein ausgeschnittenes Richtungsraster
+kann Pfeile über seinen Rand und unerkannte Zuflüsse von aussen haben.
+Beim CLI-Export solcher Ausschnitte oder Einzelkacheln auf stderr darauf
+hinweisen. Für die Weiterverarbeitung die vollständige Richtungskarte
+verwenden und erst die Akkumulation zuschneiden. Ein vorher mit
+`raster clip` ausgeschnittenes DEM definiert ein neues Rechengebiet
+mit eigenem offenem Rand. Verlorene Zuflüsse lassen sich daraus
+nicht rekonstruieren.
+
+### 3. Senken erkennen und behandeln
+
+**Rechengebiet.** Die acht Nachbarn eines Zentrums in fester Reihenfolge
+durchlaufen, auch diagonal über eine Ecke. Kein Umbruch zur nächsten
+Zeile. Jede gültige Zelle am echten Quellrand kann ausleiten. Bei
+`--nodata-edge outlet` gilt das zusätzlich für jede gültige Zelle mit
+mindestens einem ungültigen Nachbarn. In beiden Fällen fliesst kein
+Pfeil in eine ungültige Zelle. Bei `barrier` kann eine gültige Insel
+ganz ohne Auslass bleiben. Für die drei Senkenverfahren dann mit
+Quellspalte und -zeile sowie Hinweis auf die Randregel abbrechen.
+Ein vollständig ungültiges DEM ergibt ein vollständig ungültiges
+Raster. Eine einzeilige oder einspaltige Quelle besteht nur aus Rand.
+
+**Überlaufhöhe.** Für jede gültige Zelle i mit Höhe zᵢ ist Fᵢ das
+kleinste mögliche Maximum der Höhen entlang eines Wegs zu einem
+offenen Rand. Die Tiefe ist Fᵢ − zᵢ. Das erfasst auch verschachtelte
+Mulden. Die Tiefe gibt die vollständige Anhebung bis zur Entwässerung
+des Gebiets an. Ein lokaler Sattel kann tiefer liegen.
+
+1. [Priority-Flood nach Barnes, Lehman und Mulla](https://arxiv.org/abs/1511.04463)
+   an allen gültigen offenen Zellen starten. Diese in Zeilenfolge
+   mit F = z einfügen. Kleinste F zuerst entnehmen, bei Gleichstand
+   früheste Einfügung. Die Reihenfolge ist für den Durchbruch relevant.
+2. Jeden noch unbesuchten gültigen Nachbarn j in D8-Reihenfolge mit
+   Fⱼ = max(Fᵢ, zⱼ) einfügen und sofort als besucht markieren.
+   Das erste Erreichen genügt, weil spätere Entnahmen kein kleineres
+   F haben können. Für Durchbrüche den Vorgänger i und die
+   Einfügereihenfolge behalten. Die Vorgänger führen immer zu einer
+   früher eingefügten Zelle. Keine rekursive Suche.
+3. Erreichte und gültige Zellen zählen. Erst nach erfolgreicher Prüfung
+   Tiefe, Füllung oder Durchbruch ableiten. Für die Tiefe genügen
+   Subtraktion und Überlaufprüfung. Bereiche mit Tiefe 0 bleiben gültig.
+
+**Auffüllen.** Unbegrenzt direkt F ausgeben. Mit Tiefengrenze jede
+achtfach zusammenhängende Gruppe positiver Tiefe auf demselben
+Überlaufniveau betrachten. Nur wenn ihre grösste Tiefe höchstens
+`--max-depth` beträgt, die **ganze** Gruppe auf F anheben. Sonst
+unverändert lassen. Kein Abschneiden einzelner Tiefen, keine Neigung
+auf den entstandenen Ebenen. Die Ebenenregel von D8 übernimmt die
+Weiterleitung.
+
+**Durchbrechen.** Ein deterministischer Einschnitt entlang des
+Überlaufwegs. Die Entscheidung minimiert die höchste zu überwindende
+Geländehöhe zum offenen Rand. Sie garantiert weder den kürzesten Weg
+noch das kleinste Aushubvolumen.
+
+1. Auf dem ursprünglichen DEM zusammenhängende Bereiche exakt gleicher
+   Höhe suchen. Hat ein Bereich weder tieferen Nachbarn noch offenen
+   Rand, bildet er einen Senkenboden. Auch eine einzelne Tiefstelle zählt. Die zuerst von Priority-Flood erreichte Bodenzelle
+   bestimmt den Start. Damit entsteht je Boden ein Weg.
+2. Den Vorgängern bis zur **ersten ursprünglich tieferen** Zelle oder
+   bis zum offenen Rand folgen. Das zuerst erreichte Ziel einschliessen.
+   Auf der ganzen Strecke die Höhe höchstens auf die Starthöhe absenken.
+   Bereits tiefere Stellen bleiben erhalten. Ein ebenes Gerinne genügt
+   für `--flats route`.
+3. Vor der Änderung am Originalprofil die grösste nötige Absenkung und
+   die Summe der horizontalen Schrittlängen bis einschliesslich Ziel
+   prüfen. Überschreitet der Weg eine Grenze, entfällt er vollständig.
+   Keine Suche nach einem Ersatzweg. Zugelassene Wege im Ergebnis
+   über das Minimum kombinieren. Überschneidungen ändern die Prüfung
+   der anderen Kandidaten nicht. Jeder Eingriff bezieht sich auf das
+   Original. Eine abgewiesene Senke kann durch einen anderen zulässigen
+   Weg mitentwässert werden.
+4. Nach unbegrenzter Aufbereitung muss bei `route` auf jedem gültigen
+   Weg ein offener Auslass erreichbar sein. Bei gesetzten Grenzen
+   verbleibende Senken ausweisen, etwa durch erneute Tiefenberechnung.
+   Die künstliche Rinne beschreibt eine Modellannahme. Durchlässe und
+   tatsächliche Gewässerlagen sind aus dem DEM allein nicht bekannt.
+
+### 4. D8-Richtung und Akkumulation
+
+**Kodierung und Gleichstand.** Die Reihenfolge beginnt im Nordosten und
+läuft im Uhrzeigersinn. Der zuerst geprüfte Nachbar gewinnt bei exakt
+gleichem positivem Gefälle. Die Codes entsprechen der Standardbelegung
+von [WhiteboxTools D8Pointer](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/d8_pointer.rs).
+Keine automatische Umschaltung auf die ebenfalls gebräuchliche
+ESRI-Belegung. Dieselben Zahlen können dort andere Nachbarn bezeichnen.
+
+| NW | N | NE |
+|---:|---:|---:|
+| 64 | 128 | 1 |
+| 32 (W) | 0 (Ende) | 2 (O) |
+| 16 (SW) | 8 (S) | 4 (SO) |
+
+1. Für jede gültige Zelle das grösste **positive** Gefälle
+   `(zᵢ − zⱼ) / Distanz` unter gültigen Nachbarn wählen. Horizontal
+   gilt `stepX`, vertikal `−stepY`, diagonal `hypot(stepX, −stepY)`.
+   Das gilt auch am offenen Rand. Nur ohne tieferen Nachbarn endet
+   der Weg dort mit Code 0. Bei `stop` gilt das überall.
+2. Bei `route` alle Zellen mit positivem Gefälle und alle offenen
+   Randzellen als Startzellen mit Abstand 0 markieren. Über gleich hohe
+   gültige Nachbarn per Breitensuche die kleinste **Zahl der D8-Schritte**
+   zu einer solchen Zelle ermitteln. Die Distanz auf einer Ebene ist
+   topologisch. Für jede Zelle mit Abstand d > 0 in einem zweiten
+   Durchlauf den ersten gleich hohen Nachbarn mit Abstand d − 1 wählen.
+   Damit hängt die Richtung bei mehreren Abläufen allein von der
+   dokumentierten Reihenfolge ab. Höhen exakt in konvertierten Metern
+   vergleichen. Keine Toleranz oder Rundung der Höhen.
+3. Hat eine Ebene keinen Ablauf, erhalten alle ihre Zellen 0. Ein
+   solches Ende im Innern speichert seine Beiträge. Es entsteht kein
+   künstlicher Sammelpunkt. Code 0 an einem offenen Rand steht für
+   einen Auslass. In einer gültigen Insel ohne offenen Rand kann D8
+   weiterhin die Wege bis zu den lokalen Enden bestimmen. Jeder Schritt
+   verringert entweder die Höhe oder bei gleicher Höhe den Abstand
+   zum Ablauf. Damit ist der erzeugte Graph zyklenfrei.
+4. Vor der Akkumulation das gesamte ausgewählte Richtungsband prüfen.
+   Nur 0 und die acht obigen Codes sind gültig. Maske und deklariertes
+   NoData zuerst anwenden. Mehrdeutige NoData-Marker aus der Codetabelle,
+   nicht deklarierte unendliche Werte, Bruchwerte, kombinierte Richtungen, Pfeile aus dem Quellgitter
+   oder in eine Lücke ablehnen. Fehler mit Spalte, Zeile und problematischem
+   Wert melden. Ein eingelesener Code 0 ist auch im Innern ein gültiges Ende.
+5. Je gültiger Zelle einen Beitrag 1 und die Anzahl direkter Zuflüsse
+   initialisieren. Alle Zellen ohne Zufluss in eine FIFO-Warteschlange
+   legen. Beim Entnehmen den gesamten Zähler einmal zum Ziel addieren
+   und dessen offene Zuflüsse um eins vermindern. Bei 0 einreihen.
+   Endzellen behalten ihren Zähler. Falls weniger Zellen verarbeitet
+   wurden als gültig sind, einen Zyklus mit einer beteiligten
+   Quellposition melden. Keine Teilausgabe, auch wenn der Zyklus
+   ausserhalb des angeforderten Fensters liegt.
+6. Die Summe aller Endzähler muss der gültigen Zellzahl entsprechen.
+   Die *eigene* Zelle zählt mit. Für `m2` erst nach der Akkumulation
+   mit `stepX × (−stepY)` multiplizieren. Die horizontale Zellfläche
+   gilt auch bei PixelIsPoint. Ein Beitrag ist immer eine volle
+   Rasterzelle. Keine Umrechnung in Durchfluss oder spezifische Fläche.
+
+### 5. Speicher und Grenzen
+
+Eine globale Rechnung je Verfahren im Hauptspeicher. Höhe und Ergebnis
+liegen in Zeilenfolge. Aus der Quelle blockweise das eine Band und
+bei Bedarf die Maske lesen. Kein vollständiges zusätzliches Rohbild.
+Die aufwendige globale Reihenfolge bleibt seriell. `--threads` begrenzt
+wie bisher die Zeilenarbeiter bei der Ausgabe über `Calculation.rows`.
+Schreibblöcke ändern weder Reihenfolge noch Grenzen des Rechengebiets.
+
+- Vor dem ersten grossen Lesezugriff mit geprüfter `long`-Arithmetik
+  `N = Breite × Höhe` der **gesamten Quelle** berechnen, je Array
+  höchstens `Integer.MAX_VALUE − 8` Elemente. Rohfenster, gleichzeitig
+  lebende Arrays, Masken und Zielpuffer je Phase auflisten. Für die
+  Berechnung höchstens den halben JVM-Heap verplanen. Arrayköpfe,
+  Einlesepuffer und Ersatzpuffer reservieren. Bei einem übergebenen
+  Ergebnis dessen Speicher berücksichtigen. Vom Aufrufer zusätzlich
+  festgehaltene Raster in der Dokumentation erwähnen.
+- Planungswerte pro Zelle bei primitiven Arrays. Höhe und Überlaufhöhe
+  je 8 Byte, Index-Heap und Einfügereihenfolge je 4 Byte. Das ergibt
+  24 Byte für Priority-Flood. Für Durchbrüche zusätzlich 4 Byte für
+  den Vorgänger und 8 Byte für das Ergebnis. Den geleerten Index-Heap
+  als Warteschlange für die Bodensuche verwenden. Mit Besuchsmarkierung
+  rund 37 Byte je Zelle. Vergleiche Schlüssel im Heap über F und
+  Einfügereihenfolge. Keine Objekte je Rasterzelle. Für die Richtung
+  genügen Höhen, Ergebnis, Abstand und Warteschlange (24 Byte).
+  Akkumulation mit Float64-Codes und Zählern, einem Byte Zuflusszahl
+  und einer Indexwarteschlange benötigt 21 Byte. Alle möglichen
+  Zellzahlen sind unter der Arraygrenze in Float64 exakt.
+- Beispiel 2000 × 2000 bei 37 Byte pro Zelle ergeben schon 148 MB
+  vor Reserven. Unter `-Xmx128m` muss ein solcher Auftrag vorab
+  mit Verfahren, Dimensionen, Bedarf und Budget scheitern. Mehr Heap
+  oder ein bewusst neu abgegrenztes Quellgebiet nennen. Ein kleineres
+  Ausgabefenster spart nur Ausgabespeicher. Bei der Dateiausgabe
+  zusätzlich die tatsächliche Grösse von `--tile-files` prüfen.
+  Unterbrechung auch im Heap, auf langen Wegen und in den
+  Warteschlangen abfragen. Nicht darstellbare Höhen, Differenzen,
+  Distanzen, Gefälle und Flächen als Fehler melden.
+- Richtungs- und Akkumulationslauf sind linear in N. Priority-Flood
+  benötigt höchstens O(N log N). Für den Durchbruch kommt die Summe
+  aller verfolgten Weglängen in Schritten hinzu. Viele Böden können
+  dieselben langen Abschnitte berühren. Diesen Fall eigens messen.
+  Eine Plattenlösung, eine zusätzliche Suchstruktur oder parallele
+  Abflussberechnung erst bei nachgewiesenem Bedarf planen.
+
+### 6. Vorversuch am Solothurner Geländemodell
+
+Am 21. Dezember 2026 lokal mit Python, GDAL 3.13.3 und NumPy 2.5.3.
+[swissALTI3D 2025](../examples/fixtures/README.md), ©swisstopo,
+`examples/fixtures/solothurn.tif`, SHA-256
+`9bb8459a28eefa01d4ccaa105d389433fef634da416c69495303e034940e1569`.
+EPSG 2056, West 2607550, Nord 1228850, 290 × 242 gültige Zellen
+à 0,5 × 0,5 m, Band 0. Offener Quellrand, D8 mit `route`, soweit
+nicht anders vermerkt. Alle Positionen als Spalte/Zeile ab 0.
+
+**Rechenweg für Sollwerte.** Für F am Rand mit den Originalhöhen,
+im Innern mit unendlich beginnen. Verbesserungen von i nach j über
+`max(Fᵢ, zⱼ)` in einer einfachen Warteschlange bis zum Stillstand
+weitergeben. Zellen dürfen dabei mehrfach besucht werden. Alle
+Überlaufhöhen stimmten mit einem zweiten Durchlauf über einen stabilen
+Prioritäts-Heap überein. Der zweite Lauf bestimmte die Vorgänger für
+den Durchbruch. Für die Akkumulation von jeder gültigen Startzelle
+den ganzen Weg einzeln verfolgen und an jeder besuchten Zelle 1
+addieren. Diese Rechnung ist unabhängig von der
+Akkumulation in Zuflussreihenfolge. Für die konkrete Durchbruchwahl
+verwenden Vorversuch und Java-Kern dieselbe Regel.
+
+**Senken.** 2173 zusammenhängende Füllbereiche und 2773 geschlossene
+Böden. Ein Füllbereich kann mehrere Böden enthalten. Grösste Tiefe
+0,759124755859375 m bei 77/135. Dort steigt die Höhe von
+450,81671142578125 auf 451,575836181640625 m. Für den Durchbruch
+insgesamt 11 375 geprüfte Wegschritte, höchstens 64 je Kandidat.
+
+| Eingriff | Zugelassene Bereiche bzw. Wege | Geänderte Zellen | Betrag des Volumens in m³ |
+|---|---:|---:|---:|
+| Auffüllen | 2173 | 7382 | 45,271690368652344 |
+| Auffüllen bis 0,25 m | 2170 | 7064 | 33,57395935058594 |
+| Durchbrechen | 2773 | 4850 | 32,001495361328125 |
+| Durchbrechen bis 0,25 m | 2769 | 4780 | 22,961769104003906 |
+| Durchbrechen bis 0,25 m und 2 m Weg | 1849 | 2227 | 4,5561981201171875 |
+
+| Höhenraster | Endzellen gesamt | Davon innen | Grösste Zellzahl | Position |
+|---|---:|---:|---:|---|
+| Unverändert | 2909 | 2778 | 1158 | 66/241 |
+| Aufgefüllt | 147 | 0 | 35280 | 210/241 |
+| Aufgefüllt mit `--flats stop` | 7549 | 7402 | 1160 | 66/241 |
+| Aufgefüllt bis 0,25 m | 158 | 11 | 34083 | 210/241 |
+| Durchbrochen | 150 | 0 | 35217 | 210/241 |
+| Durchbrochen bis 0,25 m | 154 | 4 | 35000 | 210/241 |
+| Durchbrochen bis 0,25 m und 2 m Weg | 1074 | 925 | 1878 | 224/226 |
+
+Die Endzähler summieren sich in jeder Variante zu 70 180.
+Am Auslass 210/241 ergibt das gefüllte Modell 8820 m². Das muss
+auch für `--window 210,241,1,1` und
+`--bounds 2607655,1228729,2607655.5,1228729.5` gelten. Die Fläche
+erfasst nur den Beitrag **innerhalb der gelieferten Quelle**. Der kleine
+Ausschnitt erlaubt keine Aussage über das vollständige natürliche
+Einzugsgebiet. Der [Referenzlauf](../src/test/reference/verify.py) bestätigt alle Tabellenwerte der Ergebnisraster.
+
+### 7. Umsetzung und Abnahme
+
+Die fünf Schritte einzeln mit einem Handbeispiel beginnen. Jeweils
+Berechnung, Java-Aufruf, CLI, Fehlermeldungen und Referenz gemeinsam
+fertigstellen. Die [gemeinsame Abnahme](#gemeinsame-abnahme) gilt
+zusätzlich. Nur T5.1 bearbeiten.
+
+1. **Senkenbefund.** Den globalen Leseweg, Budgetprüfung und Ausgabe
+   für `depression-depth` anlegen. Priority-Flood auf kleinen Rastern
+   gegen die Erreichbarkeit vom Rand bei jeder vorkommenden Höhenstufe
+   prüfen. Eine Zelle erhält F bei der ersten Stufe, auf der sie
+   über gleich hohe oder tiefere Zellen erreichbar wird.
+2. **Füllung.** Aus F das neue DEM bilden, Gruppengrenze anwenden.
+   Unbegrenzte Füllung ist idempotent, die anschliessende Tiefe überall
+   0 auf gültigen Zellen. Physische Höhen und Höhenbezug nach dem
+   Schreiben erneut prüfen.
+3. **D8 und Akkumulation.** Zuerst alle acht Richtungen und Gleichstände,
+   dann Ebenen und Enden prüfen. Den vollständigen Graphen validieren
+   und die beiden Einheiten aus denselben Zählern ableiten. Eine
+   Kette über die Java-Ergebnisse und über erneut geöffnete Dateien
+   muss dieselben Resultate liefern.
+4. **Durchbruch.** Vorgänger nur hier speichern. Auswahl, Grenzen und
+   gemeinsame Wege am Original messen. Die erzeugten Höhen dürfen
+   nirgends steigen. Mit Tiefe, D8 und Akkumulation nachprüfen, ob
+   die beabsichtigten Abläufe funktionieren. Nach unbegrenztem
+   Durchbruch muss die erneute Senkentiefe überall 0 sein.
+5. **Gesamtabnahme.** Realdaten, WhiteboxTools, Speicher, Distribution
+   und Handbuch prüfen. Ergebnisse und verbleibende Abweichungen im
+   [Etappenprotokoll](implementation-log.md) festhalten. Erst danach
+   den Stand am Anfang der Roadmap aktualisieren.
+
+| Analytischer Test | Erwartung |
+|---|---|
+| 6 × 6 Zellen à 1 m², alle 11 m, mittlere 2 × 2 auf 10 m | Vier Tiefen von 1 m, sonst 0. Füllvolumen 4 m³. Bei Grenze 1 m vollständig füllen, direkt darunter gar nicht. |
+| Dieselbe Mulde, zusätzlich 2/1 und 2/0 auf 10 m | Offener Auslass. Tiefe, Füllung und Durchbruch ergeben keine Änderung. |
+| Ein Bodenpixel auf 9 m in der geschlossenen Mulde | Bei 1 m Grenze bleibt die ganze Gruppe unverändert. Bei 2 m Grenze sind es 5 m³ Füllung. |
+| 5 × 5 auf 14 m, 2/2 auf 10 m, 2/1 auf 11 m, 2/0 auf 9 m, Zellschritt 1 m | Füllung hebt nur 2/2 auf 11 m. Durchbruch senkt nur 2/1 auf 10 m. Weg 2 m, Absenkung 1 m. Jede Grenze einzeln knapp unterschreiten und auf Gleichheit prüfen. |
+| Zwei gleich hohe Überläufe, verschachtelte Mulden und zwei Böden mit gemeinsamem Weg | Vorgänger und Start von Hand bestimmen. Gleiche Ausgabe bei umgekehrter Bearbeitung der Böden. Absenkungen nie addieren. |
+| Lücke neben der Mulde, gültige Insel hinter geschlossenem NoData-Ring | `barrier` bewahrt die Mulde und meldet die auslasslose Insel bei Senkenverfahren. `outlet` öffnet beide. Maske und Rohmarker gleich behandeln. |
+| Zentrum 10 m, Ost 8 m, Süd 7,5 m, übrige Nachbarn 10 m, Zellschritte 2 × 3 m | Ost gewinnt mit 1 gegen 2,5/3. Bei Süd 7 m gewinnt ebenfalls Ost durch Reihenfolge. Nordost 6 m gewinnt mit 4/√13. |
+| Ebene mit zwei Abläufen, isolierter Flachboden und reine Ebene bis zum Rand | Kleinste Schrittzahl und feste Richtung bei Gleichstand. Innen ohne Ablauf 0. Auf der offenen Ebene erreicht jeder Weg den Rand. Bei `stop` überall 0 auf der reinen Ebene. |
+| Fünf fallende Zellen in einer Zeile, `--tile-files 2,1` | Codes 2,2,2,2,0. Drei Dateien mit 1,2 / 3,4 / 5. Zusätzlich 33 fallende Zellen über drei interne 16er-Blöcke. |
+| Zwei Äste zu je zwei Zellen, gemeinsames Ende, 2 × 3 m Zellschritt | Codes je Zeile `8,NaN,8`, `4,NaN,16`, `NaN,0,NaN`. Am Ende 5 Zellen bzw. 30 m², auch bei Ausgabe nur dieser Zelle. |
+| Pfeil zum Nachbarn über den Zeilenrand, in eine Lücke, Code 3, 1,5, Zyklen aus zwei oder mehr Zellen | Fehler vor der Ausgabe. Auch einen vom Fensterausschnitt getrennten Zyklus und einen gültigen Zulauf zum Zyklus testen. |
+
+**Genauigkeit.** Gültigkeit, Zellzahlen, Richtungen und geänderte
+Positionen exakt vergleichen. Überlauf- und Eingriffshöhen werden aus
+Eingabehöhen ausgewählt. Für die binär exakt darstellbaren Testfälle
+auch Tiefen und Flächen exakt prüfen. Sonst bei abweichender
+Gleitkommareihenfolge für abgeleitete Grössen höchstens
+`10⁻¹² × max(1, |Referenzwert|)` in der jeweiligen Einheit.
+Entscheidungen an Grenzen, Gefällegleichstände und Ebenen immer ohne
+Epsilon prüfen. In [`verify.py`](../src/test/reference/verify.py)
+die komplette Solothurner Rechnung aus Abschnitt 6 mit allen
+Rasterwerten, Masken und Metadaten nachstellen. Je Raster Zahl,
+Betrag und erste Position der Abweichungen melden.
+
+**Ausgabe und Fehler.** Je Parameter Standard, explizite Vorgabe,
+wirksame Variante und ungültige Eingabe in Java und installierter CLI.
+Zweites skaliertes Höhenband und zweites unskaliertes Richtungsband,
+beide Pixelkonventionen, vertikales CRS, internes Maskenloch, NaN,
+endliches NoData, negative Höhen und ein vollständig ungültiges Raster prüfen.
+Richtungscode 0 und gültige Nulltiefen müssen in Einzelkacheln erhalten
+bleiben. Für Richtungsdateien alle neun Codes als NoData-Marker
+vorab ausschliessen, auch wenn ein Code im Ausschnitt nicht vorkommt.
+Weitere NoData-Kollisionen vor dem Publizieren erkennen, bei
+Einzeldateien vor dem ersten Teilbild über das gewählte Ausgabefenster
+prüfen. TIFF-Blöcke 16, 64, 256, ungerade Fenster, mehrere Threadgrenzen,
+COG direkt und temporär, Einzelkacheln samt Wiederaufnahme, lokale und
+veränderte HTTP-Quelle, Interrupt und bestehendes Ziel abdecken.
+Die Summe aller Endzähler am vollständigen Raster kontrollieren.
+
+**WhiteboxTools.** Der separate [Vergleich mit v2.4.0](implementation-log.md#whiteboxtools-240)
+belegt den Einfluss der offenen Ränder und der Weiterleitung auf Ebenen.
+Für eine Wiederholung die gleichen Eingaben und Optionen verwenden.
+
+- [FillDepressions](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/fill_depressions.rs)
+  ohne künstliches Gefälle mit der unbegrenzten Füllung vergleichen.
+  Tiefe aus der Differenz zum Original bilden. Dateipräzision vor dem
+  Vergleich angleichen.
+- `D8Pointer` in Standardbelegung gegen `--flats stop` prüfen.
+  Bei `route` abweichende Wege über Ebenen separat lokalisieren.
+  Anschliessend **derselbe** vollständige Richtungsdatensatz in beiden
+  Werkzeugen. [D8FlowAccumulation](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/d8_flow_accum.rs)
+  mit `--pntr`, einmal `--out_type=cells`, einmal
+  `--out_type="catchment area"`. Kein Logarithmus, kein Clipping.
+  Zählweise zuerst an den fünf Zellen bestätigen. So bleibt ein
+  Unterschied der Richtungswahl von einem Zählfehler unterscheidbar.
+- [BreachDepressions](https://raw.githubusercontent.com/jblindsay/whitebox-tools/v2.4.0/whitebox-tools-app/src/tools/hydro_analysis/breach_depressions.rs)
+  verwendet eine eigene Durchbruch- und Füllstrategie. Am eindeutigen
+  Auslass Verlauf, maximale Absenkung, Volumen und verbleibende
+  Senken prüfen. Optionale Höheninkremente und Füllschritte offenlegen.
+  Unterschiede am konkreten Profil erklären. Für die exakten Terrain-Werte
+  gelten der Handfall und die definierte Vorgängerwahl.
+
+**Last.** Zuerst die Werte prüfen. Dann auf dem lokalen DTM und
+erzeugten Float64-Gittern mit Gefälle, grosser Ebene und vielen
+gemeinsamen Durchbruchwegen messen. Unter `-Xmx128m` mit 1024 × 1024
+beginnen, Ablehnung oberhalb des Budgets und grösseren Lauf mit
+ausreichendem Heap prüfen. Lesen, globale Rechnung und Schreiben
+getrennt messen. Ein Warmlauf, drei Wiederholungen, Median, Streuung,
+Zellen pro Sekunde, Heap, Spitzen-RSS, Zahl gelesener Fenster und
+Werte, maximale Warteschlange und verfolgte Wegschritte protokollieren.
+Denselben Auslass im Einzelpixel und im Vollbild vergleichen.
+Mehrere Kachelgrössen, Threadgrenzen und beide COG-Wege dürfen
+keine wiederholte globale Berechnung auslösen.
+
+### 8. Handbuch und Beispiele
+
+Englische Referenz unter `docs/hydrology/` mit gemeinsamer Codetabelle,
+Skizze der acht Nachbarn, Bedeutung von 0 und NoData, Randregeln,
+Speichergrenze und Hinweis zur Gebietsabgrenzung. Referenz und Rezepte
+unter `docs/recipes/hydrology/` gegenseitig verlinken. README, Javadoc,
+Hilfe, `docs/master.adoc`, Einstieg, Ausgabe und Rezeptindex gemeinsam
+nachführen. Vier Aufgaben ergeben je zwei bebilderte Beispiele pro Verfahren.
+
+| Aufgabe | Verfahren und prüfbares Bild |
+|---|---|
+| Eine Mulde vermessen | `depression-depth`, `fill-depressions`. Geschlossene und offene Mulde, Höhen und Fülltiefe in m, 4 m³ gegenüber 0 m³. |
+| Einen Damm behandeln | `fill-depressions`, `breach-depressions`. Profil vor und nach beiden Eingriffen mit identischen Achsen. Wirkung der Tiefen- und Weggrenze. |
+| Zwei Äste zusammenführen | `flow-direction`, `flow-accumulation`. Synthetisches Gefälle mit beschrifteten D8-Pfeilen, Zellzahlen und Fläche am Auslass. |
+| Einen Abflussweg in Solothurn verfolgen | `depression-depth`, `breach-depressions`, `flow-direction`, `flow-accumulation`. Senkentiefen, Einschnitte und vergleichbare Karten der Akkumulation vor und nach dem Durchbruch. Auslass und Quellrand markieren. ©swisstopo 2025. |
+
+Je Rezept ausführbares Java unter `examples/hydrology/`, gleiche
+CLI-Eingabe, erwartete Werte, Einheit, Bildlegende und Alt-Text.
+Abbildungen aus den tatsächlichen Läufen über `./gradlew docImages`
+erzeugen, zweimal auf identische SHA-256 prüfen und mit Thoth Biblios
+die gerenderte Seite einschliesslich Navigation kontrollieren.
+Die [vier Rezepte](recipes/hydrology/runoff.adoc) laufen ohne zusätzliche
+Laufzeitabhängigkeiten oder Änderungen in Nachbarprojekten.
 
 ## T5.2 – Einzugsgebiete und Gewässernetz
 

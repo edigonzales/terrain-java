@@ -6,6 +6,8 @@ import ch.so.agi.raster.RasterWriter;
 import ch.so.agi.raster.TiffCompression;
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.change.Change;
+import ch.so.agi.terrain.hydrology.Hydrology;
+import ch.so.agi.terrain.hydrology.Hydrology.*;
 import ch.so.agi.terrain.measurement.Measurement;
 import ch.so.agi.terrain.measurement.Measurement.*;
 import ch.so.agi.terrain.morphometry.Morphometry;
@@ -27,6 +29,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.Set;
 
 final class TerrainCli {
@@ -36,7 +39,14 @@ final class TerrainCli {
             "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
             "sky-illumination", "local-dominance", "msrm", "mstp");
     private static final List<String> CHANGE = List.of("difference", "cut-fill");
+    private static final List<String> HYDROLOGY = List.of("depression-depth", "fill-depressions",
+            "breach-depressions", "flow-direction", "flow-accumulation");
     private static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
+            Map.entry("depression-depth", Set.of("--nodata-edge")),
+            Map.entry("fill-depressions", Set.of("--nodata-edge", "--max-depth")),
+            Map.entry("breach-depressions", Set.of("--nodata-edge", "--max-depth", "--max-length")),
+            Map.entry("flow-direction", Set.of("--nodata-edge", "--flats")),
+            Map.entry("flow-accumulation", Set.of("--unit")),
             Map.entry("horizon", Set.of("--xy", "--azimuths")),
             Map.entry("line-of-sight", Set.of("--xy", "--target", "--target-height")),
             Map.entry("viewshed", Set.of("--xy", "--target-height")),
@@ -63,7 +73,7 @@ final class TerrainCli {
             """;
     private static final String EXTENT = """
 
-            Local or HTTP(S) GeoTIFF on a projected metre grid. Missing elevation units imply metres.
+            Local or HTTP(S) GeoTIFF on a projected metre grid. DEMs without elevation units use metres.
               --bounds <west>,<south>,<east>,<north> Source coordinates with positive cell overlap
               --window <col>,<row>,<width>,<height>  Zero-based pixels inside the raster
             Choose at most one extent. It limits output only. Default is the whole raster.
@@ -76,7 +86,7 @@ final class TerrainCli {
               --zstd-level 1|2|3                     ZSTD only (default 3)
               --tile <width>,<height>                TIFF blocks, multiples of 16 (default 256,256)
               --cog                                  Cloud optimized TIFF, square blocks up to 1024
-              --overview nearest|average             COG only, default nearest. No average for visibility, aspect, normals or RGBA.
+              --overview nearest|average             COG only, default nearest. No average for D8 directions, accumulation, visibility, aspect, normals or RGBA.
               --cog-temp <directory>                 Stage a single COG with overviews to avoid recomputation
               --nodata <value>                       Numeric output only, finite or NaN (default NaN)
               --threads <count>                      Positive worker limit (default 1)
@@ -241,8 +251,44 @@ final class TerrainCli {
         return help.toString();
     }
 
+    private static String hydrologyHelp(String command) {
+        var help = new StringBuilder();
+        for (String name : HYDROLOGY) {
+            if (!command.isEmpty() && !command.equals(name)) continue;
+            help.append("terrain hydrology ").append(name).append(" <file-or-url> <output> [options]\n");
+            help.append(switch (name) {
+                case "depression-depth" -> "  Rise to the lowest spill in metres. Zero outside depressions.\n";
+                case "fill-depressions" -> "  --max-depth <m>    Skip entire basins exceeding this rise (>= 0, default unlimited).\n";
+                case "breach-depressions" -> """
+                          --max-depth <m>    Maximum cut per cell (>= 0, default unlimited)
+                          --max-length <m>   Maximum total path length (> 0, default unlimited)
+                        Skip the whole path if either limit is exceeded. No automatic filling.
+                        """;
+                case "flow-direction" -> """
+                          --flats route|stop   Route over equal heights by fewest steps (default) or stop.
+                        D8 steepest descent on the supplied DEM. No automatic filling or breaching.
+                        Tie order NE,E,SE,S,SW,W,NW,N with codes 1,2,4,8,16,32,64,128. End 0.
+                        """;
+                default -> """
+                          --unit cells|m2    Count cells (default) or horizontal area. Include the target itself.
+                        Input is a complete, unscaled D8 grid (unit 1 or absent). Ends use 0.
+                        Codes 1,2,4,8,16,32,64,128 run clockwise from NE. Reserve all nine codes.
+                        """;
+            });
+        }
+        if (!command.equals("flow-accumulation")) {
+            help.append("  --nodata-edge barrier|outlet   DEM only. Gaps block flow (default) or open adjacent cells.\n");
+        }
+        help.append("""
+                  --band <index>   Zero-based input band (default 0)
+                The full grid must fit in memory. Only output copies use worker threads.
+                """);
+        return help.append(EXTENT).append(WRITING).toString();
+    }
+
     private static final String HELP = COMMON + EXTENT + WRITING + MORPHOMETRY_HELP + RELIEF_HELP
-            + "\n" + DIFFERENCE + CUT_FILL + PAIR + "\n" + measurementHelp("") + "\n" + visibilityHelp("");
+            + "\n" + DIFFERENCE + CUT_FILL + PAIR + "\n" + measurementHelp("") + "\n" + visibilityHelp("")
+            + "\n" + hydrologyHelp("");
 
     private static String measurementHelp(String command) {
         String text = "";
@@ -289,6 +335,7 @@ final class TerrainCli {
             case "relief" -> RELIEF;
             case "change" -> CHANGE;
             case "visibility" -> VISIBILITY;
+            case "hydrology" -> HYDROLOGY;
             case "measurement" -> List.of("profile", "surface-area", "volume", "contours");
             default -> List.<String>of();
         };
@@ -300,7 +347,9 @@ final class TerrainCli {
         }
         if ((args.length == 2 && knownGroup || args.length == 3 && knownCommand)
                 && args[args.length - 1].equals("--help")) {
-            if (group.equals("visibility")) {
+            if (group.equals("hydrology")) {
+                out.print(hydrologyHelp(knownCommand ? args[1] : ""));
+            } else if (group.equals("visibility")) {
                 out.print(visibilityHelp(knownCommand ? args[1] : ""));
             } else if (group.equals("measurement")) {
                 out.print(measurementHelp(knownCommand ? args[1] : ""));
@@ -330,7 +379,7 @@ final class TerrainCli {
         } catch (FileAlreadyExistsException e) {
             err.println("terrain: output already exists: " + e.getFile());
         } catch (IOException | IllegalArgumentException e) {
-            err.println("terrain: " + (group.equals("measurement") || group.equals("visibility") ? group + " " + args[1] + ": " : "") + e.getMessage());
+            err.println("terrain: " + (group.equals("measurement") || group.equals("visibility") || group.equals("hydrology") ? group + " " + args[1] + ": " : "") + e.getMessage());
         }
         return 1;
     }
@@ -450,6 +499,10 @@ final class TerrainCli {
             }
         }
         if (bounds != null && window != null) throw new IllegalArgumentException("Choose --bounds or --window");
+        if (args[0].equals("hydrology")) {
+            hydrology(args, band, options, window, bounds, err);
+            return;
+        }
         if (args[0].equals("visibility")) {
             visibility(args, band, options, window, bounds, out, err);
             return;
@@ -568,6 +621,47 @@ final class TerrainCli {
         var m = source.metadata();
         if (bounds != null) return RasterGrid.from(m).snapAndClip(bounds);
         return new RasterGrid.Window(0, 0, m.width(), m.height());
+    }
+
+    private static OptionalDouble limit(Map<String, String> options, String name) {
+        return options.containsKey(name) ? OptionalDouble.of(decimal(options.get(name), name)) : OptionalDouble.empty();
+    }
+
+    private static void hydrology(String[] args, int band, Map<String, String> options, RasterGrid.Window window,
+            RasterGrid.Bounds bounds, PrintStream err) throws IOException {
+        var target = output(Path.of(args[3]), options);
+        Hydrology.Result result;
+        try (var source = open(args[2])) {
+            window = extent(source, window, bounds);
+            if (window.right() > source.metadata().width() || window.bottom() > source.metadata().height()) {
+                throw new IllegalArgumentException("Window exceeds source grid");
+            }
+            if (args[1].equals("flow-accumulation")) {
+                result = options.containsKey("--unit")
+                        ? Hydrology.flowAccumulation(source, band, choice(Unit.values(), "--unit", options.get("--unit")))
+                        : Hydrology.flowAccumulation(source, band);
+            } else {
+                var input = new ElevationBand(source, band);
+                var dem = options.containsKey("--nodata-edge")
+                        ? Hydrology.on(input, choice(NoDataEdge.values(), "--nodata-edge", options.get("--nodata-edge")))
+                        : Hydrology.on(input);
+                assumptions("DEM", input, null, err);
+                var depth = limit(options, "--max-depth");
+                result = switch (args[1]) {
+                    case "depression-depth" -> dem.depressionDepth();
+                    case "fill-depressions" -> depth.isPresent() ? dem.fillDepressions(depth.getAsDouble()) : dem.fillDepressions();
+                    case "breach-depressions" -> dem.breachDepressions(new BreachLimits(depth, limit(options, "--max-length")));
+                    case "flow-direction" -> options.containsKey("--flats")
+                            ? dem.flowDirection(choice(Flats.values(), "--flats", options.get("--flats"))) : dem.flowDirection();
+                    default -> throw new IllegalArgumentException("Unknown hydrology command");
+                };
+            }
+        }
+        if (args[1].equals("flow-direction") && (target.parts().isPresent()
+                || window.width() != result.grid().width() || window.height() != result.grid().height())) {
+            err.println("terrain: cropped D8 directions can omit inflows or destinations. Use the full grid for accumulation.");
+        }
+        result.write(target, window);
     }
 
     private static List<Observer> observers(Map<String, String> options, boolean cumulative) {

@@ -1,0 +1,32 @@
+[[depression-depth]]
+= depression-depth
+
+Measure the rise needed to connect each cell to an open edge.
+
+.CLI syntax
+[source,text]
+----
+terrain hydrology depression-depth <file-or-url> <output> [options]
+----
+
+.Java API
+[source,java]
+----
+var depth = Hydrology.on(dem).depressionDepth();
+depth.write(window, output);
+----
+
+.Algorithm and output
+For each cell, take the lowest possible maximum elevation along a path to
+an <<hydrology,open edge>>. Priority-Flood starts at all open cells in row
+order. It takes the lowest spill level first, breaking ties by insertion
+order. A newly reached neighbour gets the larger of its original height
+and the current spill level. A local saddle can lie below the final spill.
+
+The `depression_depth` band (m) is spill level minus original height.
+Zero is valid. A positive value identifies a depression. Multiply the sum
+of valid depths by horizontal cell area for the unlimited fill volume.
+This depth represents a terrain modification. Flood prediction needs a hydraulic model.
+
+.Examples
+<<recipe-basin,Measure a depression>> and <<recipe-runoff,trace runoff in Solothurn>>.

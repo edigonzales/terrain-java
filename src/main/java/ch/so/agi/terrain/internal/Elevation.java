@@ -29,19 +29,8 @@ final class Elevation {
         metadata = dem.metadata();
         grid = RasterGrid.from(metadata);
         var band = metadata.bands().get(bandIndex);
-        // TIFF can declare RGB and alpha even when per-band colour roles are absent.
-        if (metadata.photometricInterpretation() == 2 && bandIndex < 3
-                || bandIndex == 3 && metadata.alpha() != RasterMetadata.Alpha.NONE) {
-            throw new IllegalArgumentException("Band " + bandIndex + " is a colour or alpha channel");
-        }
-        var role = band.colorInterpretation().orElse("Undefined");
-        if (!role.equals("Gray") && !role.equals("Undefined")) {
-            throw new IllegalArgumentException("Expected an elevation band, found " + role);
-        }
-        crs = catalog.identify(metadata.geoKeys());
-        var horizontal = crs.horizontal().filter(def -> def.kind() == CrsCatalog.Kind.PROJECTED)
-                .orElseThrow(() -> new IllegalArgumentException("Expected a known projected CRS"));
-        requireMetres("Horizontal CRS", horizontal.unit());
+        checkNumericBand(metadata, bandIndex);
+        crs = projected(metadata, catalog);
         if (crs.verticalDeclared()) {
             var vertical = crs.vertical().orElseThrow(() ->
                     new IllegalArgumentException("Cannot establish the declared vertical CRS unit, GeoKey 4096 = "
@@ -58,6 +47,27 @@ final class Elevation {
         if (!Double.isFinite(scale) || !Double.isFinite(offset)) {
             throw new IllegalArgumentException("Elevation scale and offset must be finite");
         }
+    }
+
+    static void checkNumericBand(RasterMetadata metadata, int bandIndex) {
+        var band = metadata.bands().get(bandIndex);
+        // TIFF can declare RGB and alpha even when per-band colour roles are absent.
+        if (metadata.photometricInterpretation() == 2 && bandIndex < 3
+                || bandIndex == 3 && metadata.alpha() != RasterMetadata.Alpha.NONE) {
+            throw new IllegalArgumentException("Band " + bandIndex + " is a colour or alpha channel");
+        }
+        var role = band.colorInterpretation().orElse("Undefined");
+        if (!role.equals("Gray") && !role.equals("Undefined")) {
+            throw new IllegalArgumentException("Expected a numeric band, found " + role);
+        }
+    }
+
+    static CrsCatalog.Identity projected(RasterMetadata metadata, CrsCatalog catalog) {
+        var crs = catalog.identify(metadata.geoKeys());
+        var horizontal = crs.horizontal().filter(def -> def.kind() == CrsCatalog.Kind.PROJECTED)
+                .orElseThrow(() -> new IllegalArgumentException("Expected a known projected CRS"));
+        requireMetres("Horizontal CRS", horizontal.unit());
+        return crs;
     }
 
     static void checkInterrupted() throws InterruptedIOException {
@@ -159,8 +169,12 @@ final class Elevation {
     }
 
     RasterGrid horizontal(Window window) throws IOException {
-        var keys = GeoKeys.projected(crs.horizontal().orElseThrow().epsg(), OptionalInt.empty());
-        if (metadata.rasterType() == RasterMetadata.RasterType.PixelIsPoint) {
+        return horizontal(grid, window, crs.horizontal().orElseThrow().epsg());
+    }
+
+    static RasterGrid horizontal(RasterGrid grid, Window window, int epsg) throws IOException {
+        var keys = GeoKeys.projected(epsg, OptionalInt.empty());
+        if (grid.geoKeys().shortValue(GeoKeys.RASTER).orElse(1) == 2) {
             // projected() creates inline PixelIsArea keys. Preserve point sampling.
             short[] directory = keys.sortedDirectoryValues();
             for (int i = 4; i < directory.length; i += 4) {

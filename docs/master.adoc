@@ -11,27 +11,29 @@ include::getting-started.adoc[leveloffset=+1]
 
 Choose <<morphometry,Morphometry>> to measure shape, <<relief,Relief>> for
 lighting and visualisation, <<change,Change>> to compare two surveys,
-<<measurement,Measurement>> for profiles, areas, volumes and contours or
-<<visibility,Visibility>> for horizons and sight lines.
+<<measurement,Measurement>> for profiles, areas, volumes and contours,
+<<visibility,Visibility>> for horizons and sight lines or <<hydrology,Hydrology>>
+for depressions and drainage.
 Run `terrain --help` for all commands or `terrain relief --help` for one group.
 
 [[inputs]]
 === Common options and raster conventions
 
-For `morphometry` and `relief` use `terrain <group> <command> <file-or-url> <output> [options]`.
+For `morphometry`, `relief` and `hydrology` use `terrain <group> <command> <file-or-url> <output> [options]`.
 The <<change,change commands>> take two inputs and select a band per source.
 Supply a north-up GeoTIFF, BigTIFF or COG with a known projected CRS in metres.
 Use a local path or a stable HTTP(S) URL serving unencoded byte ranges (206).
 Use the final URL without embedded credentials or a fragment. The reader does
 not follow redirects. All calculations use the original resolution.
-A declared vertical CRS must also use metres. The selected numeric band must
+For elevation inputs a declared vertical CRS must also use metres. The selected numeric band must
 contain heights in metres after applying scale and offset. Missing units imply
 metres and produce a CLI warning. Masks and NoData apply to raw values.
+<<flow-accumulation,Flow accumulation>> takes dimensionless direction codes instead of heights.
 
 [cols="3,3,3,2",options="header"]
 |===
 |Option |Description |Valid values |Default
-|`--band <index>` |Elevation band for a single input |Zero-based integer within the source band count |0
+|`--band <index>` |Input band for a single source |Zero-based integer within the source band count |0
 |`--bounds <west>,<south>,<east>,<north>` |Include cells with positive overlap in source coordinates (metres) |West < east and south < north, must overlap the raster |Whole source
 |`--window <col>,<row>,<width>,<height>` |Pixel window from the upper left |Zero-based integer offsets and positive integer dimensions wholly inside the raster |Whole source
 |===
@@ -44,7 +46,7 @@ An invalid centre or missing required neighbour gives NaN across all numeric ban
 Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>> and <<mstp,MSTP colour>> use
 UInt8 RGBA with transparent black for missing pixels. By default each raster command writes
 a new local GeoTIFF preserving the horizontal grid and pixel convention.
-The output has no vertical CRS.
+Only filled and breached elevations retain the vertical CRS.
 
 In Java, call the matching `Morphometry` or `Relief` method with the open source and a
 `RasterGrid.Window`. Pass `new Morphometry.ElevationBand(dem, 1)` in place of
@@ -62,6 +64,9 @@ and a new output path `Path output`. For change use two open sources `oldDem` an
 ----
 import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.change.Change;
+import ch.so.agi.terrain.hydrology.Hydrology;
+import ch.so.agi.terrain.hydrology.Hydrology.*;
+import java.util.OptionalDouble;
 import ch.so.agi.terrain.measurement.Measurement;
 import ch.so.agi.terrain.measurement.Measurement.*;
 import ch.so.agi.terrain.morphometry.Morphometry;
@@ -214,6 +219,70 @@ include::visibility/line-of-sight.adoc[leveloffset=+3]
 include::visibility/viewshed.adoc[leveloffset=+3]
 include::visibility/cumulative-viewshed.adoc[leveloffset=+3]
 
+[[hydrology]]
+=== Hydrology
+
+Choose the surface explicitly. Measure <<depression-depth,depth>>, optionally
+<<fill-depressions,fill>> or <<breach-depressions,breach>>, then calculate
+<<flow-direction,directions>> and <<flow-accumulation,contributions>>.
+Each command processes the entire base grid. Terrain models potential
+surface paths. It has no information about culverts, rainfall or infiltration.
+Contributions describe the supplied domain only.
+
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--band` |Height band or D8 code band for accumulation |Zero-based index |0
+|`--nodata-edge` |Gap rule for DEM commands |`barrier` or `outlet` |barrier
+|===
+
+Every valid cell on the source perimeter can drain. Gaps stay invalid.
+With `barrier` a gap blocks flow. With `outlet` any valid neighbour of a
+gap also acts as an open edge. Diagonal contact counts, even across a
+corner. Depth, filling and breaching require an open edge in every connected
+valid region. An entirely missing DEM produces an entirely missing map.
+
+.D8 neighbours on a north-up grid
+[source,text]
+----
+NW 64    N 128    NE 1
+ W 32      •       E 2
+SW 16    S   8    SE 4
+----
+
+The search order is clockwise from NE. Code 0 marks a valid end.
+Keep all nine codes distinct from NoData, including in cropped files.
+
+In Java keep the source stable and open until the calculation returns.
+Use `Hydrology.on(dem)` or `Hydrology.on(new ElevationBand(dem, 1), NoDataEdge.OUTLET)`.
+Each `Hydrology.Result` owns its full grid. Use `samples()` or
+`samples(window)` for a mutable copy. Write with `write(output)`,
+`write(window, output)` or `write(TerrainOutput.file(output), window)`.
+`Hydrology.on(result)` accepts filled or breached heights and keeps their
+gap rule unless overridden. When reopening a file, specify the rule again.
+
+<<inputs,Windows and bounds>> select output only. Keep the full direction
+grid for accumulation. A cropped direction file may point outside the
+file or silently omit upstream cells. Cutting the DEM before calculation
+creates new open edges. See <<output,output options>> for file tiling.
+
+.Memory
+Terrain checks the full cell count before reading. Each array is limited
+to 2 147 483 639 cells. The calculation budget is half the JVM heap less
+2 MiB for read buffers and overhead. Allow 24 bytes per cell for depth,
+fill or routed directions, 16 for stopped directions, 37 for breaching
+and 21 for accumulation, including any result used as input. Writing
+needs the retained result (8 bytes per cell) plus output buffers.
+Allow extra heap for other results held by the caller, codecs and I/O.
+Increase the heap or choose a smaller source domain if needed.
+The global pass is serial. `--threads` limits output row copying.
+
+include::hydrology/depression-depth.adoc[leveloffset=+3]
+include::hydrology/fill-depressions.adoc[leveloffset=+3]
+include::hydrology/breach-depressions.adoc[leveloffset=+3]
+include::hydrology/flow-direction.adoc[leveloffset=+3]
+include::hydrology/flow-accumulation.adoc[leveloffset=+3]
+
 include::recipes/index.adoc[leveloffset=+1]
 include::recipes/morphometry/slope.adoc[leveloffset=+3]
 include::recipes/morphometry/local-terrain.adoc[leveloffset=+3]
@@ -224,3 +293,4 @@ include::recipes/relief/scales.adoc[leveloffset=+1]
 include::recipes/change/earthworks.adoc[leveloffset=+1]
 include::recipes/measurement/survey.adoc[leveloffset=+1]
 include::recipes/visibility/lookout.adoc[leveloffset=+1]
+include::recipes/hydrology/runoff.adoc[leveloffset=+1]
