@@ -18,6 +18,7 @@ Look up commands, Java calls and defaults in the <<command-reference,command ref
 Start with <<recipe-slope,Find the steepest part of a hill>>.
 The example creates its own elevation model.
 Then <<recipe-local-terrain,explore a real elevation model>> with the same Java API and CLI.
+To interpret its shape, <<recipe-forms,identify landforms and compare topographic position at several scales>>.
 The <<recipes-relief,relief examples>> show how to light the hill and measure local height differences.
 Use <<recipe-archaeology,Horizons and earthworks>> to explore an artificial bank,
 compare VAT presets and render Simple Red Relief.

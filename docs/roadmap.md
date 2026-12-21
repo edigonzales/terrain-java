@@ -1,11 +1,12 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1 und T5.2 sind auf der JVM unter macOS ARM64
+**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2 und T6.1 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen acht morphometrische Verfahren, fünfzehn Reliefverfahren,
+umfassen neun morphometrische Verfahren, fünfzehn Reliefverfahren,
 Höhendifferenz, Volumenbilanz, je vier Verfahren für Vermessung und Sichtbarkeit
 sowie acht Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss),
 [Einzugsgebiete, Gewässernetz und Nässeindex](#t52--einzugsgebiete-und-gewässernetz).
+[T6.1](#t61--geomorphons-und-geländemassstäbe) ergänzt Geomorphons und TPI für mehrere Radien.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -106,7 +107,7 @@ vom Vorgänger sind mit Ursache und Auswirkung zu dokumentieren.
 ### CLI und Migration
 
 Ein Aufruf hat die Form `terrain <Fachgebiet> <Verfahren> <Eingaben> <Ziel>`.
-Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
+Alle Verfahren der Morphometrie und Reliefdarstellung unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 
 | Bisher | Aufruf in Terrain Java |
 |---|---|
@@ -124,7 +125,7 @@ Alle 23 Verfahren unterstützen die [gemeinsamen Ausgabeoptionen](output.adoc).
 Für jede beauftragte Etappe gelten die folgenden Punkte im betroffenen
 Umfang. Die Etappen nennen die zusätzlichen fachlichen Nachweise.
 
-- **Parameter.** Die Tabellen ab T6.1 beschreiben den geplanten Umfang.
+- **Parameter.** Die Tabellen ab T6.2 beschreiben den geplanten Umfang.
   Ergänze bei der Detailplanung jeder Etappe die noch offenen Werte.
   Halte pro Parameter Bedeutung, Java- und CLI-Namen, Einheit, Wertebereich,
   Kombinationen und Vorgabe oder Pflichtangabe fest. Dokumentiere feste
@@ -4568,21 +4569,426 @@ Last und Handbuchprüfung stehen im
 
 ## T6.1 – Geomorphons und Geländemassstäbe
 
-| Verfahren | Wählbar in Java und CLI | Vorgaben und Grenzen |
+**[Umgesetzt und geprüft](implementation-log.md#t61--geomorphons-und-geländemassstäbe).** Ein neuer
+Befehl `morphometry geomorphons` klassifiziert die Form des Geländes.
+Der bestehende Befehl `morphometry tpi` erhält eine Liste von Radien.
+Damit lässt sich an derselben Stelle ablesen, auf welchen Massstäben
+sie über oder unter ihrer Umgebung liegt.
+
+| Frage | Verfahren | Ergebnis |
 |---|---|---|
-| Geomorphons | Suchradius und Nahzone in m, Winkelschwelle in Grad | Radius > 0, Nahzone standardmässig 0 und kleiner als der Radius. Klassenwerte fest. |
-| Multiskalenanalyse | Radien in m | Positive, aufsteigende Radien. TPI aus T1 je Massstab verwenden. |
+| Welche Geländeform hat die Zelle bei diesem Suchradius? | `geomorphons` | Eine von zehn Klassen, Band `geomorphon`, Einheit `1` |
+| Um wie viele Meter weicht sie bei jedem Radius von ihrer Umgebung ab? | `tpi --scales` | Ein vorzeichenbehaftetes TPI-Band in m je Radius |
+| Welche standardisierte Abweichung ist innerhalb eines Bereichs am stärksten? | [MSTP aus T2.4](relief/mstp.adoc) | Bestehende drei dimensionslose Bänder, unverändert |
 
-Die Klassifikation verwendet je Richtung den Blick nach oben und unten.
-Lege Suchradius, übersprungene Nahzone, Winkelschwelle und Klassenwerte
-fest. Liefere zehn fachlich benannte Klassen mit stabilen Codes und
-separatem NoData. Nutze mehrere Radien zur gezielten Analyse von
-Talböden, Rücken und Kleinformen. Eine Farbpalette bleibt Darstellung.
+Keine neue CLI-Gruppe, keine RGB-Ausgabe und keine automatische
+Einteilung von TPI-Werten in Tal- oder Rückentypen. Die Farbgebung
+gehört in die Beispiele. Keine Hydrologie aus T6.2 vorziehen.
 
-**Abnahme.** Prüfe Ebene, Gipfel, Senke, Hang, Rücken und Tal auf
-synthetischen Flächen. Vergleiche alle zehn Klassen mit GRASS GIS bei
-gleichen Parametern. Zeige die Verwechslungen je Klasse und die Wirkung
-des Radius auf mindestens zwei unterschiedlich breite Strukturen.
+### 1. Aufrufe und Parameter
+
+Aufrufe für das lokale DTM. Alle Distanzen in Metern,
+alle Winkel in Grad. Der Massstab ist eine fachliche Entscheidung.
+Bei Geomorphons den Radius ausdrücklich angeben.
+
+```sh
+dem=examples/fixtures/solothurn.tif
+terrain morphometry geomorphons "$dem" forms.tif --radius 5
+terrain morphometry geomorphons "$dem" broad.tif --radius 10 --inner-radius 1 --flat-angle 3
+terrain morphometry tpi "$dem" position.tif --scales 1,5,10
+terrain morphometry tpi "$dem" boxes.tif --scales 1,5,10 --shape square --window 100,80,81,81
+```
+
+Java mit [Morphometry](../src/main/java/ch/so/agi/terrain/morphometry/Morphometry.java),
+dessen geschachtelten Typen, `List`, einem offenen `RasterSource dem`,
+dem vollständigen `window` und einem `crop` wie im letzten Aufruf.
+
+```java
+var forms = Morphometry.geomorphons(dem, window, 5);
+var search = new GeomorphonOptions(10, 1, 3);
+Morphometry.writeGeomorphons(dem, window, search, Path.of("broad.tif"));
+
+var scales = List.of(1.0, 5.0, 10.0);
+var position = Morphometry.tpi(dem, window, scales);
+Morphometry.writeTpi(dem, crop, scales, Shape.SQUARE, Path.of("boxes.tif"));
+```
+
+Für die Bandwahl wie bisher `new ElevationBand(dem, 1)` anstelle
+der Quelle übergeben. Berechnungen liefern `RasterSamples`. Für
+Schreiboptionen `TerrainOutput` voranstellen und die vollständigen
+fachlichen Einstellungen übergeben.
+
+```java
+var band = new ElevationBand(dem, 0);
+Morphometry.writeGeomorphons(TerrainOutput.file(output), band, window, new GeomorphonOptions(5));
+Morphometry.writeTpi(TerrainOutput.file(other), band, window, scales, Shape.CIRCLE);
+```
+
+| Verfahren | Java | CLI | Werte, Kombinationen und Vorgabe |
+|---|---|---|---|
+| Beide | `RasterSource` oder `ElevationBand` | `<file-or-url>`, `--band` | Numerisches Höhenband, ab 0, Standard 0. [Eingaberegeln aus T1](#bandwahl-und-randregeln). |
+| Geomorphons | `radiusMetres` | `--radius` | Pflicht, endlich > 0 m. Äussere Grenze der Suche, exklusiv wie bei GRASS. Jede der acht Richtungen muss mindestens einen Rasterversatz enthalten. |
+| Geomorphons | `innerRadiusMetres` | `--inner-radius` | Endlich, 0 ≤ Wert < Radius, Standard 0 m. Zentren bis einschliesslich dieser Entfernung überspringen. |
+| Geomorphons | `flatAngleDegrees` | `--flat-angle` | Endlich, 0 ≤ Wert < 90°, Standard 1°. Bis einschliesslich dieser Neigung zählt ein Blick als horizontal. 0 schaltet die Winkeltoleranz aus. |
+| TPI | bisherige Überladungen mit oder ohne `radiusMetres` | ohne Option oder `--radius` | [T1](morphometry/tpi.adoc) bleibt unverändert. Ohne Radius genau acht Nachbarn. Ein Radius liefert weiterhin genau ein Band `tpi`. |
+| TPI | `List<Double> radiiMetres` | `--scales r1,r2,...` | Alternative zu `--radius`. 2 bis 65 535 endliche, positive, streng aufsteigende Radien in m. Jeder muss mindestens einen Nachbarn erreichen. Keine implizite Liste. |
+| TPI | `Shape` | `--shape circle\|square` | Mit `--radius` oder `--scales`, Standard Kreis. Eine Form für alle Radien. Beim Quadrat ist der Radius die halbe Seitenlänge. Beide schliessen die Grenze ein. |
+| Beide | `Window`, `Path` oder `TerrainOutput` | `<output>`, `--window` oder `--bounds`, [Schreiboptionen](output.adoc) | Vorgabe ganze Quelle und neue lokale Datei. Nur nächste Nachbarn für Klassen. TPI erlaubt zusätzlich gemittelte Übersichten. |
+
+`GeomorphonOptions(radiusMetres, innerRadiusMetres, flatAngleDegrees)`
+mit Kurzform `GeomorphonOptions(radiusMetres)`. Vorgaben einmal in
+Java festlegen. Für TPI die Liste vor der Berechnung sichern. Keine
+Sortierung, Zusammenfassung oder Umdeutung der Eingaben. Zwei
+verschiedene Radien dürfen auf einem groben Raster dieselben Zentren
+erfassen. Beide Bänder behalten, damit der Bandindex immer der
+Position in der Liste entspricht. Die Obergrenze folgt dem bestehenden
+Mehrbandverfahren `multi-hillshade`. Array- und Heapgrenzen gelten zusätzlich.
+
+`--scales` bezeichnet eine explizite Liste. `--radii` bedeutet bei
+`local-dominance` bereits Minimum, Maximum und Schrittweite.
+`--band`, `--window`, `--bounds` und Writer-Syntax mit
+[RasterCli bei `ba8ecb9`](https://github.com/edigonzales/raster-java/blob/ba8ecb92335bad54bd3f3643e2f097885fd9e738/src/main/java/ch/so/agi/raster/RasterCli.java)
+und der installierten Hilfe abgeglichen. Keine Kurzformen, Unterstriche
+oder doppelten Angaben. Beide Verfahren verwenden die gemessenen Höhen
+ohne Überhöhung und lehnen `--compute-edges` ab.
+
+### 2. Geomorphons aus acht Höhenprofilen
+
+Vom Zentrum aus acht Höhenprofile entlang des Gitters untersuchen. Für die Richtungen E, NE, N, NW, W, SW, S, SE die
+benachbarten Spalten- und Zeilenschritte mit einer positiven ganzen
+Zahl k multiplizieren. Auf rechteckigen Zellen folgen die Diagonalen
+dem Gitter. Der Winkel zur Ostachse hängt dort von beiden Zellweiten ab.
+Keine interpolierten Proben und keine Sichtlinienunterbrechung durch
+einen näheren Gipfel. Pro Richtung zählen der steilste Anstieg und
+der steilste Abfall vom Zentrum aus.
+
+```text
+d = hypot(ΔSpalte × dx, ΔZeile × dy)          [m]
+innerRadius < d < radius
+α = atan2(zNachbar − zZentrum, d)
+U = max(0, max α)                            Blick nach oben
+D = max(0, −min α)                           Blick nach unten
+τ = toRadians(flatAngleDegrees)
+```
+
+- U > τ und U > D ergibt eine höhere Umgebung (+).
+- D > τ und D > U ergibt eine tiefere Umgebung (−).
+- Sonst ist die Richtung neutral, auch bei gleich starkem Anstieg
+  und Abfall. Keine zusätzliche Toleranz. Ein einzelnes Ziel über
+  der Schwelle liefert bereits ein Vorzeichen.
+- Die Null in U und D ist die Horizontale. Bei einem konstant mit 45°
+  abfallenden Profil beträgt U = 0 und D = 45°. So bleibt ein
+  einseitiges Gefälle auch bei lauter gleichen Winkeln erkennbar.
+  Die Abweichung von GRASS bei solchen Profilen ist beabsichtigt.
+
+Die Zahl tieferer und höherer Richtungen bestimmt die Klasse. Lage und
+Reihenfolge der Vorzeichen spielen danach keine Rolle. Die folgenden
+Codes entsprechen den zehn Formen von
+[GRASS GIS 8.6](https://grass.osgeo.org/grass-stable/manuals/r.geomorphon.html).
+Die Zuordnung wurde mit 45 unabhängigen Eingabemustern abgefragt.
+In Java die fachlichen Namen und Codes explizit als
+`Morphometry.Geomorphon` mit `code()` festlegen. Keine Ableitung aus
+der Enum-Reihenfolge. Das Raster enthält direkt den numerischen Code.
+
+| Code | Name | Bedeutung | Beispiel (−, +) |
+|---:|---|---|---|
+| 1 | Flat | Ebene | 0, 0 |
+| 2 | Peak | Gipfel | 8, 0 |
+| 3 | Ridge | Rücken | 6, 0 |
+| 4 | Shoulder | obere Hangkante | 3, 0 |
+| 5 | Spur | Sporn | 5, 2 |
+| 6 | Slope | Hang | 3, 3 |
+| 7 | Hollow | Mulde | 2, 5 |
+| 8 | Footslope | Hangfuss | 0, 3 |
+| 9 | Valley | Tal | 0, 6 |
+| 10 | Pit | Senke | 0, 8 |
+
+Zeilen zählen tiefere, Spalten höhere Richtungen. Leere Positionen
+sind unmöglich, da die Summe höchstens acht ist.
+
+| − / + | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 1 | 1 | 1 | 8 | 8 | 9 | 9 | 9 | 10 |
+| 1 | 1 | 1 | 8 | 8 | 8 | 9 | 9 | 9 | |
+| 2 | 1 | 4 | 6 | 6 | 7 | 7 | 9 | | |
+| 3 | 4 | 4 | 6 | 6 | 6 | 7 | | | |
+| 4 | 4 | 4 | 5 | 6 | 6 | | | | |
+| 5 | 3 | 3 | 5 | 5 | | | | | |
+| 6 | 3 | 3 | 3 | | | | | | |
+| 7 | 3 | 3 | | | | | | | |
+| 8 | 2 | | | | | | | | |
+
+Fehlt das Zentrum oder eine untersuchte Stütze, bleibt das Ergebnis
+NaN. Eine Lücke in der übersprungenen Nahzone, zwischen Strahlen
+oder genau auf der äusseren Grenze bleibt wirkungslos. Eine geometrisch
+leere Richtung ist ein Parameterfehler. Passt ein gültiges Profil an
+einer konkreten Zelle nicht vollständig in die Quelle, erhält nur
+diese Zelle NoData. Die Codes 1 bis 10 auch bei Teilbildern als
+NoData-Marker sperren. 0 ist als expliziter Marker möglich.
+
+### 3. Ein TPI-Band je Radius
+
+Für jeden Radius exakt die [T1-Definition](morphometry/tpi.adoc)
+anwenden. Die Summe der Differenzen `Zentrum − Nachbar` in bisheriger
+Zeilenfolge durch die Anzahl der Nachbarn teilen. Zentrum ausschliessen.
+Die Bandreihenfolge folgt der Liste ab Index 0. Die Float64-Werte
+stehen je Zelle unmittelbar hintereinander. Bandnamen wie `tpi_1m`,
+`tpi_2.5m`, `tpi_10m` mit eindeutigem Dezimalwert ohne Rundung,
+unnötige Endnullen oder lokales Dezimalkomma.
+
+**Jedes Band muss denselben Wert und dieselbe Gültigkeit wie sein
+Einzelaufruf haben.** Fehlt ein Nachbar nur bei 10 m, bleibt das Ergebnis
+für 1 m erhalten. Auch am Quellrand bleiben kleinere Radien
+auswertbar. Ein ungültiges Zentrum betrifft alle Bänder. Bei
+`--tile-files` nur vollständig fehlende Kacheln überspringen.
+Den gemeinsamen numerischen NoData-Marker gegen alle gültigen
+Bandwerte und gegebenenfalls Übersichtswerte prüfen. Gültige Nullen
+behalten.
+
+### 4. Bestehenden Fensterweg nutzen
+
+1. **Profile.** Eine kleine interne Berechnung neben
+   [Operation](../src/main/java/ch/so/agi/terrain/internal/Operation.java)
+   liefert eine `Operation` mit `Edges.STRICT`. Je Gitter einmal den
+   ersten und letzten erlaubten Schritt für horizontale, vertikale und
+   diagonale Strahlen ermitteln. Grenzen am tatsächlichen Abstand
+   prüfen, insbesondere bei `nextUp` und `nextDown`. Nur die grössten
+   benötigten Versätze je Achse puffern. Keine acht Ergebnisraster,
+   Richtungsfelder pro Zelle oder Schleifen bis zu einem unbeschränkt
+   grossen Radius. Schrittzahl und Indexarithmetik vorab absichern.
+   [Horizon](../src/main/java/ch/so/agi/terrain/internal/Horizon.java)
+   rundet metrische Azimutproben, kennt pro Durchlauf nur ein Extremum
+   und verwendet eine andere Nahzone. Für acht Gitterstrahlen genügt
+   ein direkter Durchlauf mit zwei Extrema.
+2. **TPI.** `Operation.difference` um explizite Halbachsen für den
+   einzelnen Radius ergänzen. Bisherige Aufrufer für TPI, SLRM und
+   Simple Red Relief behalten ihre Radien und Reihenfolge. Die
+   Nachbarschaften einmal je Auftrag berechnen. Zunächst die bestehende
+   Summation je Band verwenden. Keine quadratischen Ersatzfenster für
+   einen Kreis und keine standardisierten Momente aus `Landforms.mstp`.
+3. **Lesen und Auswerten.** [Terrain.calculate](../src/main/java/ch/so/agi/terrain/internal/Terrain.java)
+   schneidet heute alle Ausgabezentren anhand desselben Puffers ab.
+   Beim Mehrband-TPI die kleinste benötigte Randbreite für die
+   auswertbaren Zentren von der grössten für das Lesefenster trennen.
+   Das Lesefenster an der Quelle begrenzen, mit überlaufsicheren
+   Zwischenwerten. Vor jedem Band prüfen, ob dessen Stützen in der
+   Quelle liegen. `Tile.at` kann ausserhalb des Blocks extrapolieren,
+   daher niemals mit unvollständiger Stütze aufrufen. Für bisherige
+   Operationen bleiben beide Puffer gleich. Höhenband und ggf. Maske
+   je angefordertem Block höchstens einmal laden. Rohmarker, NaN und
+   Maske vor endlicher Skalierung und Offset prüfen. Keine Lückenfüllung.
+4. **Ausgabe.** Über `Operation.compute/write`, `Terrain` und
+   `TerrainWriter` rechnen. Horizontales CRS und Pixelkonvention
+   erhalten. Numerische Float64-Bänder mit NoData wie bei T1.
+   `Morphometry.requireNearest` für Geomorphons mit passender
+   Fehlermeldung erweitern. Für Speicher und Schreibgrenzen auch
+   Bandzahl, Puffer, TIFF-Blöcke und vollständige Dateikacheln zählen.
+   Fenster- und Dateigrenzen sind keine Geländegrenzen.
+5. **CLI.** In [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+   Morphometrie-Liste, zulässige Optionen, Hilfe und Aufrufe ergänzen.
+   `numbers` für die Liste verwenden. Die bestehende Prüfung für
+   `--shape` nur bei TPI auf `--scales` erweitern. Bei Geomorphons
+   `--radius` verlangen. Kombinationen und Zahlen in Java prüfen,
+   gemeinsam genutzte Vorgaben aus der API beziehen. Keine eigene
+   Berechnung oder zweite Tabelle in der CLI.
+
+### 5. Sollfälle vor der Implementierung
+
+Zunächst kleine JUnit-Tests unter
+[`morphometry`](../src/test/java/ch/so/agi/terrain/morphometry) und
+[`cli`](../src/test/java/ch/so/agi/terrain/cli) schreiben. Für die
+ersten sechs Formen ein 33 × 33 Raster mit 1 m Zellweite, Ursprung der
+lokalen Koordinaten in der Mitte, Radius 5 m und sonst Vorgaben verwenden.
+
+| Höhen oder Eingriff | Erwartung im Zentrum |
+|---|---|
+| 100 m konstant | Flat, Code 1 |
+| Nur Zentrum 102 m bzw. 98 m auf 100 m | Peak 2 bzw. Pit 10 |
+| `100 + x` | Slope 6, drei höhere, drei tiefere und zwei horizontale Richtungen |
+| `100 − abs(x)` bzw. `100 + abs(x)` | Ridge 3 bzw. Valley 9, zwei neutrale Richtungen |
+| Für jede der 45 Kombinationen die ersten n direkten Nachbarn auf 99 m, die folgenden p auf 101 m setzen, Rest 100 m | Alle Codes aus Abschnitt 2. Drehen und Spiegeln erhalten die Klasse. Invertieren tauscht z. B. Spur und Hollow. |
+| 100 m, acht direkte Nachbarn auf 99 m, Radius 2 m | Peak. Bei 45° Schwelle Flat. Bei 44° zählen die vier Achsen, damit Shoulder. |
+| Alle acht Strahlen mit gleich starkem Anstieg und Abfall, etwa +1 m im ersten, −2 m im zweiten Schritt | Beide Beträge über 1°, dennoch neutral. Bei +3 m statt −2 m im zweiten Schritt ergibt sich Pit. |
+| Nur die vier Achsen in 5 m Abstand 2 m höher | Bei Radius 5 m Flat, bei `nextUp(5.0)` Footslope. Bei vier höheren Stützen in 1 m Abstand und Nahzone 1 m Flat. |
+| Zellen 2 × 3 m | Diagonale bei √13 m. Radius genau √13 m lässt Richtungen leer und ist ungültig. Knapp darüber genau ein Diagonalziel. Nahzone 2 m überspringt das erste horizontale, behält das erste vertikale und diagonale Ziel, wenn der Aussenradius > 4 m ist. |
+| TPI, 1 m Raster, nur östlicher Nachbar um 12 m erhöht | Kreis mit Radien 1 und 2 m ergibt −3 und −1 m. Quadrat ergibt −1,5 und −0,5 m. |
+| TPI, ebenes 7 × 7 Raster, Radien 1 und 2 m | 25 bzw. 9 gültige Nullen. Bei 1/1 nur Band 0 gültig. Eine Lücke zwei Spalten östlich der Mitte betrifft dort nur Band 1. |
+| TPI, 1 m Raster, Radien 1 und 1,1 m | Zwei getrennte, identische Kreisergebnisse. Eine Lücke bei 1/1 relativ zum Zentrum bleibt ausserhalb beider Kreise. |
+
+Zusätzlich `PixelIsPoint`, zwei verschieden skalierte Bänder, Marker,
+Maske, NaN, fehlendes Zentrum, Lücke auf und neben einem Strahl und in
+der Nahzone prüfen. Für jeden Parameter Kurzform, explizite Vorgabe
+und wirksame Änderung vergleichen. Fehlerfälle umfassen negative oder
+nicht endliche Distanzen, Radius 0, leere Richtung trotz positiver
+Ringbreite, Nahzone ≥ Radius, ungültige Winkel, ungültige Bandwahl,
+leere, einteilige, doppelte, fallende und zu lange Listen, Radius und
+Liste zusammen, unzulässige Formen und widersprüchliche Schreiboptionen.
+Fehler vor einer unvollständigen Publikation melden.
+
+### 6. Vorversuch mit GRASS GIS und TPI aus T1
+
+Am 21. Dezember 2026 mit GRASS GIS 8.6.0, GDAL 3.13.3 und NumPy 2.5.3
+geprüft. Die Vorrechnung in Python und die anschliessende Java-Implementierung
+liefern identische Klassen und Masken. Für TPI stammen die
+Einzelwerte aus der installierten CLI bei `c6e12a9`. Eingabe ist
+[swissALTI3D Solothurn](../examples/fixtures/README.md), ©swisstopo 2025,
+EPSG 2056, 290 × 242 gültige Float32-Zellen, Auflösung 0,5 m.
+Quellpositionen als Spalte/Zeile ab 0.
+
+In einem temporären GRASS-Projekt mit EPSG 2056 die vollständige Region
+beibehalten. Pro Durchgang einen neuen Namen wählen. Auf den identischen
+Float32-Höhen arbeiten. Der Exportwert 0 markiert hier ausschliesslich
+fehlende Klassen.
+
+```sh
+r.in.gdal -o input=examples/fixtures/solothurn.tif output=dem
+g.region raster=dem
+r.geomorphon -m elevation=dem forms=geo5 search=5 skip=0 flat=1 dist=0 comparison=anglev1 nprocs=1
+r.out.gdal input=geo5 output=geo5.tif type=Byte nodata=0
+```
+
+Die [GRASS-Profilsuche](https://github.com/OSGeo/grass/blob/8.6.0/raster/r.geomorphon/pattern.c)
+verwendet `d < search`. Bei `anglev1` vergleicht sie die Beträge
+des grössten und kleinsten gemessenen Winkels. Ein Profil mit überall
+demselben negativen Winkel kann dadurch neutral werden. Auf dem
+synthetischen Dach `100 − abs(x)` ergab GRASS zentral Shoulder 4,
+die Vorrechnung Ridge 3. Beim Einzelgipfel ergaben beide Peak 2.
+Die konstante 1°-Schwelle gilt über die gesamte Entfernung.
+Keine erweiterte Korrektur mit `-e`, keine nachträgliche Umklassierung.
+[GRASS bestimmt die übersprungenen Schritte](https://github.com/OSGeo/grass/blob/8.6.0/raster/r.geomorphon/main.c)
+für alle Richtungen gleich. Auf 0,5-m-Zellen überspringt `skip=1`
+auch diagonal zwei Schritte. Der metrische Innenradius 1 m überspringt
+diagonal nur einen. Der zweite diagonale Schritt erreicht bereits √2 m Abstand.
+
+| Radius / Nahzone / Winkel | Gemeinsam gültig | Nur GRASS gültig | Andere Klasse | Erste Abweichung |
+|---|---:|---:|---:|---|
+| 2 m / 0 m / 1° | 67 024 | 2096 | 1732 | 196/3 |
+| 5 m / 0 m / 1° | 60 928 | 8192 | 40 | 120/63 |
+| 10 m / 0 m / 1° | 51 408 | 17 712 | 3 | 78/146 |
+| 5 m / 0 m / 3° | 60 928 | 8192 | 16 | 120/63 |
+| 5 m / 1 m / 1° | 60 928 | 6096 | 6729 | 12/9 |
+
+Keine Zelle war nur in der Vorrechnung gültig. GRASS kürzt Profile
+am Rand, Terrain verlangt vollständige Stützen. Bei 5 m sind die
+äussersten benötigten Versätze neun Zellen auf den Achsen und sieben
+diagonal. Daraus folgen 272 × 224 auswertbare Zentren. Die folgende
+kompakte Verwechslungsmatrix für 5 m, 0 m und 1° zeigt alle zehn
+Klassen. Jede Zeile bezieht sich auf eine GRASS-Klasse.
+
+| GRASS | Anzahl | Gleicher Code | Abweichende Vorrechnung |
+|---|---:|---:|---|
+| 1 Flat | 104 | 104 | – |
+| 2 Peak | 1795 | 1795 | – |
+| 3 Ridge | 7629 | 7628 | 1 × Peak |
+| 4 Shoulder | 923 | 923 | – |
+| 5 Spur | 7209 | 7200 | 9 × Ridge |
+| 6 Slope | 25 944 | 25 914 | 19 × Spur, 11 × Hollow |
+| 7 Hollow | 7426 | 7426 | – |
+| 8 Footslope | 1014 | 1014 | – |
+| 9 Valley | 7370 | 7370 | – |
+| 10 Pit | 1514 | 1514 | – |
+
+**Kontrollläufe.** Mit dem Betragsvergleich und der Schrittzahl von
+GRASS reproduziert die Python-Rechnung alle drei 5-m-Läufe exakt
+auf gemeinsamer Stütze. Bei 2 und 10 m bleiben zehn bzw. eine
+Abweichung, alle in der letzten vollständig gestützten Zeile (238
+bzw. 222). Nach Anhängen einer Kopie der südlichsten Quellzeile
+nur für den GRASS-Kontrolllauf verschwinden auch diese Differenzen
+auf den ursprünglichen Prüfpositionen. Den unveränderten Lauf
+als Hauptvergleich behalten. Keine Sonderregel im Java-Code.
+Für die 45 Zählpaare ein 99 × 99 Raster aus 9 × 9 Blöcken zu 11 × 11
+Zellen à 1 m verwenden. Die Muster aus Abschnitt 5 um die Blockzentren
+5 + 11p / 5 + 11n setzen. Die GRASS-Formen an diesen Zentren stimmen
+mit der gesamten Tabelle aus Abschnitt 2 überein.
+
+**Wirkung des Massstabs.** Synthetisches DTM mit 121 × 61 Zellen
+à 1 m. Auf 100 m Grundhöhe die Spalten 34 bis 36 um 2 m anheben
+und 79 bis 91 um 2 m absenken. In Zeile 30 die Mitte des 3 m breiten
+Rückens bei Spalte 35 und des 13 m breiten Talbodens bei 85 prüfen.
+
+| Radius | Geomorphons Rücken / Talboden | TPI Rücken / Talboden in m, Kreis |
+|---|---|---|
+| 5 m | Ridge / Flat | +1,3 / 0 |
+| 12 m | Ridge / Valley | +1,681818181818 / −0,672727272727 |
+
+GRASS und Vorrechnung stimmen an diesen vier Positionen überein.
+Bei 5 m sieht die Talmitte nur die ebene Sohle. Bei 12 m erreichen
+sechs Strahlen die höheren Seiten. Der schmale Rücken ist schon
+im ersten Lauf erkennbar.
+
+**TPI auf dem DTM.** Je ein Aufruf `morphometry tpi --radius` mit
+Kreis. Die drei Bänder von `--scales 1,5,10` müssen diese vollständigen
+Raster samt NaN-Masken reproduzieren.
+
+| Radius | Gültige Zellen | 145/121 in m | 152/115 in m |
+|---|---:|---:|---:|
+| 1 m | 68 068 | +0,013008117676 | −0,099301656087 |
+| 5 m | 59 940 | +0,341800834559 | −1,090929248665 |
+| 10 m | 50 500 | +0,678892730907 | −2,102379282569 |
+
+### 7. Umsetzung und Abnahme
+
+1. **Klassentabelle und Strahlen.** Mit den 45 Fällen und den
+   analytischen Flächen beginnen. Optionen, Java-API, CLI und
+   Einzelhilfe gemeinsam liefern. Rotationen auf quadratischen
+   Gittern prüfen. Auf rechteckigen Gittern beim Drehen auch dx
+   und dy tauschen.
+2. **TPI.** Den bestehenden Kern mit expliziten Halbachsen zuerst
+   gegen die Einzelaufrufe absichern. Danach die Liste, bandweise
+   Gültigkeit, Metadaten und Schreiber ergänzen. Alle bisherigen
+   T1- und Reliefprodukte einschliesslich Simple Red Relief müssen
+   unverändert bleiben.
+3. **Vergleich.** [verify.py](../src/test/reference/verify.py) um
+   eine unabhängige Rechnung auf dem lokalen DTM erweitern. Für TPI
+   Nachbarn direkt aus Zellkoordinaten bestimmen. Einzelaufrufe und
+   Mehrbandresultat exakt vergleichen. Für unabhängige Summation
+   höchstens `1e-12 × max(1, |Referenz in m|)` wegen der Summenfolge.
+   Bei Klassen und Masken gilt exakte Gleichheit zur definierten
+   Regel. Unterschiede bei Grenzfällen einzeln untersuchen. GRASS
+   separat mit den Java-Ergebnissen wiederholen. Die gemeinsame
+   Stütze, beide einseitig gültigen Mengen und alle zehn Zeilen der
+   Verwechslungsmatrix ausweisen. Jede Abweichung erklären. Keine
+   pauschale Trefferquote als Abnahme. Externe Werkzeuge bleiben
+   ausserhalb der Laufzeit und der Standardtests.
+4. **Integration.** Gesamtbild, ungerades Fenster, äquivalente Bounds,
+   Kacheln über Rücken und Löcher, 16er-, 64er- und 256er-Blöcke,
+   1 und 4 Worker vergleichen. Direktes und temporäres COG, getrennte
+   Kacheln mit nur einem gültigen Band, Wiederaufnahme, Unterbrechung,
+   vorhandenes Ziel und wechselnden HTTP-ETag prüfen. Ausgabe erneut
+   öffnen, einschliesslich Übersichten, Bandnamen, horizontalem CRS,
+   Pixelkonvention und NoData.
+5. **Last.** Auf Solothurn Radien 2, 5, 10 m für Geomorphons und den
+   TPI-Stapel 1, 5, 10 m gegen drei Einzelaufrufe messen. Zusätzlich
+   ein 1024²-Gitter mit periodisch wiederholtem Rücken und Tal prüfen.
+   Bei identischer Blockgrösse und Kompression lesen, rechnen und
+   schreiben getrennt messen. Pro Fall ein Warmlauf, drei Messungen,
+   Median und Spannweite, Zellen/s, gelesene Werte einschliesslich
+   Puffer und COG-Wiederholungen, Heap und Spitzen-RSS festhalten.
+   Erwarteter Nutzen des Stapels ist ein gemeinsames Lesefenster je
+   Block. Messung vor weiteren Optimierungen. Mit `-Xmx128m` zu
+   grosse Fenster und Bandzahlen vor der Allokation ablehnen.
+6. **Dokumentation.** README, Javadoc, CLI-Hilfe, Einstieg,
+   [Geomorphometrie](master.adoc), `docs/morphometry/geomorphons.adoc`,
+   TPI-Referenz, Ausgaberegeln und Rezeptindex zusammen nachführen.
+   Die allgemeine Aussage über gleichzeitig fehlende Bänder für TPI
+   präzisieren. Ausführbare Beispiele unter `examples/morphometry/`
+   mit gleicher CLI und beidseitigen Links unter `docs/recipes/morphometry/`.
+
+| Bebildertes Rezept | Inhalt und überprüfbares Ergebnis |
+|---|---|
+| Zehn Formen lesen | Zehn synthetische Zentren mit Höhenprofilen, Richtungszeichen und dem tatsächlich ermittelten Klassencode. |
+| Kleinform oder breites Tal? | Rücken und Talboden aus Abschnitt 6 bei 5 und 12 m. Höhenquerschnitt, Klassen und beide TPI-Werte auf gemeinsamer Meterskala. |
+| Solothurn auf drei Massstäben | DTM ©swisstopo 2025. Klassen bei 5 m mit 1° und 3° auf derselben Legende, dazu TPI bei 1, 5 und 10 m mit gleicher symmetrischer Skala. Kontrollzellen und fehlende Ränder markieren. |
+
+Damit erhalten Geomorphons drei Beispiele und TPI zusammen mit dem
+[vorhandenen Beispiel](recipes/morphometry/local-terrain.adoc) ebenfalls
+drei. In den Klassenbildern NoData getrennt von Flat darstellen.
+Alle Abbildungen aus tatsächlichen Läufen mit `./gradlew docImages`
+erzeugen, zwei Läufe per SHA-256 vergleichen und den lokalen
+Thoth-Biblios-Build samt Bildern und Navigation prüfen.
+Die Ergebnisse der [gemeinsamen Abnahme](#gemeinsame-abnahme)
+einschliesslich Distribution und installiertem Beispiel stehen im
+[Etappenprotokoll](implementation-log.md#t61--geomorphons-und-geländemassstäbe).
 
 ## T6.2 – Erweiterte Hydrologie
 

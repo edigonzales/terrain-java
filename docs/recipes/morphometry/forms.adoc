@@ -1,0 +1,96 @@
+[[recipe-forms]]
+= Landforms at different scales
+
+Run the program once from the project root after <<getting-started,building Terrain>>.
+It creates two synthetic elevation grids and all Java outputs in `build/`.
+Use new paths for repeat runs. The equivalent CLI calls below use the same inputs.
+
+[source,bash]
+----
+java -cp 'build/install/terrain/lib/*' examples/morphometry/Forms.java
+terrain=build/install/terrain/bin/terrain
+----
+
+[[recipe-ten]]
+== Read the ten landforms
+
+Which <<geomorphons,geomorphon>> does each pattern produce?
+The 1 m grid contains ten blocks of 11 × 11 cells. Each centre is 100 m high.
+Only the eight immediate neighbours can differ from 100 m. Each is one metre
+higher (+), one metre lower (−) or level (0). Open `build/patterns.tif` as `dem`.
+
+[source,java]
+----
+include::../../../examples/morphometry/Forms.java[tag=ten,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry geomorphons build/patterns.tif build/ten-cli.tif --radius 5
+----
+
+.Class codes and directions around each centre. The section spans 8 m from west to east. The orange dot marks 100 m.
+image::morphometry/ten.png[Ten neighbourhoods with signs and west to east height profiles,width=100%]
+
+Read columns 5, 16, 27, 38 and 49 in rows 5 and 16. The codes run from
+1 to 10 in reading order. At (27, 5), six lower and two level directions
+give Ridge (3). Invert the height differences to get Valley (9) at (38, 16).
+
+[[recipe-valley]]
+== Resolve a narrow ridge and a wide valley
+
+When do the sides come into view? Compare <<geomorphons,classes>> with
+<<tpi,topographic position>> in metres. The 1 m grid repeats the same profile in each row.
+
+[source,java]
+----
+include::../../../examples/morphometry/Forms.java[tag=valley,indent=0]
+----
+
+[source,bash]
+----
+$terrain morphometry geomorphons build/valley.tif build/forms5-cli.tif --radius 5
+$terrain morphometry geomorphons build/valley.tif build/forms12-cli.tif --radius 12
+$terrain morphometry tpi build/valley.tif build/valley-tpi-cli.tif --scales 5,12
+----
+
+.Row 30 across a 3 m ridge and a 13 m valley floor. Grey marks incomplete profiles. Both TPI curves use the same metre scale.
+image::morphometry/valley.png[Elevation and class strips above signed TPI curves at two distances,width=100%]
+
+At column 35 both radii give Ridge. TPI increases from +1.300 to +1.682 m.
+At column 85 the 5 m search stays on the flat floor (Flat, 0 m).
+At 12 m six directions reach higher ground (Valley, −0.673 m).
+Classes exclude the outer boundary. TPI includes it, so its curves start one cell later.
+
+[[recipe-site-forms]]
+== Compare three scales in Solothurn
+
+Which landforms persist when the angle threshold rises? How far above
+or below its surroundings is each point? Use the <<recipe-local-terrain,local swissALTI3D crop>>
+at 0.5 m resolution for both <<geomorphons,geomorphons>> and <<tpi,TPI>>.
+
+[source,java]
+----
+include::../../../examples/morphometry/Forms.java[tag=site,indent=0]
+----
+
+[source,bash]
+----
+dem=examples/fixtures/solothurn.tif
+$terrain morphometry geomorphons "$dem" build/forms-1deg-cli.tif --radius 5
+$terrain morphometry geomorphons "$dem" build/forms-3deg-cli.tif --radius 5 --flat-angle 3
+$terrain morphometry tpi "$dem" build/site-tpi-cli.tif --scales 1,5,10
+----
+
+.A shared class key and a common TPI scale clipped at ±2 m for display. Grey margins lack support. Solothurn, ©swisstopo 2025.
+image::morphometry/site.png[Two landform maps and three TPI bands with sampling points A and B,width=100%]
+
+Of 60,928 complete profiles, 104 are Flat at 1° and 17,899 at 3°.
+The TPI values depend on radius alone here. Read the bands in list order.
+
+[cols="2,2,2,2,2,2",options="header"]
+|===
+|Column, row |1° |3° |1 m TPI |5 m TPI |10 m TPI
+|A (145, 121) |Slope |Slope |+0.013 m |+0.342 m |+0.679 m
+|B (152, 115) |Valley |Footslope |−0.099 m |−1.091 m |−2.102 m
+|===

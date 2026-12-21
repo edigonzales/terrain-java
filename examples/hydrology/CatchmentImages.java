@@ -12,7 +12,7 @@ final class CatchmentImages {
     static void run(Path dir) throws IOException {
         var rows = Catchments.chains(dir);
         var chains = new BufferedImage(1256, 336, BufferedImage.TYPE_INT_RGB);
-        var g = RunoffImages.canvas(chains);
+        var g = DocImages.canvas(chains);
         chain(g, 32, "Separate outlets", rows.separate(), 4, 9);
         chain(g, 644, "Nested outlets", rows.nested(), 2, 4);
         DocImages.label(g, "Arrows show D8 flow. Rings mark outlets. ID −1 drains to neither outlet.", 32, 314, 22, false);
@@ -21,7 +21,7 @@ final class CatchmentImages {
 
         var site = Catchments.site(dir);
         var streams = new BufferedImage(1256, 615, BufferedImage.TYPE_INT_RGB);
-        g = RunoffImages.canvas(streams);
+        g = DocImages.canvas(streams);
         network(g, 32, site.small(), 100);
         network(g, 644, site.large(), 500);
         DocImages.label(g, "At column 202, row 93 the contributing area is exactly 100 m².", 32, 586, 22, false);
@@ -29,7 +29,7 @@ final class CatchmentImages {
         DocImages.save("hydrology/streams", streams);
 
         var outlet = new BufferedImage(1256, 615, BufferedImage.TYPE_INT_RGB);
-        g = RunoffImages.canvas(outlet);
+        g = DocImages.canvas(outlet);
         basin(g, 32, site.small(), site.before(), 145, 121, "Original");
         basin(g, 644, site.small(), site.after(), site.outlet().column(), site.outlet().row(), "Snapped");
         DocImages.label(g, "Orange dot = outlet    /    Circle = 5 m search    /    Teal = catchment    /    Blue = streams ≥ 100 m²",
@@ -38,7 +38,7 @@ final class CatchmentImages {
         DocImages.save("hydrology/outlet", outlet);
 
         var wet = new BufferedImage(1256, 616, BufferedImage.TYPE_INT_RGB);
-        g = RunoffImages.canvas(wet);
+        g = DocImages.canvas(wet);
         layer(g, 32, "Specific area (m)", site.specific(), 0.5, 20000, true);
         layer(g, 444, "Slope (°)", site.slope(), 0, 90, false);
         layer(g, 856, "Wetness index", site.wetness(), -3, 16, false);

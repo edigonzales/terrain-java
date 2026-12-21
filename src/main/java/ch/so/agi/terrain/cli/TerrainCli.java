@@ -34,7 +34,7 @@ import java.util.Set;
 
 final class TerrainCli {
     private static final List<String> MORPHOMETRY = List.of("slope", "aspect", "normals", "profile-curvature",
-            "plan-curvature", "tri", "tpi", "roughness");
+            "plan-curvature", "tri", "tpi", "roughness", "geomorphons");
     private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm",
             "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
             "sky-illumination", "local-dominance", "msrm", "mstp");
@@ -42,6 +42,8 @@ final class TerrainCli {
     private static final List<String> HYDROLOGY = List.of("depression-depth", "fill-depressions",
             "breach-depressions", "flow-direction", "flow-accumulation", "watershed", "streams", "twi");
     private static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
+            Map.entry("geomorphons", Set.of("--inner-radius", "--flat-angle")),
+            Map.entry("tpi", Set.of("--scales")),
             Map.entry("depression-depth", Set.of("--nodata-edge")),
             Map.entry("fill-depressions", Set.of("--nodata-edge", "--max-depth")),
             Map.entry("breach-depressions", Set.of("--nodata-edge", "--max-depth", "--max-length")),
@@ -89,7 +91,7 @@ final class TerrainCli {
               --zstd-level 1|2|3                     ZSTD only (default 3)
               --tile <width>,<height>                TIFF blocks, multiples of 16 (default 256,256)
               --cog                                  Cloud optimized TIFF, square blocks up to 1024
-              --overview nearest|average             COG only, default nearest. No average for D8 directions, accumulation, watersheds, streams, visibility, aspect, normals or RGBA.
+              --overview nearest|average             COG only, default nearest. No average for D8 directions, accumulation, watersheds, streams, geomorphons, visibility, aspect, normals or RGBA.
               --cog-temp <directory>                 Stage a single COG with overviews to avoid recomputation
               --nodata <value>                       Numeric output only, finite or NaN (default NaN)
               --threads <count>                      Positive worker limit (default 1)
@@ -97,10 +99,27 @@ final class TerrainCli {
               --start-tile <id>                      First file ID in row order (default 0), only with --tile-files
             Simple Red Relief and mstp --color use UInt8 RGBA and transparent black for missing support.
             """;
+    private static final String TPI_HELP = """
+
+            terrain morphometry tpi <file-or-url> <output> [options]
+              --radius <metres>                     Positive search radius reaching at least one neighbour
+              --scales r1,r2,...                    2 to 65535 strictly increasing such radii instead of --radius
+              --shape circle|square                 Requires --radius or --scales (default circle)
+            Centre minus mean neighbour height (m). Default eight neighbours. Include the radius boundary.
+            Each scale has its own band in list order and its own valid extent. No edge extrapolation.
+            """;
+    private static final String GEOMORPHONS_HELP = """
+
+            terrain morphometry geomorphons <file-or-url> <output> --radius <metres> [options]
+              --inner-radius <metres>               Skip through this distance (default 0, less than radius)
+              --flat-angle <degrees>                Level through this angle in [0,90) (default 1)
+            All eight grid rays need centres strictly between the two radii. Tied angles are neutral.
+            1 flat, 2 peak, 3 ridge, 4 shoulder, 5 spur, 6 slope, 7 hollow, 8 footslope, 9 valley, 10 pit.
+            """;
     private static final String MORPHOMETRY_HELP = """
 
             terrain morphometry slope <file-or-url> <output> [options]
-            Replace slope with aspect, normals, profile-curvature, plan-curvature, tri, tpi or roughness.
+            Replace slope with aspect, normals, profile-curvature, plan-curvature, tri, tpi, roughness or geomorphons.
 
             slope, aspect, normals
               --method zevenbergen-thorne|horn       Central (default) or weighted differences
@@ -112,11 +131,9 @@ final class TerrainCli {
             Profile and plan curvature use inverse metres, positive on convex slopes, NaN on flats.
 
             tri       --method riley|wilson          Root sum of squares (default) or mean absolute difference
-            tpi       --radius <metres>             Positive search radius including at least one neighbour
-                      --shape circle|square         Requires radius (default circle)
-            TRI, TPI and roughness use metres and eight neighbours unless TPI specifies a radius.
-            TPI excludes the centre from the mean. Roughness is the largest absolute difference from it.
-            """;
+            TRI and roughness use metres and eight neighbours.
+            Roughness is the largest absolute difference from the centre.
+            """ + TPI_HELP + GEOMORPHONS_HELP;
     private static final String RELIEF_HELP = """
 
             terrain relief hillshade <file-or-url> <output> [options]
@@ -385,7 +402,11 @@ final class TerrainCli {
                 out.print(PAIR + EXTENT);
                 if (!args[1].equals("cut-fill")) out.print(WRITING);
             } else {
-                out.print(COMMON + EXTENT + WRITING + (group.equals("relief") ? RELIEF_HELP : MORPHOMETRY_HELP));
+                out.print(COMMON + EXTENT + WRITING + switch (args[1]) {
+                    case "geomorphons" -> GEOMORPHONS_HELP;
+                    case "tpi" -> TPI_HELP;
+                    default -> group.equals("relief") ? RELIEF_HELP : MORPHOMETRY_HELP;
+                });
             }
             return 0;
         }
@@ -463,7 +484,7 @@ final class TerrainCli {
                 case "--unit" -> command.equals("slope");
                 case "--z-factor" -> sky || gradient && !command.equals("aspect");
                 case "--compute-edges" -> gradient;
-                case "--radius" -> illumination || occlusion || sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
+                case "--radius" -> command.equals("geomorphons") || illumination || occlusion || sky || command.equals("simple-red-relief") || command.equals("tpi") || command.equals("slrm");
                 case "--shape" -> command.equals("tpi") || command.equals("slrm");
                 case "--sun-elevation" -> shade;
                 case "--sun-azimuth" -> command.equals("hillshade");
@@ -548,14 +569,19 @@ final class TerrainCli {
         if (seen.contains("--directions") && seen.contains("--azimuths")) {
             throw new IllegalArgumentException("Choose --directions or --azimuths");
         }
-        if ((illumination || sky || occlusion || command.equals("slrm")) && radius == null) {
+        if ((illumination || sky || occlusion || command.equals("slrm") || command.equals("geomorphons")) && radius == null) {
             throw new IllegalArgumentException(command + " requires --radius");
         }
         if (opacity != null && preset != VatPreset.COMBINED) {
             throw new IllegalArgumentException("--general-opacity requires the combined preset");
         }
         var search = sky ? new SkyViewOptions(directions, noise, factor) : null;
-        if (seen.contains("--shape") && radius == null) throw new IllegalArgumentException("--shape requires --radius");
+        if (radius != null && options.containsKey("--scales")) {
+            throw new IllegalArgumentException("Choose --radius or --scales");
+        }
+        if (seen.contains("--shape") && radius == null && !options.containsKey("--scales")) {
+            throw new IllegalArgumentException("--shape requires --radius or --scales");
+        }
         var ambient = occlusion ? ambientOptions(options) : null;
         var target = output(Path.of(args[3]), options);
         try (var source = open(args[2])) {
@@ -638,8 +664,16 @@ final class TerrainCli {
                     if (weights == null) Relief.writeMeanHillshade(target, dem, window, angles, light);
                     else Relief.writeMeanHillshade(target, dem, window, angles, weights, light);
                 }
+                case "geomorphons" -> {
+                    var d = new GeomorphonOptions(radius);
+                    Morphometry.writeGeomorphons(target, dem, window, new GeomorphonOptions(radius,
+                            number(options, "--inner-radius", d.innerRadiusMetres()),
+                            number(options, "--flat-angle", d.flatAngleDegrees())));
+                }
                 case "tpi" -> {
-                    if (radius == null) Morphometry.writeTpi(target, dem, window);
+                    if (options.containsKey("--scales")) {
+                        Morphometry.writeTpi(target, dem, window, numbers(options.get("--scales"), "--scales"), shape);
+                    } else if (radius == null) Morphometry.writeTpi(target, dem, window);
                     else Morphometry.writeTpi(target, dem, window, radius, shape);
                 }
             }

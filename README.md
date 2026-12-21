@@ -1,7 +1,7 @@
 # Terrain Java
 
 Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
-Profil- und Plankrümmung, TRI, TPI und Rauheit aus digitalen Höhenmodellen.
+Profil- und Plankrümmung, TRI, TPI, Rauheit und Geomorphons aus digitalen Höhenmodellen.
 Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
 Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
 Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
@@ -88,10 +88,12 @@ Gradle-Modulmetadaten wieder herunter und vergleicht sie mit dem Build.
 build/install/terrain/bin/terrain morphometry slope dem.tif slope.tif
 build/install/terrain/bin/terrain morphometry slope dem.tif subset.tif --bounds 2600002,1199994,2600006,1199998
 build/install/terrain/bin/terrain morphometry slope dem.tif pixels.tif --window 2,2,4,4
+build/install/terrain/bin/terrain morphometry geomorphons dem.tif forms.tif --radius 5
+build/install/terrain/bin/terrain morphometry tpi dem.tif position.tif --scales 1,5,10
 ```
 
 Ersetze `slope` durch `aspect`, `normals`, `profile-curvature`,
-`plan-curvature`, `tri`, `tpi` oder `roughness`. Die Auswahl des
+`plan-curvature`, `tri`, `tpi`, `roughness` oder `geomorphons` (mit `--radius`). Die Auswahl des
 Höhenbands beginnt wie bei Raster Java mit `--band 0` (Standard).
 `--band 1` wählt das zweite Band. Wie bei `raster clip` wählst du höchstens einen Ausschnitt.
 
@@ -297,7 +299,8 @@ Für Klassen und Anzahlen gilt `--overview nearest`.
 | [Exposition](docs/morphometry/aspect.adoc), [Normalen](docs/morphometry/normals.adoc) | Fallrichtung ab Gitternord im Uhrzeigersinn bzw. Einheitsvektor in der Bandfolge Ost, Nord, Aufwärts. |
 | Profil- und Plankrümmung | In 1/m, positiv an konvexen Hängen. Auf ebenen Flächen sind beide Krümmungen und die Exposition undefiniert. |
 | TRI | `--method riley` (Standard) bildet die Wurzel der Summe der quadrierten Höhendifferenzen, `--method wilson` die mittlere absolute Differenz. |
-| TPI | Zentralhöhe minus Nachbarmittel. Standard sind acht Nachbarn. Mit `--radius` in Metern wählt `--shape circle` (Standard) einen Kreis, `--shape square` ein Quadrat. |
+| [TPI](docs/morphometry/tpi.adoc) | Zentralhöhe minus Nachbarmittel in m. Standard sind acht Nachbarn. Mit `--radius` oder `--scales 1,5,10` gilt `--shape circle` (Standard) oder `square`. Je Radius ein Band mit eigener Gültigkeit, Rand eingeschlossen. |
+| [Geomorphons](docs/morphometry/geomorphons.adoc) | Zehn [Geländeformen](docs/recipes/morphometry/forms.adoc) aus acht Profilen. `--radius` in m ist Pflicht. Nur Zellen strikt zwischen `--inner-radius` (Standard 0 m) und Radius zählen. `--flat-angle` (Standard 1°) steuert die Winkeltoleranz. Nur nächste Nachbarn für Übersichten. |
 | Rauheit | Grösste absolute Höhendifferenz zum Zentrum in Metern. |
 
 ## Relief

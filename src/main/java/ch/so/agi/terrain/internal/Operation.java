@@ -1,5 +1,6 @@
 package ch.so.agi.terrain.internal;
 
+import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterMetadata.BandMetadata;
 import ch.so.agi.raster.RasterSamples;
@@ -8,6 +9,7 @@ import ch.so.agi.terrain.TerrainOutput;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import ch.so.agi.terrain.relief.Relief.HillshadeOptions;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -23,6 +25,7 @@ public final class Operation {
     final long scratchBytes;
     final SampleType type;
     final Padding padding;
+    final Padding minimum;
 
     record Padding(int left, int top, int right, int bottom) {
         Padding union(Padding other) {
@@ -41,6 +44,12 @@ public final class Operation {
 
     Operation(List<BandMetadata> bands, Edges edges, double radius, Padding padding, SampleType type,
             long scratchBytes, Cell cell) {
+        this(bands, edges, radius, padding, type, scratchBytes, padding, cell);
+    }
+
+    private Operation(List<BandMetadata> bands, Edges edges, double radius, Padding padding, SampleType type,
+            long scratchBytes, Padding minimum, Cell cell) {
+        this.minimum = minimum;
         this.scratchBytes = scratchBytes;
         this.padding = padding;
         this.type = type;
@@ -275,6 +284,42 @@ public final class Operation {
         return meanDifference(radius, Objects.requireNonNull(shape), false);
     }
 
+    public static Operation tpi(RasterGrid grid, List<Double> radii, Shape shape) {
+        Objects.requireNonNull(shape);
+        int count = radii.size();
+        if (count < 2 || count > 65535) throw new IllegalArgumentException("Expected 2 to 65535 TPI scales");
+        record Scale(double radius, int x, int y) {
+            Padding padding() { return new Padding(x, y, x, y); }
+        }
+        var scales = new Scale[count];
+        var names = new String[count];
+        double previous = 0;
+        int i = 0, largest = 0;
+        for (double radius : radii) {
+            if (!(radius > previous && Double.isFinite(radius))) {
+                throw new IllegalArgumentException("TPI scales must be positive, finite and strictly increasing");
+            }
+            int x = Terrain.padding(radius, grid.reference().stepX());
+            int y = Terrain.padding(radius, -grid.reference().stepY());
+            if (x == 0 && y == 0) throw new IllegalArgumentException("Radius " + radius + " m includes no neighbour");
+            scales[i] = new Scale(radius, x, y);
+            names[i] = "tpi_" + BigDecimal.valueOf(radius).stripTrailingZeros().toPlainString() + "m";
+            // A scale that cannot fit anywhere should not enlarge a small read to the full DEM.
+            if (2L*x < grid.width() && 2L*y < grid.height()) largest = i;
+            previous = radius;
+            i++;
+        }
+        return new Operation(bands("m", names), Edges.STRICT, 0, scales[largest].padding(), SampleType.Float64,
+                0, scales[0].padding(), (tile, centre, out, index) -> {
+            for (Scale scale : scales) {
+                if (!tile.fits(scale.x, scale.y)) break;
+                double value = difference(tile, centre, scale.radius, shape, false, scale.x, scale.y);
+                if (Double.isNaN(value)) break; // Every larger neighbourhood contains the same gap.
+                out.doubles()[index++] = value;
+            }
+        });
+    }
+
     public static Operation slrm(double radius, Shape shape) {
         requirePositive(radius, "Radius");
         return meanDifference(radius, Objects.requireNonNull(shape), true);
@@ -287,11 +332,16 @@ public final class Operation {
     }
 
     static double difference(Terrain.Tile tile, double centre, double radius, Shape shape, boolean includeCentre) {
+        return difference(tile, centre, radius, shape, includeCentre, tile.rx, tile.ry);
+    }
+
+    private static double difference(Terrain.Tile tile, double centre, double radius, Shape shape,
+            boolean includeCentre, int rx, int ry) {
         double sum = 0;
         // The centre contributes zero to the sum and counts only for SLRM.
         int count = includeCentre ? 1 : 0;
-        for (int y = -tile.ry; y <= tile.ry; y++) {
-            for (int x = -tile.rx; x <= tile.rx; x++) {
+        for (int y = -ry; y <= ry; y++) {
+            for (int x = -rx; x <= rx; x++) {
                 if (x == 0 && y == 0) continue;
                 if (shape == Shape.CIRCLE && Math.hypot(x * tile.dx, y * tile.dy) > radius) continue;
                 double z = tile.at(x, y);

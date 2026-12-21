@@ -21,7 +21,7 @@ public final class DocImages {
     private static final Set<String> generated = new HashSet<>();
 
     private static final int[] GREY = {0x000000, 0xffffff};
-    private static final int[] SIGNED = {0x135878, 0x54a7bc, 0xf5f3e9, 0xe49253, 0x892d40};
+    static final int[] SIGNED = {0x135878, 0x54a7bc, 0xf5f3e9, 0xe49253, 0x892d40};
     private static final int[] COMPASS = {0x433880, 0x008b9f, 0xe9cb58, 0xcd524d, 0x433880};
 
     public static void main(String[] args) throws IOException {
@@ -44,6 +44,7 @@ public final class DocImages {
             figure(dir, "morphometry/position", 2, new Panel("near", "TPI · 1 m radius (m)", -0.5, 0.5),
                     new Panel("far", "TPI · 5 m radius (m)", -0.5, 0.5));
 
+            FormImages.run(dir);
             ReliefExamples.run(dir, dir.resolve("hill.tif"));
             figure(dir, "relief/hillshade", 4, new Panel("northwest", "Northwest · 315°", 0, 1),
                     new Panel("southeast", "Southeast · 135°", 0, 1));
@@ -208,6 +209,14 @@ public final class DocImages {
         g.setColor(new Color(rgb));
         g.fillRect(740, y, (int) Math.round(365 * volume / max), 35);
         label(g, String.format(Locale.ROOT, "%.0f", volume), 1130, y + 27, 24, true);
+    }
+
+    static Graphics2D canvas(BufferedImage image) {
+        var g = image.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, image.getWidth(), image.getHeight());
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        return g;
     }
 
     static void save(String name, BufferedImage image) throws IOException {

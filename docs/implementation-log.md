@@ -1401,3 +1401,138 @@ von `./gradlew docImages` lieferten für alle 48 PNGs identische SHA-256.
 Thoth Biblios aus dem Arbeitsbaum mit 128 eindeutigen IDs, 526 internen
 Sprunglinks ohne fehlende Ziele und 48 Bildern identisch zu den Quellen.
 Beim Start von Biblios bleiben die JVM-Warnungen zu JRuby und nativem Zugriff.
+
+## T6.1 – Geomorphons und Geländemassstäbe
+
+[Umfang und Parameter](roadmap.md#t61--geomorphons-und-geländemassstäbe),
+21. Dezember 2026, Basis `c6e12a9`. macOS ARM64, Apple M5, Gradle 9.9.3,
+Temurin 25.0.5, Release 21. Installierte CLI, entpackte ZIP und
+[Forms.java](../examples/morphometry/Forms.java) mit Temurin 21.0.10.
+Gemeinsame CLI-Optionen wie in `raster-java` bei `ba8ecb9`.
+Keine neue Abhängigkeit.
+
+```sh
+./gradlew --offline clean check installDist javadoc docImages distZip
+./gradlew --offline docImages
+python3 src/test/reference/verify.py
+python3 src/test/reference/verify.py --relief
+```
+
+### Werte und Dateien
+
+253 JUnit-Tests bestanden, keine ausgelassen. Geprüft sind alle 45
+Richtungspaare, Drehung und Spiegelung, rechteckige Zellen, offene
+Suchgrenzen, Winkelschwellen, Gleichstand und Lücken. Zwei skalierte
+Bänder, Rohmarker, NaN, Maske, horizontales CRS, PixelIsPoint,
+Bandfolge und Einheiten wurden mitgeprüft. Für beide Befehle
+stimmen lokale und HTTP-Ausschnitte überein. Ein ETag-Wechsel bricht
+vor der Publikation ab.
+
+Gleiche Werte mit 16er-, 64er- und 256er-Blöcken bei einem bzw. vier
+Workern. Direktes und temporäres COG mit 32er-Blöcken und zwei bzw.
+vier Workern waren bytegleich, einschliesslich zweier Übersichten.
+Bei getrennten Dateien bleiben gültige Nullen im ersten TPI-Band
+auch bei leerem zweitem Band erhalten. Wiederaufnahme, Abbruch und
+Marker-Kollisionen bis hin zur gemittelten Übersicht geprüft.
+Die ZIP lieferte dieselben Dateien wie die installierte CLI.
+Ungültige Nahzone und fallende Radien ergaben jeweils Exit-Code 1,
+Diagnose auf stderr, leeres stdout und keine Datei.
+
+[Unabhängige Rechnung](../src/test/reference/verify.py) mit GDAL 3.13.3
+und NumPy 2.5.3 auf dem 0,5-m-Ausschnitt Solothurn, ©swisstopo 2025.
+Alle fünf Klassenraster inklusive NaN zellweise identisch. Die drei
+TPI-Bänder entsprechen exakt den Einzelaufrufen vor und nach T6.1.
+Die Gegenrechnung bildet erst das Nachbarmittel in Spaltenfolge,
+Java summiert Differenzen in Zeilenfolge. Keine Überschreitung von
+`1e-12 × max(1, |Referenz in m|)`. Spalte und Zeile beginnen bei 0.
+
+| Radius | Gültig | Maximaler Betrag des Fehlers in m | Spalte/Zeile |
+|---|---:|---:|---|
+| 1 m | 68 068 | 1,910 × 10⁻¹⁴ | 143/33 |
+| 5 m | 59 940 | 2,809 × 10⁻¹⁴ | 94/10 |
+| 10 m | 50 500 | 2,842 × 10⁻¹⁴ | 135/27 |
+
+Die bisherigen Vergleiche einschliesslich des zweiten Laufs mit
+GDAL 3.12.3 und RVT-Py 2.2.3 bestanden.
+
+### GRASS GIS 8.6.0
+
+[Aufrufe, erste Abweichungen und Verwechslungsmatrix](roadmap.md#6-vorversuch-mit-grass-gis-und-tpi-aus-t1)
+für `r.geomorphon -m` mit `comparison=anglev1` wiederholt. Die 45
+synthetischen Zählpaare stimmen mit der GRASS-Tabelle überein.
+Beim 3-m-Rücken und 13-m-Tal stimmen alle vier Kontrollwerte überein.
+Beim Dach ergibt Java Ridge, GRASS Shoulder.
+
+| Radius / Nahzone / Winkel | Gemeinsam gültig | Nur GRASS | Nur Java | Andere Klasse |
+|---|---:|---:|---:|---:|
+| 2 m / 0 m / 1° | 67 024 | 2096 | 0 | 1732 |
+| 5 m / 0 m / 1° | 60 928 | 8192 | 0 | 40 |
+| 10 m / 0 m / 1° | 51 408 | 17 712 | 0 | 3 |
+| 5 m / 0 m / 3° | 60 928 | 8192 | 0 | 16 |
+| 5 m / 1 m / 1° | 60 928 | 6096 | 0 | 6729 |
+
+Bei 5 m ohne Nahzone und 1° weichen genau die in der Matrix genannten
+Zellen ab. Aus einer Ridge wird ein Peak, aus neun Spurs werden Ridges,
+aus 19 Slopes werden Spurs und aus elf Slopes werden Hollows.
+GRASS kürzt Randprofile und vergleicht Winkelbeträge. Terrain braucht
+vollständige Profile und misst Anstieg und Abfall ab der Horizontalen.
+Allein der Betragsvergleich ändert im Kontrollmodell bei 2, 5 und 10 m
+1722, 40 und 2 Klassen, bei 3° alle 16 abweichenden Klassen.
+Bei 1 m Nahzone ändern sich zunächst 42 Klassen, mit der einheitlichen
+GRASS-Schrittzahl anschliessend 6705 weitere Klassenzuweisungen,
+teils an denselben Positionen. Damit bleiben nur die zehn bzw. eine
+Abweichung bei 2 bzw. 10 m in der letzten vollständigen Zeile.
+Der südliche Kontrollrand im Vorversuch erklärt diese Restfälle.
+Es gibt keine GRASS-Sonderbehandlung in der Bibliothek.
+
+### Speicher und Laufzeit
+
+Je Fall eine JVM mit `-Xmx128m`, ein Warmlauf und drei Messungen mit
+temporären Zeitmesspunkten um `Elevation.read` und `rows`. Zeiten in ms
+aus dem Lauf mit mittlerer Gesamtzeit, Spannweite in Klammern.
+Schreiben enthält den übrigen Aufwand ab API-Aufruf. Durchsatz in
+Millionen Rasterpositionen/s, auch bei drei Bändern nur einmal gezählt.
+Spitzen-RSS pro Prozess in MiB nach `/usr/bin/time -l`, einschliesslich
+Kontrolllesen. Eingabewerte zählen Puffer und wiederholte Lesevorgänge.
+
+SO umfasst 290 × 242 Zellen. Das 1024²-Gitter wiederholt den Rücken
+und das Tal aus dem [Rezept](recipes/morphometry/forms.adoc) alle 121 Spalten
+bei 1 m Zellweite. Geomorphons mit 0 m Nahzone und 1°, TPI mit Kreisen
+von 1, 5 und 10 m. Deflate, 256²-Blöcke und ein Worker. Die zusätzlichen
+COG-Läufe verwenden BigTIFF, 64²-Blöcke, nächste Nachbarn und vier Worker.
+
+| Fall | Lesen | Rechnen | Schreiben | Gesamt | Mio./s | RSS | Werte / Fenster |
+|---|---:|---:|---:|---|---:|---:|---:|
+| SO Form 2 m | 3,86 | 24,93 | 14,38 | 43,17 (42,24–49,10) | 1,626 | 79,6 | 71 632 / 2 |
+| SO Form 5 m | 3,83 | 55,13 | 15,03 | 74,00 (72,11–81,27) | 0,948 | 77,1 | 74 536 / 2 |
+| SO Form 10 m | 3,56 | 87,48 | 13,01 | 104,05 (103,66–105,56) | 0,675 | 76,9 | 79 376 / 2 |
+| SO TPI einzeln | 12,56 | 668,94 | 88,76 | 770,26 (751,35–804,53) | 0,091 | 103,3 | 226 028 / 6 |
+| SO TPI Stapel | 3,65 | 672,93 | 59,83 | 736,40 (720,27–780,94) | 0,095 | 99,7 | 79 860 / 2 |
+| SO TPI COG direkt | 56,38 | 573,96 | 89,55 | 719,89 (672,55–822,91) | 0,097 | 112,3 | 325 800 / 40 |
+| SO TPI COG temporär | 26,11 | 261,61 | 84,36 | 372,07 (359,22–384,31) | 0,189 | 102,1 | 162 900 / 20 |
+| 1024² Form 2 m | 19,10 | 73,94 | 36,48 | 129,52 (127,25–131,05) | 8,096 | 120,2 | 1 060 900 / 16 |
+| 1024² Form 5 m | 18,42 | 204,99 | 35,82 | 259,23 (259,11–262,06) | 4,045 | 124,1 | 1 098 304 / 16 |
+| 1024² Form 10 m | 18,31 | 471,32 | 38,15 | 527,77 (517,96–529,73) | 1,987 | 124,6 | 1 162 084 / 16 |
+| 1024² TPI einzeln | 53,93 | 3026,57 | 103,81 | 3184,31 (3104,45–3280,10) | 0,329 | 107,7 | 3 346 872 / 48 |
+| 1024² TPI Stapel | 18,08 | 3253,45 | 94,88 | 3366,41 (3343,85–3403,46) | 0,311 | 119,7 | 1 175 056 / 16 |
+
+Der Stapel spart auf beiden Gittern rund 65 % der gelesenen Höhenwerte.
+Auf dem grossen Gitter überwiegt die unveränderte Summation je Radius.
+Der Stapel war dort rund 6 % langsamer als die drei Einzelaufrufe.
+Die temporäre COG-Datei halbiert die Zahl der DEM-Lesefenster.
+Alle Stapel mit den Einzelbändern verglichen.
+
+Mit 128 MiB Heap scheitern neun Bänder in einer 1024²-Dateikachel
+vor der Ergebnisallokation und 65 Bänder im 256²-TIFF-Block vor dem
+Schreiben. Im ersten Fall bleibt das leere Kachelverzeichnis zurück.
+
+### Handbuch
+
+Alle [drei Rezepte](recipes/morphometry/forms.adoc) ausgeführt.
+Sieben Java- und CLI-Dateipaare bytegleich. Kontrollpunkte nach dem
+Öffnen geprüft. Alle drei neuen Abbildungen visuell geprüft.
+Zwei Läufe von `./gradlew docImages` ergaben für alle 51 PNGs identische
+SHA-256. Thoth Biblios aus dem Arbeitsbaum enthält 133 eindeutige IDs,
+555 interne Links ohne fehlende Ziele und 51 Bilder mit Alt-Text,
+bytegleich zu den Quellen. Die bekannten JVM-Warnungen zu JRuby
+und nativem Zugriff bleiben beim Start von Biblios bestehen.

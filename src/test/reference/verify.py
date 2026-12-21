@@ -647,9 +647,87 @@ def hydrology(root):
         network(name+"-route", path, result)
 
 
+def landforms(root):
+    """Independent profiles and circular means on the complete 0.5 m Solothurn grid."""
+    from math import hypot, radians
+
+    source = Path("examples/fixtures/solothurn.tif")
+    with gdal.Open(str(source)) as dem:
+        z = dem.ReadAsArray().astype(float)
+        transform = dem.GetGeoTransform()
+        assert transform[1] == .5 and transform[5] == -.5
+        assert dem.GetRasterBand(1).GetMaskBand().ReadAsArray().all()
+    rows, cols = z.shape
+
+    def calculate(name, command, names, unit, *options):
+        path = root / f"{name}.tif"
+        run([terrain, "morphometry", command, source, path, *options], check=True)
+        with gdal.Open(str(path)) as out:
+            assert out.GetGeoTransform() == transform and out.RasterCount == len(names)
+            assert out.GetSpatialRef().GetAuthorityCode(None) == "2056"
+            for i, label in enumerate(names, 1):
+                band = out.GetRasterBand(i)
+                assert band.DataType == gdal.GDT_Float64 and np.isnan(band.GetNoDataValue())
+                assert band.GetDescription() == label and band.GetUnitType() == unit
+            return out.ReadAsArray()
+
+    def shifted(pad, x, y):
+        return z[pad+y:rows-pad+y, pad+x:cols-pad+x]
+
+    # GRASS class codes observed at the 45 possible (lower, higher) counts.
+    codes = np.zeros((9, 9), int)
+    for i, row in enumerate([[1, 1, 1, 8, 8, 9, 9, 9, 10], [1, 1, 8, 8, 8, 9, 9, 9],
+                             [1, 4, 6, 6, 7, 7, 9], [4, 4, 6, 6, 6, 7], [4, 4, 5, 6, 6],
+                             [3, 3, 5, 5], [3, 3, 3], [3, 3], [2]]):
+        codes[i, :len(row)] = row
+    for radius, inner, flat in [(2, 0, 1), (5, 0, 1), (10, 0, 1), (5, 0, 3), (5, 1, 1)]:
+        pad = 2*radius-1
+        centre = shifted(pad, 0, 0)
+        lower = np.zeros(centre.shape, int)
+        higher = np.zeros_like(lower)
+        for x, y in [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]:
+            angles = [np.zeros_like(centre)]
+            for k in range(1, pad+1):
+                d = hypot(k*x, k*y)/2
+                if inner < d < radius:
+                    angles.append(np.arctan2(shifted(pad, k*x, k*y)-centre, d))
+            up, down = np.max(angles, axis=0), -np.min(angles, axis=0)
+            higher += up > np.maximum(down, radians(flat))
+            lower += down > np.maximum(up, radians(flat))
+        expected = np.full_like(z, np.nan)
+        expected[pad:-pad, pad:-pad] = codes[lower, higher]
+        actual = calculate(f"geo-{radius}-{inner}-{flat}", "geomorphons", ["geomorphon"], "1",
+                           "--radius", str(radius), "--inner-radius", str(inner), "--flat-angle", str(flat))
+        np.testing.assert_array_equal(actual, expected)
+        print("geomorphons", radius, inner, flat, "matches", centre.size)
+
+    stack = calculate("scales", "tpi", ["tpi_1m", "tpi_5m", "tpi_10m"], "m", "--scales", "1,5,10")
+    for band, radius in zip(stack, (1, 5, 10)):
+        single = calculate(f"tpi-{radius}", "tpi", ["tpi"], "m", "--radius", str(radius))
+        np.testing.assert_array_equal(band, single)
+        pad = 2*radius
+        centre = shifted(pad, 0, 0)
+        neighbours = np.zeros_like(centre)
+        count = 0
+        for x in range(-pad, pad+1):
+            for y in range(-pad, pad+1):
+                if 0 < hypot(x, y) <= pad:
+                    neighbours += shifted(pad, x, y)
+                    count += 1
+        expected = np.full_like(z, np.nan)
+        expected[pad:-pad, pad:-pad] = centre-neighbours/count
+        np.testing.assert_array_equal(np.isnan(band), np.isnan(expected))
+        error = np.abs(band-expected)
+        y, x = np.unravel_index(np.nanargmax(error), error.shape)
+        above = (error > 1e-12*np.maximum(1, np.abs(expected))).sum()
+        print("TPI", radius, "m", centre.size, "max error (m)", error[y, x], "at", (x, y), "above", above)
+        assert above == 0
+
+
 with TemporaryDirectory() as directory:
     derivatives(Path(directory))
     differences(Path(directory))
     relief(Path(directory), args.relief)
     visibility(Path(directory))
     hydrology(Path(directory))
+    landforms(Path(directory))

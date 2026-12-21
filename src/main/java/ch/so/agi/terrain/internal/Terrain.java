@@ -75,15 +75,17 @@ final class Terrain extends Calculation {
         if (op.type == SampleType.Float64) Arrays.fill(result.doubles(), Double.NaN);
         boolean extend = op.edges == Edges.EXTRAPOLATE;
         if (extend && (grid.width() < 2 || grid.height() < 2)) return result;
-        int x0 = extend ? window.column() : Math.max(window.column(), margin.left());
-        int y0 = extend ? window.row() : Math.max(window.row(), margin.top());
-        int x1 = extend ? window.right() : Math.min(window.right(), grid.width() - margin.right());
-        int y1 = extend ? window.bottom() : Math.min(window.bottom(), grid.height() - margin.bottom());
+        // A multiscale cell can contribute to smaller bands right up to their own source margins.
+        var required = op.minimum == null ? margin : op.minimum;
+        int x0 = extend ? window.column() : Math.max(window.column(), required.left());
+        int y0 = extend ? window.row() : Math.max(window.row(), required.top());
+        int x1 = extend ? window.right() : Math.min(window.right(), grid.width() - required.right());
+        int y1 = extend ? window.bottom() : Math.min(window.bottom(), grid.height() - required.bottom());
         if (x1 <= x0 || y1 <= y0) return result;
         int left = Math.max(0, x0 - margin.left());
         int top = Math.max(0, y0 - margin.top());
-        int right = x1 == grid.width() ? x1 : x1 + margin.right();
-        int bottom = y1 == grid.height() ? y1 : y1 + margin.bottom();
+        int right = (int) Math.min(grid.width(), (long) x1 + margin.right());
+        int bottom = (int) Math.min(grid.height(), (long) y1 + margin.bottom());
         int count = Math.min(workers, y1 - y0);
         long cells = (long) (right - left) * (bottom - top);
         long remaining = budget - resultBytes - count * op.scratchBytes;
@@ -138,6 +140,10 @@ final class Terrain extends Calculation {
 
         int column() { return left + x; }
         int row() { return top + y; }
+
+        boolean fits(int rx, int ry) {
+            return x >= rx && y >= ry && x < width-rx && y < height-ry;
+        }
 
         double at(int east, int south) {
             int col = x + east;

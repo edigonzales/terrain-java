@@ -1,13 +1,16 @@
 package ch.so.agi.terrain.morphometry;
 
+import ch.so.agi.raster.RasterGrid;
 import ch.so.agi.raster.RasterGrid.Window;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterSource;
 import ch.so.agi.raster.RasterWriter;
 import ch.so.agi.terrain.TerrainOutput;
+import ch.so.agi.terrain.internal.Geomorphons;
 import ch.so.agi.terrain.internal.Operation;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -25,7 +28,7 @@ public final class Morphometry {
 
     private static void requireNearest(TerrainOutput target) {
         if (target.writer().overview() != RasterWriter.Overview.NEAREST) {
-            throw new IllegalArgumentException("Aspect and normals require nearest overviews");
+            throw new IllegalArgumentException("Aspect, normals and geomorphons require nearest overviews");
         }
     }
 
@@ -44,6 +47,55 @@ public final class Morphometry {
             if (band < 0 || band >= source.metadata().bandCount()) {
                 throw new IllegalArgumentException("Band index outside raster: " + band);
             }
+        }
+    }
+
+    /** Fixed class codes in a geomorphon raster. */
+    public enum Geomorphon {
+        /** Flat. */ FLAT(1),
+        /** Peak. */ PEAK(2),
+        /** Ridge. */ RIDGE(3),
+        /** Shoulder. */ SHOULDER(4),
+        /** Spur. */ SPUR(5),
+        /** Slope. */ SLOPE(6),
+        /** Hollow. */ HOLLOW(7),
+        /** Footslope. */ FOOTSLOPE(8),
+        /** Valley. */ VALLEY(9),
+        /** Pit. */ PIT(10);
+
+        private final int code;
+
+        Geomorphon(int code) { this.code = code; }
+
+        /** Identifies this landform.
+         * @return stable numeric band value, from 1 to 10
+         */
+        public int code() { return code; }
+    }
+
+    /** Eight grid directions, comparing the steepest upward and downward angles to the horizontal.
+     * Ties are neutral. Each direction needs at least one cell centre strictly between the radii.
+     * @param radiusMetres positive finite outer distance, exclusive
+     * @param innerRadiusMetres nonnegative skipped distance, less than the outer distance
+     * @param flatAngleDegrees angles up to this magnitude are level, in [0, 90)
+     */
+    public record GeomorphonOptions(double radiusMetres, double innerRadiusMetres, double flatAngleDegrees) {
+        /** Checks both radii and the angle. */
+        public GeomorphonOptions {
+            Operation.requirePositive(radiusMetres, "Radius");
+            if (!(innerRadiusMetres >= 0 && innerRadiusMetres < radiusMetres)) {
+                throw new IllegalArgumentException("Inner radius must be nonnegative and less than radius");
+            }
+            if (!(flatAngleDegrees >= 0 && flatAngleDegrees < 90)) {
+                throw new IllegalArgumentException("Flat angle must be in [0, 90) degrees");
+            }
+        }
+
+        /** Skips no cells and treats angles up to one degree as level.
+         * @param radiusMetres positive finite outer distance, exclusive
+         */
+        public GeomorphonOptions(double radiusMetres) {
+            this(radiusMetres, 0, 1);
         }
     }
 
@@ -1058,5 +1110,222 @@ public final class Morphometry {
      */
     public static void writeRoughness(TerrainOutput target, ElevationBand dem, Window window) throws IOException {
         Operation.roughness().write(dem, window, target);
+    }
+
+    /** Compute one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param radiusMetres exclusive search radius in metres, no inner exclusion, one degree threshold
+     * @return one {@link Geomorphon} code per cell
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples geomorphons(RasterSource dem, Window window, double radiusMetres) throws IOException {
+        return geomorphons(new ElevationBand(dem, 0), window, new GeomorphonOptions(radiusMetres));
+    }
+
+    /** Write one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param radiusMetres exclusive search radius in metres, no inner exclusion, one degree threshold
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeGeomorphons(RasterSource dem, Window window, double radiusMetres, Path target) throws IOException {
+        writeGeomorphons(TerrainOutput.file(target), new ElevationBand(dem, 0), window, new GeomorphonOptions(radiusMetres));
+    }
+
+    /** Compute one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiusMetres exclusive search radius in metres, no inner exclusion, one degree threshold
+     * @return one {@link Geomorphon} code per cell
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples geomorphons(ElevationBand dem, Window window, double radiusMetres) throws IOException {
+        return geomorphons(dem, window, new GeomorphonOptions(radiusMetres));
+    }
+
+    /** Write one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiusMetres exclusive search radius in metres, no inner exclusion, one degree threshold
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeGeomorphons(ElevationBand dem, Window window, double radiusMetres,
+            Path target) throws IOException {
+        writeGeomorphons(TerrainOutput.file(target), dem, window, new GeomorphonOptions(radiusMetres));
+    }
+
+    /** Compute one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param options search ring and angular threshold
+     * @return one {@link Geomorphon} code per cell
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples geomorphons(RasterSource dem, Window window, GeomorphonOptions options) throws IOException {
+        return geomorphons(new ElevationBand(dem, 0), window, options);
+    }
+
+    /** Write one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param options search ring and angular threshold
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeGeomorphons(RasterSource dem, Window window, GeomorphonOptions options,
+            Path target) throws IOException {
+        writeGeomorphons(TerrainOutput.file(target), new ElevationBand(dem, 0), window, options);
+    }
+
+    /** Compute one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param options search ring and angular threshold
+     * @return one {@link Geomorphon} code per cell
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples geomorphons(ElevationBand dem, Window window, GeomorphonOptions options) throws IOException {
+        return Geomorphons.operation(RasterGrid.from(dem.source().metadata()), options).compute(dem, window);
+    }
+
+    /** Write one geomorphon class per cell. Missing profile samples give NoData.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param options search ring and angular threshold
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeGeomorphons(ElevationBand dem, Window window, GeomorphonOptions options,
+            Path target) throws IOException {
+        writeGeomorphons(TerrainOutput.file(target), dem, window, options);
+    }
+
+    /** Write one geomorphon class per cell. Missing profile samples give NoData.
+     * @param target new output and writing options, nearest overviews only
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param options search ring and angular threshold
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeGeomorphons(TerrainOutput target, ElevationBand dem, Window window,
+            GeomorphonOptions options) throws IOException {
+        requireNearest(target);
+        double marker = target.noData().orElse(Double.NaN);
+        if (marker >= 1 && marker <= 10 && marker == (int) marker) {
+            throw new IllegalArgumentException("NoData conflicts with geomorphon class");
+        }
+        Geomorphons.operation(RasterGrid.from(dem.source().metadata()), options).write(dem, window, target);
+    }
+
+    /** Compute one signed TPI band per radius in list order, with independent support per band.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres, circular windows
+     * @return pixel-interleaved differences in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples tpi(RasterSource dem, Window window, List<Double> radiiMetres) throws IOException {
+        return tpi(new ElevationBand(dem, 0), window, radiiMetres, Shape.DEFAULT);
+    }
+
+    /** Write one signed TPI band per radius in list order, with independent support per band.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres, circular windows
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTpi(RasterSource dem, Window window, List<Double> radiiMetres, Path target) throws IOException {
+        writeTpi(TerrainOutput.file(target), new ElevationBand(dem, 0), window, radiiMetres, Shape.DEFAULT);
+    }
+
+    /** Compute one signed TPI band per radius in list order, with independent support per band.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres, circular windows
+     * @return pixel-interleaved differences in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples tpi(ElevationBand dem, Window window, List<Double> radiiMetres) throws IOException {
+        return tpi(dem, window, radiiMetres, Shape.DEFAULT);
+    }
+
+    /** Write one signed TPI band per radius in list order, with independent support per band.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres, circular windows
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTpi(ElevationBand dem, Window window, List<Double> radiiMetres, Path target) throws IOException {
+        writeTpi(TerrainOutput.file(target), dem, window, radiiMetres, Shape.DEFAULT);
+    }
+
+    /** Compute one signed TPI band per radius in list order, with independent support per band.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres
+     * @param shape common neighbourhood shape, boundary included
+     * @return pixel-interleaved differences in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples tpi(RasterSource dem, Window window, List<Double> radiiMetres,
+            Shape shape) throws IOException {
+        return tpi(new ElevationBand(dem, 0), window, radiiMetres, shape);
+    }
+
+    /** Write one signed TPI band per radius in list order, with independent support per band.
+     * @param dem open elevation source, band 0
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres
+     * @param shape common neighbourhood shape, boundary included
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTpi(RasterSource dem, Window window, List<Double> radiiMetres, Shape shape,
+            Path target) throws IOException {
+        writeTpi(TerrainOutput.file(target), new ElevationBand(dem, 0), window, radiiMetres, shape);
+    }
+
+    /** Compute one signed TPI band per radius in list order, with independent support per band.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres
+     * @param shape common neighbourhood shape, boundary included
+     * @return pixel-interleaved differences in metres
+     * @throws IOException on I/O errors or interruption
+     */
+    public static RasterSamples tpi(ElevationBand dem, Window window, List<Double> radiiMetres,
+            Shape shape) throws IOException {
+        return Operation.tpi(RasterGrid.from(dem.source().metadata()), radiiMetres, shape).compute(dem, window);
+    }
+
+    /** Write one signed TPI band per radius in list order, with independent support per band.
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres
+     * @param shape common neighbourhood shape, boundary included
+     * @param target new GeoTIFF path
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTpi(ElevationBand dem, Window window, List<Double> radiiMetres, Shape shape,
+            Path target) throws IOException {
+        writeTpi(TerrainOutput.file(target), dem, window, radiiMetres, shape);
+    }
+
+    /** Write one signed TPI band per radius in list order, with independent support per band.
+     * @param target new output and writing options
+     * @param dem selected elevation band
+     * @param window output cells in the source grid
+     * @param radiiMetres 2 to 65535 strictly increasing positive radii in metres
+     * @param shape common neighbourhood shape, boundary included
+     * @throws IOException on I/O errors or interruption
+     */
+    public static void writeTpi(TerrainOutput target, ElevationBand dem, Window window,
+            List<Double> radiiMetres, Shape shape) throws IOException {
+        Operation.tpi(RasterGrid.from(dem.source().metadata()), radiiMetres, shape).write(dem, window, target);
     }
 }

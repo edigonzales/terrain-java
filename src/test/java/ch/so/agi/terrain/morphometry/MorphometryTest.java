@@ -126,6 +126,30 @@ class MorphometryTest {
         return RasterReader.open(file);
     }
 
+    @Test
+    void scaleEachSelectedBandBeforeClassifyingOrAveraging() throws IOException {
+        var grid = RasterGrid.of(9, 9, 0, 100, 1, -1, GeoKeys.projected(2056, OptionalInt.empty()));
+        var metadata = RasterMetadata.numeric(grid, SampleType.Float64, OptionalDouble.of(-9999),
+                List.of(band("m", .5, 100), band("m", 2, 20)));
+        var file = dir.resolve("two.tif");
+        RasterWriter.write(file, metadata, RasterWriter.Options.DEFAULT, (x, y, w, h) -> {
+            var raw = new RasterSamples(SampleType.Float64, 2*w*h);
+            raw.doubles()[80] = raw.doubles()[81] = 1;
+            raw.doubles()[85] = -9999;
+            return raw;
+        });
+        try (var input = RasterReader.open(file)) {
+            var second = new ElevationBand(input, 1);
+            var options = new GeomorphonOptions(2, 0, 45);
+            assertEquals(1, geomorphons(input, CENTRE, options).value(0));
+            assertEquals(2, geomorphons(second, CENTRE, options).value(0));
+            assertTrue(Double.isNaN(geomorphons(second, CENTRE, 3).value(0)));
+            var radii = List.of(1., 2.);
+            assertArrayEquals(new double[]{.5, .5}, tpi(input, CENTRE, radii).doubles());
+            assertArrayEquals(new double[]{2, Double.NaN}, tpi(second, CENTRE, radii).doubles());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"sentinel", "nan", "mask"})
     void onlyDirectNeighboursAndCentreDependOnMissingCell(String mode) throws IOException {
@@ -143,6 +167,8 @@ class MorphometryTest {
                         .doubles()).allMatch(Double::isNaN));
             }
             assertEquals(0, tpi(reader, CENTRE, 1).value(0));
+            assertTrue(Double.isNaN(geomorphons(reader, CENTRE, 3).value(0)));
+            assertArrayEquals(new double[]{0,Double.NaN},tpi(reader, CENTRE, List.of(1.,2.)).doubles());
             assertTrue(Double.isNaN(tpi(reader, CENTRE, 1, Shape.SQUARE).value(0)));
             for (int y = 1; y <= 7; y++) {
                 for (int x = 1; x <= 7; x++) {
@@ -201,7 +227,21 @@ class MorphometryTest {
                 List.of(band("m", 2, 10)));
         var file = dir.resolve("subset.tif");
         try (var reader = open(metadata, (x, y) -> x * x)) {
-            writeSlope(reader, new Window(2, 3, 4, 5), file);
+            var crop = new Window(2, 3, 4, 5);
+            writeSlope(reader, crop, file);
+            writeTpi(reader, crop, List.of(1.,2.), dir.resolve("scales.tif"));
+            writeGeomorphons(reader, crop, 2, dir.resolve("forms.tif"));
+        }
+        for (String name : List.of("scales.tif","forms.tif")) {
+            try (var result = RasterReader.open(dir.resolve(name))) {
+                var m = result.metadata();
+                assertEquals(RasterMetadata.RasterType.PixelIsPoint,m.rasterType());
+                assertEquals(2056,m.horizontalEpsg().orElseThrow());
+                assertTrue(m.geoKeys().verticalEpsg().isEmpty());
+                assertEquals(grid.centerX(2),RasterGrid.from(m).centerX(0));
+                assertEquals(grid.centerY(3),RasterGrid.from(m).centerY(0));
+                assertEquals(name.equals("forms.tif") ? 6 : -1,result.readBand(0,0,0,1,1).value(0));
+            }
         }
         try (var output = RasterReader.open(file)) {
             var m = output.metadata();

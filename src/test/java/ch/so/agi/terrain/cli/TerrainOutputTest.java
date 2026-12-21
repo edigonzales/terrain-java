@@ -60,6 +60,7 @@ class TerrainOutputTest {
     @ValueSource(strings = {
         "morphometry slope --compute-edges", "morphometry aspect", "morphometry normals",
         "morphometry profile-curvature", "morphometry plan-curvature", "morphometry tri",
+        "morphometry geomorphons --radius 5", "morphometry tpi --scales 1,3,5",
         "morphometry tpi --radius 3", "morphometry roughness", "relief hillshade",
         "relief multi-hillshade --directions 4", "relief mean-hillshade", "relief slrm --radius 4",
         "relief svf --radius 3", "relief asvf --radius 3", "relief positive-openness --radius 3",
@@ -233,6 +234,9 @@ class TerrainOutputTest {
         String options = "--cog --tile 16,16 --overview average --nodata 22.5";
         for (String extra : List.of("", " --cog-temp " + dir)) {
             assertTrue(run(1, "morphometry slope", dir.resolve("invalid.tif"), options + extra).contains("Overview"));
+            // At columns 2 and 3 the 1 m TPI values are 0.5 and 0. Their mean alone collides.
+            assertTrue(run(1, "morphometry tpi", dir.resolve("invalid.tif"),
+                    "--scales 1,2 --cog --tile 16,16 --overview average --nodata 0.25" + extra).contains("Overview"));
         }
         try (var files = Files.list(dir)) { assertEquals(List.of(input()), files.toList()); }
     }
@@ -301,5 +305,46 @@ class TerrainOutputTest {
         run(1, "morphometry slope", out, "--tile-files 1,2 --cog --cog-temp " + dir);
         assertThrows(IllegalArgumentException.class, () -> TerrainOutput.file(out).withWriter(RasterWriter.Options.DEFAULT.withSparse()));
         try (var files = Files.list(dir)) { assertEquals(List.of(input()), files.toList()); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"geomorphons --radius 5", "tpi --scales 1,2.5,5"})
+    void blockSizesAcrossRidgeAndGap(String request) throws IOException {
+        hill();
+        String[] split = request.split(" ", 2);
+        double[] reference = null;
+        for (int size : new int[]{256, 64, 16}) {
+            var path = dir.resolve(size + ".tif");
+            run(0, "morphometry " + split[0], path, split[1] + " --tile " + size + "," + size
+                    + " --threads " + (size == 256 ? 1 : 4));
+            try (var reader = RasterReader.open(path)) {
+                var values = reader.readBands(0, 0, 97, 95).doubles();
+                if (reference == null) reference = values;
+                else assertArrayEquals(reference, values);
+            }
+        }
+    }
+
+    @Test
+    void partialScaleTilesSurviveResumeAndAveraging() throws IOException {
+        create(35, 33, (x, y, w, h) -> new RasterSamples(SampleType.Float64, w*h));
+        String flags = "--scales 1,5 --tile-files 3,3 --nodata -9999";
+        var parts = dir.resolve("parts");
+        run(0, "morphometry tpi", parts, flags+" --start-tile 1");
+        var first = parts.resolve("00000000_tile_00000_00000.tif");
+        assertFalse(Files.exists(first));
+        assertTrue(run(1, "morphometry tpi", parts, flags).contains("tile 1"));
+        try (var r = RasterReader.open(first)) {
+            assertEquals(0, r.readBand(0, 1, 1, 1, 1).value(0));
+            assertEquals(-9999, r.readBand(1, 1, 1, 1, 1).value(0));
+        }
+        var file = dir.resolve("avg.tif");
+        run(0, "morphometry tpi", file, "--scales 1,5 --tile 16,16 --cog --overview average");
+        try (var r = RasterReader.open(file)) {
+            assertArrayEquals(new double[]{0, Double.NaN}, r.readOverview(0, 0, 0, 1, 1).doubles());
+        }
+        var bad = dir.resolve("bad.tif");
+        run(1, "morphometry tpi", bad, "--scales 1,5 --nodata 0");
+        assertFalse(Files.exists(bad));
     }
 }

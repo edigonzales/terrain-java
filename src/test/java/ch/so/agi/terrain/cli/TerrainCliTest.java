@@ -115,7 +115,8 @@ class TerrainCliTest {
             "slope --method horn --unit percent --z-factor 1.5 --compute-edges",
             "aspect --compute-edges --method horn", "normals --z-factor 2",
             "profile-curvature", "plan-curvature", "tri --method wilson",
-            "tpi --shape circle --radius 2", "roughness",
+            "tpi --shape circle --radius 2", "roughness", "tpi --scales 1,2.5,5 --shape square",
+            "geomorphons --radius 5 --inner-radius 1 --flat-angle 3",
             "hillshade --sun-azimuth 110 --sun-elevation 30 --method horn --compute-edges --z-factor 2",
             "multi-hillshade --azimuths 270,1.25,90,0",
             "mean-hillshade --directions 4 --weights 0,1,0,3", "slrm --radius 2 --shape circle",
@@ -142,7 +143,7 @@ class TerrainCliTest {
         var fields = List.of(command.split(" "));
         String name = fields.getFirst();
         String group = switch (name) {
-            case "slope", "aspect", "normals", "profile-curvature", "plan-curvature", "tri", "tpi", "roughness" -> "morphometry";
+            case "slope", "aspect", "normals", "profile-curvature", "plan-curvature", "tri", "tpi", "roughness", "geomorphons" -> "morphometry";
             default -> "relief";
         };
         var args = new ArrayList<>(List.of(group, name, source.toString(),
@@ -171,7 +172,9 @@ class TerrainCliTest {
                 case "profile-curvature" -> Morphometry.profileCurvature(b, w);
                 case "plan-curvature" -> Morphometry.planCurvature(b, w);
                 case "tri" -> Morphometry.tri(b, w, TriMethod.WILSON);
-                case "tpi" -> Morphometry.tpi(b, w, 2);
+                case "geomorphons" -> Morphometry.geomorphons(b, w, new GeomorphonOptions(5, 1, 3));
+                case "tpi" -> fields.contains("--scales") ? Morphometry.tpi(b, w, List.of(1.,2.5,5.), Shape.SQUARE)
+                        : Morphometry.tpi(b, w, 2);
                 case "roughness" -> Morphometry.roughness(b, w);
                 case "hillshade" -> Relief.hillshade(b, w, 110,
                         new HillshadeOptions(30, GradientMethod.HORN, 2, Edges.EXTRAPOLATE));
@@ -209,12 +212,14 @@ class TerrainCliTest {
             var unit = switch (name) {
                 case "slope" -> "percent";
                 case "aspect", "positive-openness", "negative-openness" -> "degree";
-                case "svf", "asvf", "vat", "ambient-occlusion" -> "1";
+                case "svf", "asvf", "vat", "ambient-occlusion", "geomorphons" -> "1";
                 case "normals", "hillshade", "multi-hillshade", "mean-hillshade" -> "1";
                 case "profile-curvature", "plan-curvature" -> "1/m";
                 default -> "m";
             };
             var names = switch (name) {
+                case "geomorphons" -> List.of("geomorphon");
+                case "tpi" -> fields.contains("--scales") ? List.of("tpi_1m","tpi_2.5m","tpi_5m") : List.of("tpi");
                 case "normals" -> List.of("normal_east", "normal_north", "normal_up");
                 case "multi-hillshade" -> List.of("hillshade_az_270", "hillshade_az_1.25",
                         "hillshade_az_90", "hillshade_az_0");
@@ -456,5 +461,41 @@ class TerrainCliTest {
         assertEquals(1, run(args.toArray(String[]::new)));
         assertTrue(err.toString().contains("terrain:"));
         assertFalse(Files.exists(target));
+    }
+
+    @Test
+    void landformDefaultsAndErrors() throws IOException {
+        var input = ramp(21);
+        for (String operation : List.of("geomorphons", "tpi")) {
+            boolean forms = operation.equals("geomorphons");
+            String option = forms ? "--radius" : "--scales", value = forms ? "5" : "1,2";
+            var a = dir.resolve(operation+".tif");
+            var b = dir.resolve(operation+"-explicit.tif");
+            assertEquals(0, run("morphometry", operation, "--help"));
+            assertTrue(out.toString().contains(forms ? "--inner-radius" : "--scales"));
+            assertFalse(out.toString().contains("--compute-edges"));
+            assertEquals(0, run("morphometry", operation, input, a.toString(), option, value));
+            var args = new ArrayList<>(List.of("morphometry", operation, input, b.toString(), option, value, "--band", "0"));
+            args.addAll(forms ? List.of("--inner-radius", "0", "--flat-angle", "1") : List.of("--shape", "circle"));
+            assertEquals(0, run(args.toArray(String[]::new)));
+            assertEquals(-1, Files.mismatch(a, b));
+            assertEquals(1, run("morphometry", operation, input, a.toString(), option, value));
+            assertEquals(-1, Files.mismatch(a, b));
+        }
+        var target = dir.resolve("bad.tif");
+        for (String request : List.of("geomorphons", "geomorphons --radius 1", "geomorphons --radius NaN",
+                "geomorphons --radius 5 --inner-radius 5", "geomorphons --radius 5 --flat-angle 90",
+                "geomorphons --radius 5 --compute-edges", "geomorphons --radius 5 --flat_angle 1",
+                "geomorphons --radius 5 --cog --overview average", "geomorphons --radius 5 --shape circle",
+                "geomorphons --radius 5 --nodata 10", "geomorphons --radius 5 --band 1",
+                "tpi --scales 1,2 --radius 3", "tpi --scales 1", "tpi --scales 1,1", "tpi --scales 2,1",
+                "tpi --scales 1,,2", "tpi --scales 1,NaN", "tpi --scales 0.5,2", "tpi --scales 1,2 --band 1",
+                "tpi --scales 1,2 --scales 3,4", "tpi --scales 1,2 --compute-edges", "tpi --shape square")) {
+            var fields = List.of(request.split(" "));
+            var args = new ArrayList<>(List.of("morphometry", fields.getFirst(), input, target.toString()));
+            args.addAll(fields.subList(1, fields.size()));
+            assertEquals(1, run(args.toArray(String[]::new)), request);
+            assertFalse(Files.exists(target));
+        }
     }
 }

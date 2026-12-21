@@ -14,7 +14,8 @@ terrain morphometry tpi <dem.tif> <out.tif> [options]
 |===
 |Option |Description |Valid values |Default
 |`--radius` |Search distance in metres |Positive, must reach a neighbouring centre |Eight neighbours
-|`--shape` |Neighbourhood geometry, requires `--radius` |`circle` or `square` |`circle`
+|`--scales` |List of radii in metres instead of `--radius` |2 to 65,535 strictly increasing positive values, each reaching a neighbour |Off
+|`--shape` |Neighbourhood geometry, requires `--radius` or `--scales` |`circle` or `square` |`circle`
 |===
 
 See also <<inputs,common options>>.
@@ -24,7 +25,9 @@ See also <<inputs,common options>>.
 ----
 var result = Morphometry.tpi(dem, window);
 var variant = Morphometry.tpi(dem, window, 10.0, Shape.SQUARE);
-Morphometry.writeTpi(dem, window, output);
+var scales = List.of(1.0, 5.0, 10.0);
+var stack = Morphometry.tpi(dem, window, scales);
+Morphometry.writeTpi(dem, window, scales, Shape.CIRCLE, output);
 ----
 
 .Algorithm
@@ -32,10 +35,22 @@ Subtract the mean height of the neighbours from the centre height.
 Without a radius use the eight neighbours in a 3 × 3 window even on a rectangular grid.
 A circle includes centres within the radius. A square uses the radius as half
 the side length along each grid axis. Include the boundary and exclude the
-centre cell. Compare <<slrm,SLRM>>, which includes the centre.
+centre cell. Accumulate centre minus neighbour in row order, then divide by the
+number of neighbours. All radii use the same shape. Compare <<slrm,SLRM>>,
+which includes the centre, and <<mstp,MSTP>>, which measures standardised deviations.
 
 .Output
-One signed Float64 band `tpi` in metres. Missing support gives NaN.
+One signed Float64 band `tpi` in metres by default or with `--radius`.
+With `--scales 1,5,10` the bands are `tpi_1m`, `tpi_5m` and `tpi_10m`.
+In memory each pixel holds these three values in list order. Each band matches
+its own single-radius run. Distinct radii may reach the same neighbours.
+
+Missing support gives NaN for the affected radii. A gap two metres away
+can invalidate the 5 m band while leaving the 1 m band valid. A missing
+centre affects every band. No extrapolation. For many bands, reduce
+`--tile` or the in-memory window to fit the available heap.
 
 .Examples
 * <<recipe-position,Change the scale of local relief>>
+* <<recipe-valley,Resolve a narrow ridge and a wide valley>>
+* <<recipe-site-forms,Compare three scales in Solothurn>>

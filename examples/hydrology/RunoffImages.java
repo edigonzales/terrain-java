@@ -9,14 +9,14 @@ final class RunoffImages {
 
     static void run(Path dir) throws IOException {
         var bowls = new BufferedImage(1256, 574, BufferedImage.TYPE_INT_RGB);
-        var g = canvas(bowls);
+        var g = DocImages.canvas(bowls);
         bowl(g, 44, "Closed", Runoff.basin(dir, false));
         bowl(g, 670, "Open", Runoff.basin(dir, true));
         g.dispose();
         DocImages.save("hydrology/basins", bowls);
 
         var profiles = new BufferedImage(1256, 520, BufferedImage.TYPE_INT_RGB);
-        g = canvas(profiles);
+        g = DocImages.canvas(profiles);
         var dam = Runoff.dam(dir);
         profile(g, 64, "Fill", dam.original(), dam.filled());
         profile(g, 680, "Breach", dam.limited(), dam.cut());
@@ -24,14 +24,14 @@ final class RunoffImages {
         DocImages.save("hydrology/dam", profiles);
 
         var diagram = new BufferedImage(1256, 612, BufferedImage.TYPE_INT_RGB);
-        g = canvas(diagram);
+        g = DocImages.canvas(diagram);
         var network = Runoff.branches(dir);
         for (int i = 0; i < 3; i++) branches(g, 62 + i*400, i, network);
         g.dispose();
         DocImages.save("hydrology/branches", diagram);
 
         var maps = new BufferedImage(1256, 1260, BufferedImage.TYPE_INT_RGB);
-        g = canvas(maps);
+        g = DocImages.canvas(maps);
         var site = Runoff.solothurn();
         map(g, 32, 68, "Depression depth", site.depths(), false);
         map(g, 644, 68, "Cut depth", site.cuts(), false);
@@ -41,14 +41,6 @@ final class RunoffImages {
         legend(g, 1214, "1 cell", "10", "100", "1000", "10 000", "100 000");
         g.dispose();
         DocImages.save("hydrology/solothurn", maps);
-    }
-
-    static Graphics2D canvas(BufferedImage image) {
-        var g = image.createGraphics();
-        g.setColor(Color.WHITE);
-        g.fillRect(0, 0, image.getWidth(), image.getHeight());
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        return g;
     }
 
     private static void bowl(Graphics2D g, int x, String name, Runoff.Basin basin) {

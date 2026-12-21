@@ -44,3 +44,7 @@ and <<recipe-wetness,interpret a wetness contrast>>.
 ** <<recipe-curvature,Compare vertical and horizontal curvature>>
 ** <<recipe-texture,Compare typical and largest height differences>>
 ** <<recipe-position,Change the scale of local relief>>
+* <<recipe-forms,Landforms at different scales>>
+** <<recipe-ten,Read the ten landforms>>
+** <<recipe-valley,Resolve a narrow ridge and a wide valley>>
+** <<recipe-site-forms,Compare three scales in Solothurn>>

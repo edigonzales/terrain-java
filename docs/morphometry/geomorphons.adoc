@@ -1,0 +1,77 @@
+[[geomorphons]]
+= geomorphons
+
+Classify the landform at each cell from eight elevation profiles.
+Choose a radius that reaches the surrounding terrain of interest.
+
+.CLI syntax
+[source,text]
+----
+terrain morphometry geomorphons <dem.tif> <out.tif> --radius <metres> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--radius` |Exclusive outer distance in metres |Positive. Each direction must contain a cell centre in the search ring. |Required
+|`--inner-radius` |Skip all centres up to and including this distance in metres |Zero or more, below the outer radius |0
+|`--flat-angle` |Treat angles up to this magnitude as level, in degrees |0 to less than 90 |1
+|===
+
+See <<inputs,common options>>. No vertical exaggeration or edge extrapolation.
+
+.Java API
+[source,java]
+----
+var forms = Morphometry.geomorphons(dem, window, 5);
+var search = new GeomorphonOptions(10, 1, 3);
+Morphometry.writeGeomorphons(dem, window, search, output);
+int ridge = Geomorphon.RIDGE.code();
+----
+
+.Algorithm
+Follow the rows, columns and both diagonals in each direction.
+For integer offsets (i, j), use the actual centre distance
+`d = hypot(i × cellWidth, j × cellHeight)`. Diagonal bearings depend on the grid spacing.
+Keep only centres strictly between the two radii, including those beyond intervening peaks.
+For each, measure `atan2(neighbourHeight − centreHeight, d)` from the horizontal.
+
+In each direction compare the steepest rise and fall, each measured as a
+positive magnitude starting at zero. The larger one counts if it exceeds
+the threshold. Equal magnitudes are neutral, even above the threshold.
+Look up the code by counting lower (−) and higher (+) directions.
+The remaining directions are neutral.
+
+[cols="10*^",options="header"]
+|===
+|− / + |0 |1 |2 |3 |4 |5 |6 |7 |8
+|0 |1 |1 |1 |8 |8 |9 |9 |9 |10
+|1 |1 |1 |8 |8 |8 |9 |9 |9 |
+|2 |1 |4 |6 |6 |7 |7 |9 | |
+|3 |4 |4 |6 |6 |6 |7 | | |
+|4 |4 |4 |5 |6 |6 | | | |
+|5 |3 |3 |5 |5 | | | | |
+|6 |3 |3 |3 | | | | | |
+|7 |3 |3 | | | | | | |
+|8 |2 | | | | | | | |
+|===
+
+.Output
+One Float64 band `geomorphon` with unit `1`.
+Codes are 1 Flat, 2 Peak, 3 Ridge, 4 Shoulder, 5 Spur, 6 Slope,
+7 Hollow, 8 Footslope, 9 Valley and 10 Pit. Reserve all ten codes
+even for subsets. Use NaN (default) or e.g. `--nodata 0` and nearest overviews.
+
+A missing centre or any missing sample in the ring on a ray makes the result
+unknown. Gaps between rays and samples on either distance limit have no effect.
+The class table follows https://grass.osgeo.org/grass-stable/manuals/r.geomorphon.html[GRASS r.geomorphon].
+Expect differences with `anglev1` on one-sided profiles, at the source edge
+and where a metric inner radius skips fewer diagonal steps. For example,
+a uniform downhill profile counts as lower here. Its two measured extreme
+angles have equal magnitudes in `anglev1`.
+
+.Examples
+* <<recipe-ten,Read the ten landforms>>
+* <<recipe-valley,Resolve a narrow ridge and a wide valley>>
+* <<recipe-site-forms,Compare three scales in Solothurn>>
