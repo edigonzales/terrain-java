@@ -77,7 +77,7 @@ class TerrainCliTest {
     @Test
     void eachCommandDocumentsExactlyItsOptions() {
         assertEquals(0, run("--help"));
-        var commands = Pattern.compile("(?m)^terrain ([a-z]+) ([a-z-]+) ").matcher(out.toString());
+        var commands = Pattern.compile("(?m)^terrain ([a-z]+) ([a-z0-9-]+) ").matcher(out.toString());
         var option = Pattern.compile("--[a-z][a-z0-9-]*");
         var names = new HashSet<String>();
         while (commands.find()) {
@@ -90,7 +90,7 @@ class TerrainCliTest {
             var documented = option.matcher(text).results().map(m -> m.group()).collect(Collectors.toSet());
             assertEquals(TerrainCli.allowedOptions(group, command), documented, command);
         }
-        assertEquals(49, names.size());
+        assertEquals(52, names.size());
     }
 
     @Test
@@ -500,7 +500,14 @@ class TerrainCliTest {
             "local-dominance;'';--radii 10,20,1 --angular-resolution 15 --observer-height 1.7",
             "msrm;'';--feature-min 1 --feature-max 20 --scaling-factor 2",
             "mstp;'';--local-scale 2,6,2 --meso-scale 8,16,4 --broad-scale 20,40,10",
-            "mstp;--color;--lightness 0.9"
+            "mstp;--color;--lightness 0.9",
+            "e4mstp;'';--local-scale 2,6,2 --meso-scale 8,16,4 --broad-scale 20,40,10 --lightness 0.9 "
+                    + "--mstp-opacity 90 --radii 10,20,1 --observer-height 1.7 --angular-resolution 15 "
+                    + "--radius 5 --flat-radius 10 --directions 16",
+            "pca-multi-hillshade;'';--directions 16 --method zevenbergen-thorne --z-factor 1 --sun-elevation 35 --components 3",
+            "pca-multi-hillshade;--color;--clip-sigma 2",
+            "enhanced-prismatic-openness;'';--radius 5 --directions 16 --noise 0 --z-factor 1 --method zevenbergen-thorne "
+                    + "--sun-elevation 35 --azimuths 315,22.5,90 --openness-opacity 50"
     })
     void reliefDefaultsAndExtents(String command, String required, String defaults) throws IOException {
         var input = ramp(91);
@@ -530,6 +537,20 @@ class TerrainCliTest {
             "local-dominance --angular-resolution 7", "local-dominance --radii 1,2,0",
             "msrm --feature-min 21", "msrm --scaling-factor 0", "msrm --feature-max Infinity",
             "msrm --compute-edges", "mstp --local-scale 1,10,2", "mstp --lightness 1", "mstp --color --lightness 0",
+            "e4mstp --radius 10", "e4mstp --flat-radius 4", "e4mstp --mstp-opacity -1", "e4mstp --lightness 0",
+            "e4mstp --local-scale 2,10,1", "e4mstp --radii 1,2,0", "e4mstp --directions 2", "e4mstp --noise 1",
+            "e4mstp --observer-height -1", "e4mstp --angular-resolution 7", "e4mstp --compute-edges", "e4mstp --color",
+            "e4mstp --nodata 0", "pca-multi-hillshade --directions 65", "pca-multi-hillshade --directions 2",
+            "pca-multi-hillshade --directions 4 --components 5", "pca-multi-hillshade --components 0",
+            "pca-multi-hillshade --clip-sigma 2", "pca-multi-hillshade --color --components 3",
+            "pca-multi-hillshade --color --clip-sigma 0", "pca-multi-hillshade --color --nodata 1",
+            "pca-multi-hillshade --azimuths 0,1,2 --directions 3", "pca-multi-hillshade --azimuths 5,6,6",
+            "enhanced-prismatic-openness --compute-edges", "enhanced-prismatic-openness --azimuths 1,2",
+            "enhanced-prismatic-openness --azimuths 1,1,2", "enhanced-prismatic-openness --azimuths 1,2,360",
+            "enhanced-prismatic-openness --openness-opacity 101", "enhanced-prismatic-openness --noise 4",
+            "enhanced-prismatic-openness --radius 0", "enhanced-prismatic-openness --sun-elevation -1",
+            "enhanced-prismatic-openness --z-factor 0", "enhanced-prismatic-openness --directions 1",
+            "enhanced-prismatic-openness --nodata 0", "enhanced-prismatic-openness --cog --overview average",
             "mstp --color --color", "mstp --radius 1", "mstp --band 1", "mstp --broad_scale 30,50,10"})
     void invalidReliefParametersLeaveNoFile(String invocation) throws IOException {
         var parts = invocation.split(" ");
@@ -539,6 +560,32 @@ class TerrainCliTest {
         assertEquals(1, run(args.toArray(String[]::new)));
         assertTrue(err.toString().contains("terrain:"));
         assertFalse(Files.exists(target));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "e4mstp;--local-scale 1,4,1;--meso-scale 7,15,1;--broad-scale 18,35,5;--lightness 1.5;"
+                + "--mstp-opacity 0;--radii 2,5,1;--observer-height 3;--angular-resolution 45;"
+                + "--radius 2;--flat-radius 20;--directions 4",
+            "enhanced-prismatic-openness;--radius 3;--noise 3;--directions 4;--z-factor 2;"
+                + "--method horn;--sun-elevation 10;--azimuths 90,180,270;--openness-opacity 0",
+            "pca-multi-hillshade;--components 1;--directions 64;--azimuths 0,180,270;--sun-elevation 60;"
+                + "--method horn;--z-factor 2;--compute-edges;--color",
+            "pca-multi-hillshade --color;--clip-sigma 4"
+    })
+    void eachRecipeOptionChangesTheOutput(String invocation) throws IOException {
+        String[] variants = invocation.split(";");
+        String[] split = variants[0].split(" ");
+        var input = "examples/fixtures/solothurn.tif";
+        var baseline = dir.resolve("default.tif");
+        for (int i = 0; i < variants.length; i++) {
+            var file = i == 0 ? baseline : dir.resolve(i + ".tif");
+            var args = new ArrayList<>(List.of("relief", split[0], input, file.toString(), "--window", "120,97,33,33"));
+            if (split.length == 2) args.add(split[1]);
+            if (i > 0) args.addAll(List.of(variants[i].split(" ")));
+            assertEquals(0, run(args.toArray(String[]::new)), err.toString());
+            if (i > 0) assertNotEquals(-1, Files.mismatch(baseline, file), variants[i]);
+        }
     }
 
     @Test

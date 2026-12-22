@@ -1,0 +1,67 @@
+[[pca-multi-hillshade]]
+= pca-multi-hillshade
+
+Principal component analysis (PCA) finds combinations of
+<<multi-hillshade,directional hillshades>> that explain the most variance.
+Use signed scores to compare locations within the same DEM.
+
+.CLI syntax
+[source,text]
+----
+terrain relief pca-multi-hillshade <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--method` |Gradient estimator |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--compute-edges` |Extend only the source edge linearly |Flag |Off
+|`--z-factor` |Vertical exaggeration |Positive |1
+|`--sun-elevation` |Angle above horizon (°) |0–90 |35
+|`--directions` |Equally spaced lights starting at north |Integer 3–64, excludes `--azimuths` |16
+|`--azimuths` |Ordered light bearings clockwise from grid north |3–64 distinct degrees in [0,360), excludes `--directions` |Evenly spaced
+|`--components` |Leading scores to retain |1 to light count, numeric only |3
+|`--color` |Encode PC1, PC2 and PC3 as RGB |Flag |Off
+|`--clip-sigma` |Half span in standard deviations |Positive, colour only |2
+|===
+
+IMPORTANT: Every call scans the entire selected band before computing the
+requested output. This also applies to <<inputs,windows and bounds>>,
+HTTP sources and resumed tile files. Keep the source unchanged. Cropping
+the input file itself or changing the light list can change every score.
+
+.Java API
+[source,java]
+----
+var scores = Relief.pcaMultiHillshade(dem, window);
+var lights = Relief.evenAzimuths(8);
+Relief.writePcaMultiHillshade(dem, window, lights, HillshadeOptions.DEFAULT, 2, output);
+var image = Relief.pcaMultiHillshadeColor(dem, window, lights, HillshadeOptions.DEFAULT, 3);
+----
+
+.Algorithm
+Form the sample covariance of the complete illumination vectors in fixed
+block order. Subtract each direction's mean without scaling the variance.
+Use n−1 as divisor. Missing centres or required neighbours exclude
+the entire vector. The cost per cell for covariance grows quadratically
+with the number of lights. The stack is read in bounded blocks.
+
+Order the eigenvectors by decreasing eigenvalue. Eigenvalues up to
+10^-12^ times the largest count as zero. Within that tolerance of a
+group's leading eigenvalue, project coordinate axes in light order into
+the tied eigenspace and orthonormalise before truncating. Set the largest
+absolute loading positive, choosing the first within 10^-12^ of the maximum.
+Project the centred vectors onto this shared basis for every output tile.
+
+.Output
+Float64 bands `pc_1` through `pc_k` have unit `1`. Missing support gives
+NaN by default. With `--color`, use `0.5 + score / (2 × clipSigma × σ)`
+per component with sample standard deviation σ. Clip to [0,1] and round
+to the nearest byte. Zero variance, including a single valid cell, gives
+score 0 and channel 128. With no valid cells the entire result is missing.
+RGBA uses alpha 255 for valid cells, transparent black otherwise.
+Average overviews are available only for numeric scores.
+
+.Example
+* <<recipe-pca,Compare scores and colour for 16 directions>>

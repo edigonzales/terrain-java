@@ -1,0 +1,56 @@
+[[enhanced-prismatic-openness]]
+= enhanced-prismatic-openness
+
+This https://rvt-py.readthedocs.io/en/latest/listofvis_openness_prismatic.html[enhanced prismatic relief]
+combines three coloured lights with two openness overlays. Use
+<<positive-openness,positive>> or <<negative-openness,negative openness>>
+separately for numeric zenith angles.
+
+.CLI syntax
+[source,text]
+----
+terrain relief enhanced-prismatic-openness <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--azimuths` |Red, green, blue light bearings clockwise from grid north |Three distinct angles in [0°,360°) |`315,22.5,90`
+|`--sun-elevation` |Light elevation above horizon (°) |0–90 |35
+|`--method` |Shading gradient |`zevenbergen-thorne` or `horn` |`zevenbergen-thorne`
+|`--radius` |Both horizon searches (m) |Positive, each ray reaches a sample |5
+|`--directions` |Even horizon bearings from north |Integer 3–65,535 |16
+|`--noise` |Start search at 0, 10, 20 or 40% of radius |0, 1, 2, 3 |0
+|`--z-factor` |Exaggerate gradients and horizon height differences once each |Positive |1
+|`--openness-opacity` |Strength of each overlay (%) |Integer 0–100 |50
+|===
+
+Here `--azimuths` and `--directions` can be combined. The first controls
+lighting and the second controls horizon sampling. See <<inputs,common options>>.
+
+.Java API
+[source,java]
+----
+var rgb = Relief.enhancedPrismaticOpenness(dem, window);
+var d = EnhancedPrismaticOpennessOptions.DEFAULT;
+var custom = new EnhancedPrismaticOpennessOptions(8, d.sky(), d.azimuths(), 25, d.method(), 60);
+Relief.writeEnhancedPrismaticOpenness(dem, window, custom, output);
+----
+
+.Algorithm
+Start from the unrounded intensity of each light. Compute both mean zenith
+angles in degrees at the same radius, using inverted heights for negative
+openness. Stretch each angle from 68° to 93° into [0,1] and clip.
+Apply <<relief-overlay,overlay>> first with one minus the stretched negative
+value, then with the stretched positive value. Preserve the background of
+each step when applying opacity. RVT-QGIS 1.0.1 can overwrite it, giving
+stronger contrast. At 0% the RGB light intensities remain unchanged.
+
+.Output
+UInt8 RGBA, alpha 255 for valid cells and transparent black wherever
+shading or either horizon lacks support, even at 0%. No edge extrapolation.
+Use nearest overviews.
+
+.Example
+* <<recipe-prism,Isolate the effect of the two overlays>>

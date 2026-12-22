@@ -65,7 +65,7 @@ record Illumination(List<BandMetadata> output, Sun[] lights, double[] weights, d
         return new Illumination(bands("1", "mean_hillshade"), lights, scaled, total);
     }
 
-    private static Sun[] directions(List<Double> angles, double elevation) {
+    static Sun[] directions(List<Double> angles, double elevation) {
         var seen = new HashSet<Double>();
         var lights = new Sun[angles.size()];
         int i = 0;

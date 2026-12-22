@@ -122,6 +122,36 @@ class RangeInputTest {
     }
 
     @Test
+    void pcaScansOnceAcrossOutputBlocksAndCleansUpOnSourceChanges() throws IOException {
+        var target = dir.resolve("pca.tif");
+        var log = new ByteArrayOutputStream();
+        var stream = new PrintStream(log);
+        int single = 0;
+        for (String block : List.of("128,128", "32,32")) {
+            bytes.set(0);
+            String[] args = {"relief", "pca-multi-hillshade", url + "/ok", target.toString(),
+                    "--window", "1,1,96,96", "--directions", "3", "--tile", block};
+            assertEquals(0, TerrainCli.run(args, stream, stream), log.toString());
+            if (single == 0) {
+                single = bytes.get();
+                assertTrue(single >= 512*512*4);
+            } else {
+                // Nine output blocks may reread their margins, never nine copies of the whole DEM.
+                assertTrue(bytes.get() < 2*single, bytes + " vs " + single);
+            }
+            Files.delete(target);
+        }
+        for (String mode : List.of("changed", "second")) {
+            String[] args = {"relief", "pca-multi-hillshade", url + "/" + mode, target.toString(),
+                    "--directions", "3", "--tile", "128,128", "--cog"};
+            assertEquals(1, TerrainCli.run(args, stream, stream), log.toString());
+            assertFalse(Files.exists(target));
+        }
+        assertTrue(secondPass);
+        try (var files = Files.list(dir)) { assertEquals(1, files.count()); }
+    }
+
+    @Test
     void pairedRemoteInputsAndFailedSecondSurvey() throws IOException {
         var report = new ByteArrayOutputStream();
         var log = new ByteArrayOutputStream();

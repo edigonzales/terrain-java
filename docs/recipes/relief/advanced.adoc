@@ -1,0 +1,90 @@
+[[recipe-advanced]]
+=== Reading small terrain features
+
+Use the <<recipe-local-terrain,Solothurn DEM>> (©swisstopo) to see how scale,
+illumination and surrounding terrain affect the same features.
+Run the example once from the project root with fresh output paths.
+The Java snippets use the open `dem`, its full 290 × 242 cell `window`
+at 0.5 m spacing and the `build/` directory as `dir`.
+Coordinates below are zero-based column and row. Grey borders are missing data.
+
+[source,bash]
+----
+javac -cp 'build/install/terrain/lib/*' -d build/relief-examples examples/relief/AdvancedRelief.java
+java -cp 'build/relief-examples:build/install/terrain/lib/*' AdvancedRelief
+terrain=build/install/terrain/bin/terrain
+dem=examples/fixtures/solothurn.tif
+----
+
+[[recipe-e4mstp]]
+==== What does the surrounding terrain add to MSTP?
+
+Compare <<mstp,MSTP colour>> with <<e4mstp,e4MSTP>>.
+Keep the same three ranges of radii. Inspect the centre of the image
+where the full 40 m neighbourhood fits.
+
+[source,java]
+----
+include::../../../examples/relief/AdvancedRelief.java[tag=e4,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief mstp "$dem" build/plain-mstp-cli.tif --color
+$terrain relief e4mstp "$dem" build/e4-cli.tif
+----
+
+.The central crop shows the same 130 × 82 valid cells in both images. The dark red base highlights steep slopes.
+image::relief/e4mstp.png[MSTP beside enhanced MSTP on the same Solothurn hillside,width=100%]
+
+At (145, 121) the slope is 51.718°. Adding the terrain layers changes
+RGB (122, 59, 35) to (91, 3, 4). The underlying signed positions stay the same.
+
+[[recipe-pca]]
+==== Which light patterns explain the most variation?
+
+Use <<pca-multi-hillshade,PCA-Multi-Hillshade>> to condense 16 views.
+Keep signed scores for analysis. Request colour separately for inspection.
+Each call first reads the entire DEM.
+
+[source,java]
+----
+include::../../../examples/relief/AdvancedRelief.java[tag=pca,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief pca-multi-hillshade "$dem" build/scores-cli.tif
+$terrain relief pca-multi-hillshade "$dem" build/components-cli.tif --color
+----
+
+.The three scores share a dimensionless scale from −1 to 1. The RGB view scales each component separately.
+image::relief/pca.png[Three signed principal component rasters and their colour composite,width=100%]
+
+At (145, 121) the scores are −1.538463, −0.512590 and −0.249154,
+giving RGB (0, 40, 40). The first score falls below the display range.
+Its full value remains available in band 0 of `scores.tif`.
+
+[[recipe-prism]]
+==== How does openness change the RGB hillshade?
+
+Compare <<enhanced-prismatic-openness,enhanced prismatic openness>> with the
+same three lights at zero overlay opacity. Both use the same validity mask.
+
+[source,java]
+----
+include::../../../examples/relief/AdvancedRelief.java[tag=prism,indent=0]
+----
+
+[source,bash]
+----
+$terrain relief enhanced-prismatic-openness "$dem" build/prism-cli.tif
+$terrain relief enhanced-prismatic-openness "$dem" build/lights-cli.tif --openness-opacity 0
+----
+
+.The light bearings stay fixed. A 5 m horizon adds local contrast to the right-hand view.
+image::relief/prism.png[Three coloured lights before and after applying both openness layers,width=100%]
+
+At (145, 121) positive openness is 83.142° and negative openness is
+78.846°. The two overlays change RGB (28, 207, 242) to (33, 215, 244).
+All 59,940 supported cells remain opaque.

@@ -42,6 +42,21 @@ class LandformsTest {
     }
 
     @Test
+    void centimetreReliefKeepsItsColourWhenTheHeightOriginChanges() throws IOException {
+        DoubleBinaryOperator terrain = (x, y) -> ((x*x + 3*y + x*y) % 17) / 512;
+        var window = new Window(147, 97, 7, 7);
+        try (var low = open("low", .5, terrain);
+             var high = open("high", .5, (x,y) -> 450 + terrain.applyAsDouble(x,y))) {
+            var positions = mstp(low, window).doubles();
+            assertTrue(Arrays.stream(positions).anyMatch(x -> x > .5));
+            assertArrayEquals(positions, mstp(high, window).doubles());
+            var colour = e4Mstp(low, window).bytes();
+            assertEquals(-1, colour[3]);
+            assertArrayEquals(colour, e4Mstp(high, window).bytes());
+        }
+    }
+
+    @Test
     void constantHorizonAndIndependentSunBearing() throws IOException {
         var uniform = new SkyIlluminationOptions(SkyModel.UNIFORM, 4, CENTRAL, 1);
         var cloud = new SkyIlluminationOptions(SkyModel.OVERCAST, 4, CENTRAL, 1);

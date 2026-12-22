@@ -90,6 +90,16 @@ public final class DocImages {
             figure(dir, "relief/sign", 4, new Panel("banks", "Signed local deviation", -2, 2, 0, SIGNED),
                     new Panel("banks-color", "MSTP colour", 0, 1));
 
+            AdvancedRelief.run(dir);
+            figure(dir, "relief/e4mstp", 4, new Panel("plain-mstp", "MSTP", 0, 1),
+                    new Panel("e4", "Enhanced MSTP", 0, 1));
+            figure(dir, "relief/pca", 2, new Panel("scores", "PC1 · score", -1, 1, 0, SIGNED),
+                    new Panel("scores", "PC2 · score", -1, 1, 1, SIGNED),
+                    new Panel("scores", "PC3 · score", -1, 1, 2, SIGNED),
+                    new Panel("components", "Principal components", 0, 1));
+            figure(dir, "relief/prism", 2, new Panel("lights", "RGB hillshade", 0, 1),
+                    new Panel("prism", "Enhanced prismatic openness", 0, 1));
+
             Occlusion.run(dir);
             var direct = new Panel("direct", "Raytracing · 128 rays", 0, 1, 0, GREY);
             figure(dir, "relief/ambient", 2, new Panel("surface", "Surface elevation (m)", 440, 484), direct);
@@ -235,8 +245,9 @@ public final class DocImages {
         boolean overview = panel.file.equals("overview");
         if (overview) scale *= 2;
         int columns = WIDTH / scale;
-        int x0 = figure.equals("relief/mstp") ? 72 : 0;
-        int y0 = figure.equals("relief/mstp") ? 60 : 0;
+        boolean crop = figure.equals("relief/mstp") || figure.equals("relief/e4mstp");
+        int x0 = crop ? 72 : 0;
+        int y0 = crop ? 60 : 0;
         RasterSamples values;
         Path input = switch (panel.file) {
             case "surface" -> Occlusion.DSM;
@@ -259,7 +270,17 @@ public final class DocImages {
                     rgb.setRGB(i % w, i / w, pixel);
                 }
                 g.drawImage(rgb, left, TOP, WIDTH, h * WIDTH / w, null);
-                if (panel.file.endsWith("-color")) {
+                if (figure.equals("relief/prism")) {
+                    label(g, "RGB lights at 315°, 22.5° and 90°", left, 576, 24, true);
+                    label(g, panel.file.equals("lights") ? "No openness overlay." : "Two overlays at 50% each · 5 m radius.",
+                            left, 616, 24, false);
+                } else if (panel.file.equals("components")) {
+                    label(g, "Red, green, blue show PC1, PC2, PC3.", left, 576, 24, true);
+                    label(g, "Each spans ±2 standard deviations.", left, 616, 24, false);
+                } else if (panel.file.equals("e4")) {
+                    label(g, "MSTP overlay at 90%", left, 576, 24, true);
+                    label(g, "Slope, dominance and horizon below.", left, 616, 24, false);
+                } else if (panel.file.endsWith("-color") || panel.file.equals("plain-mstp")) {
                     label(g, "Red: broad   Green: meso   Blue: local", left, 576, 24, true);
                     label(g, "Brightness shows magnitude only.", left, 616, 24, false);
                 } else {

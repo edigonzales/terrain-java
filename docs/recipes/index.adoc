@@ -13,6 +13,8 @@ measure <<recipe-dominance,dominance>> at <<recipe-height,two heights>>,
 extract <<recipe-msrm,multi-scale relief>> at <<recipe-width,two resolutions>>
 and interpret <<recipe-mstp,three scales of topographic position>>
 with <<recipe-sign,signed values and colour>>.
+Compare <<recipe-e4mstp,enhanced MSTP>>, <<recipe-pca,principal components>>
+and <<recipe-prism,prismatic openness>> on the same hillside.
 
 In <<recipes-change,Change>>, <<recipe-cells,check four cells by hand>>
 and <<recipe-earthworks,measure simulated earthworks>> in Solothurn.

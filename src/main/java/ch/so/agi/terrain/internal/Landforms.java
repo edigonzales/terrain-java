@@ -51,6 +51,12 @@ public final class Landforms {
     }
 
     public static Operation localDominance(RasterGrid grid, LocalDominanceOptions options) {
+        var search = dominance(grid, options);
+        return new Operation(bands("1", "local_dominance"), Edges.STRICT, 0, search.padding, SampleType.Float64,
+                (tile, centre, out, index) -> out.doubles()[index] = search.value(tile, centre));
+    }
+
+    static Dominance dominance(RasterGrid grid, LocalDominanceOptions options) {
         int step = options.angularResolution();
         var distances = radii(options.radii(), 360 / step);
         var probes = new Probe[distances.length * (360 / step)];
@@ -72,18 +78,19 @@ public final class Landforms {
                 sum += weight;
             }
         }
-        double height = options.observerHeightMetres();
-        double total = finite(sum);
-        return new Operation(bands("1", "local_dominance"), Edges.STRICT, 0,
-                new Padding(left, top, right, bottom), SampleType.Float64, (tile, centre, out, index) -> {
+        return new Dominance(new Padding(left, top, right, bottom), probes, options.observerHeightMetres(), finite(sum));
+    }
+
+    record Dominance(Padding padding, Probe[] probes, double height, double total) {
+        double value(Terrain.Tile tile, double centre) {
             double value = 0;
             for (var probe : probes) {
                 double d = probe.difference(tile, centre);
-                if (Double.isNaN(d)) return;
+                if (Double.isNaN(d)) return Double.NaN;
                 value += probe.weight * Math.max(0, 1 + finite(d) / height);
             }
-            out.doubles()[index] = finite(value / total);
-        });
+            return finite(value / total);
+        }
     }
 
     private record Box(int x, int y) {
@@ -190,7 +197,7 @@ public final class Landforms {
         return position(grid, options, lightness);
     }
 
-    private static Operation position(RasterGrid grid, MstpOptions options, double lightness) {
+    static Position scales(RasterGrid grid, MstpOptions options) {
         var local = windows(grid, options.localScale());
         var meso = windows(grid, options.mesoScale());
         var broad = windows(grid, options.broadScale());
@@ -200,24 +207,40 @@ public final class Landforms {
                 || meso.size() <= shared) {
             throw new IllegalArgumentException("Each MSTP scale needs a distinct window on this grid");
         }
-        var scales = List.of(local, meso, broad);
-        boolean color = lightness > 0;
-        var metadata = color ? rgba() : bands("1", "mstp_local", "mstp_meso", "mstp_broad");
-        return new Operation(metadata, Edges.STRICT, 0, broad.getLast().padding(),
-                color ? SampleType.UInt8 : SampleType.Float64, (tile, centre, out, i) -> {
+        return new Position(broad.getLast().padding(), List.of(local, meso, broad));
+    }
+
+    record Position(Padding padding, List<List<Box>> scales) {
+        double[] deviations(Terrain.Tile tile, double centre) {
             var stats = new Moments();
             double[] values = new double[3];
             for (int b = 0; b < 3; b++) {
                 for (var box : scales.get(b)) {
                     stats.expand(tile, centre, box, true);
-                    if (Double.isNaN(stats.sum)) return;
+                    if (Double.isNaN(stats.sum)) return null;
                     double dev = stats.deviation();
                     if (Math.abs(dev) > Math.abs(values[b])) values[b] = dev;
                 }
             }
+            return values;
+        }
+    }
+
+    static double magnitude(double deviation, double lightness) {
+        return -Math.expm1(-lightness * Math.abs(deviation));
+    }
+
+    private static Operation position(RasterGrid grid, MstpOptions options, double lightness) {
+        var position = scales(grid, options);
+        boolean color = lightness > 0;
+        var metadata = color ? rgba() : bands("1", "mstp_local", "mstp_meso", "mstp_broad");
+        return new Operation(metadata, Edges.STRICT, 0, position.padding,
+                color ? SampleType.UInt8 : SampleType.Float64, (tile, centre, out, i) -> {
+            double[] values = position.deviations(tile, centre);
+            if (values == null) return;
             if (color) {
                 for (int b = 0; b < 3; b++) {
-                    double channel = -Math.expm1(-lightness * Math.abs(values[2 - b]));
+                    double channel = magnitude(values[2 - b], lightness);
                     out.bytes()[i + b] = (byte) Math.round(255 * channel);
                 }
                 out.bytes()[i + 3] = (byte) 255;

@@ -33,6 +33,8 @@ Try <<recipe-occlusion,Diffuse light on buildings and streets>> to compare
 raytracing with the horizon approximation and add reflected light.
 Explore <<recipe-scales,Light, height and scale>> for sky illumination, local dominance,
 multi-scale relief and topographic position.
+Use <<recipe-advanced,Reading small terrain features>> to compare three
+colour recipes and extract signed principal component scores.
 Use <<recipes-change,Change>> to map height differences and measure cut and fill.
 Try <<recipes-measurement,Measurement>> for profiles, surface area, volume above a plane and contours.
 Use <<recipes-visibility,Visibility>> to check a sight line, find the horizon or count visible observers.

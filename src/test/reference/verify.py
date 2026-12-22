@@ -214,15 +214,17 @@ def relief(root, with_rvt):
                 assert b.GetColorInterpretation() in (gdal.GCI_GrayIndex, gdal.GCI_Undefined)
                 if command == "mstp":
                     assert b.GetDescription() == ("mstp_local", "mstp_meso", "mstp_broad")[i]
+                elif command == "pca-multi-hillshade":
+                    assert b.GetDescription() == f"pc_{i+1}"
                 elif bands > 1:
-                    assert b.GetDescription() == f"hillshade_az_{90*i}"
+                    assert b.GetDescription() == f"hillshade_az_{360*i/bands:g}"
             data = out.ReadAsArray()
             assert data.shape[-2:] == heights.shape
             valid = np.zeros_like(data, dtype=bool)
             valid[..., border:-border, border:-border] = True
             np.testing.assert_array_equal(np.isnan(data), ~valid)
             assert np.isfinite(data[valid]).all()
-            if command not in ("slrm", "msrm", "mstp", "local-dominance"):
+            if command not in ("slrm", "msrm", "mstp", "local-dominance", "pca-multi-hillshade"):
                 assert data[valid].min() >= 0 and data[valid].max() <= (180 if command.endswith("openness") else 1)
             return data[..., border:-border, border:-border]
 
@@ -363,6 +365,59 @@ def relief(root, with_rvt):
         expected[3][core] = 255
         np.testing.assert_array_equal(actual, expected)
         print("Simple Red Relief", actual.size, "identical bytes")
+
+        # T8.1. Combine the independently checked numeric layers without intermediate byte rounding.
+        def rgba(command, rgb, margin, *flags):
+            path = root / f"{command}-rgba.tif"
+            run([terrain, "relief", command, source, path, *flags], check=True)
+            with gdal.Open(str(path)) as image:
+                assert image.GetGeoTransform() == transform and image.GetSpatialRef().IsSame(crs)
+                assert image.RasterCount == 4
+                for i, role in enumerate((gdal.GCI_RedBand, gdal.GCI_GreenBand, gdal.GCI_BlueBand, gdal.GCI_AlphaBand)):
+                    b = image.GetRasterBand(i + 1)
+                    assert b.DataType == gdal.GDT_Byte and b.GetNoDataValue() is None and b.GetColorInterpretation() == role
+                actual = image.ReadAsArray()
+            expected = np.zeros_like(actual)
+            expected[:3, margin:-margin, margin:-margin] = np.floor(255 * np.clip(rgb, 0, 1) + .5)
+            expected[3, margin:-margin, margin:-margin] = 255
+            check(command + " RGBA", actual.astype(float), expected, 0, 0)
+
+        def norm(x, lo, hi):
+            return np.clip((x - lo) / (hi - lo), 0, 1)
+
+        def overlay(base, layer, opacity):
+            # RVT mutates the background. Retain the original for the opacity step.
+            top = blend_func.blend_overlay(layer.copy(), base.copy())
+            return opacity * top + (1 - opacity) * base
+
+        pos = compute("positive-openness", "--radius", "5", border=10)
+        neg = compute("negative-openness", "--radius", "5", border=10)
+        near = compute("svf", "--radius", "5", border=10)
+        far = compute("svf", "--radius", "10", "--noise", "3", border=20)
+        sky = (norm(near[70:-70, 70:-70], .7, 1) + norm(far[60:-60, 60:-60], .9, 1)) / 2
+        detail = (norm((pos-neg)[70:-70, 70:-70], -15, 15) + norm(ld[40:-40, 40:-40], .5, 1.8)) / 2
+        from matplotlib import colormaps
+        reds = colormaps["Reds"].resampled(9)(np.arange(9))[:, :3]
+        base = np.stack([np.interp(slope[80:-80, 80:-80], np.linspace(0, 55, 9), channel) for channel in reds.T])
+        base *= detail * (.75 + .25 * norm(sky, -.5, .5))
+        layer = 1 - np.exp(-.9 * np.abs(position[::-1]))
+        rgba("e4mstp", np.stack([overlay(b, a, .9) for b, a in zip(base, layer)]), 80)
+
+        stack = compute("multi-hillshade", bands=16)
+        matrix = stack.reshape(16, -1).T
+        centred = matrix - matrix.mean(axis=0)
+        u, singular, vt = np.linalg.svd(centred, full_matrices=False)
+        signs = np.sign(vt[np.arange(3), np.argmax(abs(vt[:3]), axis=1)])
+        scores = ((u[:, :3] * singular[:3] * signs).T).reshape(3, *stack.shape[1:])
+        check("SVD scores", compute("pca-multi-hillshade", bands=3), scores, 1e-8)
+        sigma = singular[:3] / np.sqrt(len(matrix) - 1)
+        rgba("pca-multi-hillshade", .5 + scores / (4 * sigma[:, None, None]), 1, "--color")
+
+        prism = []
+        for azimuth in ("315", "22.5", "90"):
+            h = compute("hillshade", "--sun-azimuth", azimuth)[9:-9, 9:-9]
+            prism.append(overlay(overlay(h, 1 - norm(neg, 68, 93), .5), norm(pos, 68, 93), .5))
+        rgba("enhanced-prismatic-openness", np.stack(prism), 10)
 
 
 def visibility(root):

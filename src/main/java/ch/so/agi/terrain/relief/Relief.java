@@ -10,6 +10,7 @@ import ch.so.agi.terrain.internal.Archaeology;
 import ch.so.agi.terrain.internal.Horizon;
 import ch.so.agi.terrain.internal.Landforms;
 import ch.so.agi.terrain.internal.Operation;
+import ch.so.agi.terrain.internal.PcaHillshade;
 import ch.so.agi.terrain.morphometry.Morphometry.*;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -23,11 +24,11 @@ import java.util.stream.IntStream;
  * Supply heights in metres after scale and offset. Keep the source open until return.
  * Windows limit output only. Missing support gives NaN in memory and by default on disk.
  * Results are caller-owned and pixel-interleaved in row-major order. Numeric results use Float64.
- * Simple Red Relief and MSTP colour use UInt8 RGBA with transparent black for missing support.
+ * Colour methods, including e4MSTP and enhanced prismatic openness, use UInt8 RGBA with transparent black for missing support.
  * Writers create new tiled GeoTIFFs. Invalid settings cause IllegalArgumentException.
  * Azimuths point towards the light or preferred sky direction, clockwise from grid north in [0, 360) degrees.
  * Intensities range from 0 to 1 with optional cast shadows for sky illumination.
- * Direction lists accept 1 to 65535 distinct azimuths. A stack must also fit a
+ * Direction lists accept 1 to 65535 distinct azimuths, restricted to 3 through 64 for PCA and 3 for prismatic openness. A stack must also fit a
  * single TIFF block when writing to disk.
  */
 public final class Relief {
@@ -35,6 +36,10 @@ public final class Relief {
 
     private static RasterGrid grid(ElevationBand dem) {
         return RasterGrid.from(dem.source().metadata());
+    }
+
+    private static void checkSunElevation(double degrees) {
+        if (!(degrees >= 0 && degrees <= 90)) throw new IllegalArgumentException("Sun elevation must be in [0, 90]");
     }
 
     /** Default single light from the northwest, in degrees. */
@@ -64,9 +69,7 @@ public final class Relief {
          * @param edges outer source boundary rule
          */
         public HillshadeOptions {
-            if (!(sunElevation >= 0 && sunElevation <= 90)) {
-                throw new IllegalArgumentException("Sun elevation must be in [0, 90]");
-            }
+            checkSunElevation(sunElevation);
             Objects.requireNonNull(method);
             Objects.requireNonNull(edges);
             Operation.requirePositive(zFactor, "Z factor");
@@ -1691,7 +1694,7 @@ public final class Relief {
         /** Check the solar angles, distance and weight. */
         public Shadow {
             if (!(sunAzimuth >= 0 && sunAzimuth < 360)) throw new IllegalArgumentException("Sun azimuth must be in [0, 360)");
-            if (!(sunElevation >= 0 && sunElevation <= 90)) throw new IllegalArgumentException("Sun elevation must be in [0, 90]");
+            checkSunElevation(sunElevation);
             Operation.requirePositive(distanceMetres, "Shadow distance");
             if (!(weight > 0 && weight < 1)) throw new IllegalArgumentException("Shadow weight must be in (0, 1)");
         }
@@ -2430,5 +2433,576 @@ public final class Relief {
             MstpOptions options, double lightness) throws IOException {
         Landforms.mstpColor(grid(dem), options, lightness)
                 .write(dem, window, target);
+    }
+
+    /**
+     * Enhanced MSTP with true heights, central slope and two sky views.
+     * @param scales ordered local, meso and broad radii
+     * @param dominance local dominance sampling
+     * @param radiusMetres positive near horizon radius for both openness layers and the first sky view
+     * @param flatRadiusMetres larger horizon radius for the second sky view with noise level 3
+     * @param directions 3 to 65535 evenly spaced bearings for both horizons
+     * @param lightness positive multiplier for MSTP magnitudes
+     * @param mstpOpacity overlay strength in percent from 0 to 100
+     */
+    public record E4MstpOptions(MstpOptions scales, LocalDominanceOptions dominance, double radiusMetres,
+            double flatRadiusMetres, int directions, double lightness, int mstpOpacity) {
+        /** Standard scales and dominance, 5 and 10 m horizons, 90 percent MSTP. */
+        public static final E4MstpOptions DEFAULT = new E4MstpOptions(MstpOptions.DEFAULT,
+                LocalDominanceOptions.DEFAULT, 5, 10, SkyViewOptions.DEFAULT.directions(), MSTP_LIGHTNESS, 90);
+
+        /** Validate the recipe independently of cell spacing. */
+        public E4MstpOptions {
+            Objects.requireNonNull(scales);
+            Objects.requireNonNull(dominance);
+            Operation.requirePositive(radiusMetres, "Radius");
+            if (!(flatRadiusMetres > radiusMetres && Double.isFinite(flatRadiusMetres))) {
+                throw new IllegalArgumentException("Flat radius must be finite and exceed radius");
+            }
+            checkHorizon(directions, 1);
+            Operation.requirePositive(lightness, "Lightness");
+            checkOpacity(mstpOpacity);
+        }
+    }
+
+    /**
+     * Three coloured lights with inverted negative then positive openness.
+     * @param radiusMetres positive horizon radius for both layers
+     * @param sky horizon sampling and vertical exaggeration shared with shading
+     * @param azimuths three distinct light bearings for red, green and blue
+     * @param sunElevation degrees above the horizon from 0 to 90
+     * @param method gradient estimator for shading
+     * @param opennessOpacity percent from 0 to 100 applied to each overlay
+     */
+    public record EnhancedPrismaticOpennessOptions(double radiusMetres, SkyViewOptions sky,
+            List<Double> azimuths, double sunElevation, GradientMethod method, int opennessOpacity) {
+        /** 5 m radius, 16 horizon directions and two 50 percent overlays. */
+        public static final EnhancedPrismaticOpennessOptions DEFAULT = new EnhancedPrismaticOpennessOptions(
+                5, SkyViewOptions.DEFAULT, List.of(315.0, 22.5, 90.0), HillshadeOptions.DEFAULT.sunElevation(),
+                HillshadeOptions.DEFAULT.method(), 50);
+
+        /** Copy the light bearings and validate the recipe. */
+        public EnhancedPrismaticOpennessOptions {
+            Operation.requirePositive(radiusMetres, "Radius");
+            azimuths = List.copyOf(azimuths);
+            if (azimuths.size() != 3) throw new IllegalArgumentException("Expected three RGB azimuths");
+            checkSunElevation(sunElevation);
+            Objects.requireNonNull(sky);
+            Objects.requireNonNull(method);
+            for (int i = 0; i < 3; i++) {
+                double angle = azimuths.get(i);
+                if (!(angle >= 0 && angle < 360)) throw new IllegalArgumentException("Azimuth must be in [0, 360)");
+                for (int j = 0; j < i; j++) {
+                    if (angle == azimuths.get(j)) throw new IllegalArgumentException("Duplicate azimuth " + angle);
+                }
+            }
+            checkOpacity(opennessOpacity);
+        }
+    }
+
+    private static void checkOpacity(int opacity) {
+        if (opacity < 0 || opacity > 100) throw new IllegalArgumentException("Opacity must be 0 to 100 percent");
+    }
+
+    /** Default number of leading hillshade components. */
+    public static final int PCA_COMPONENTS = 3;
+    /** Default half span in sample standard deviations for PCA colour. */
+    public static final double PCA_CLIP_SIGMA = 2;
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples e4Mstp(RasterSource dem, Window window) throws IOException {
+        return e4Mstp(new ElevationBand(dem, 0), window, E4MstpOptions.DEFAULT);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples e4Mstp(ElevationBand dem, Window window) throws IOException {
+        return e4Mstp(dem, window, E4MstpOptions.DEFAULT);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples e4Mstp(RasterSource dem, Window window, E4MstpOptions options) throws IOException {
+        return e4Mstp(new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples e4Mstp(ElevationBand dem, Window window, E4MstpOptions options) throws IOException {
+        return Archaeology.e4Mstp(grid(dem), options).compute(dem, window);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeE4Mstp(RasterSource dem, Window window, Path target) throws IOException {
+        writeE4Mstp(TerrainOutput.file(target), new ElevationBand(dem, 0), window, E4MstpOptions.DEFAULT);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeE4Mstp(ElevationBand dem, Window window, Path target) throws IOException {
+        writeE4Mstp(TerrainOutput.file(target), dem, window, E4MstpOptions.DEFAULT);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeE4Mstp(RasterSource dem, Window window, E4MstpOptions options, Path target) throws IOException {
+        writeE4Mstp(TerrainOutput.file(target), new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeE4Mstp(ElevationBand dem, Window window, E4MstpOptions options, Path target) throws IOException {
+        writeE4Mstp(TerrainOutput.file(target), dem, window, options);
+    }
+
+    /**
+     * Enhanced MSTP with slope, two sky views, openness and dominance.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param target output settings and destination
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @throws IOException if raster access fails
+     */
+    public static void writeE4Mstp(TerrainOutput target, ElevationBand dem, Window window,
+            E4MstpOptions options) throws IOException {
+        Archaeology.e4Mstp(grid(dem), options).write(dem, window, target);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @return signed Float64 scores, unit 1
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshade(RasterSource dem, Window window) throws IOException {
+        return pcaMultiHillshade(new ElevationBand(dem, 0), window, AZIMUTHS, HillshadeOptions.DEFAULT, PCA_COMPONENTS);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @return signed Float64 scores, unit 1
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshade(ElevationBand dem, Window window) throws IOException {
+        return pcaMultiHillshade(dem, window, AZIMUTHS, HillshadeOptions.DEFAULT, PCA_COMPONENTS);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param components number of leading axes from 1 to the light count
+     * @return signed Float64 scores, unit 1
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshade(RasterSource dem, Window window, List<Double> azimuths,
+            HillshadeOptions options, int components) throws IOException {
+        return pcaMultiHillshade(new ElevationBand(dem, 0), window, azimuths, options, components);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param components number of leading axes from 1 to the light count
+     * @return signed Float64 scores, unit 1
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshade(ElevationBand dem, Window window, List<Double> azimuths,
+            HillshadeOptions options, int components) throws IOException {
+        return PcaHillshade.numeric(dem, window, azimuths, options, components).compute();
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshade(RasterSource dem, Window window, Path target) throws IOException {
+        writePcaMultiHillshade(TerrainOutput.file(target), new ElevationBand(dem, 0), window,
+                AZIMUTHS, HillshadeOptions.DEFAULT, PCA_COMPONENTS);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshade(ElevationBand dem, Window window, Path target) throws IOException {
+        writePcaMultiHillshade(TerrainOutput.file(target), dem, window,
+                AZIMUTHS, HillshadeOptions.DEFAULT, PCA_COMPONENTS);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param components number of leading axes from 1 to the light count
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshade(RasterSource dem, Window window, List<Double> azimuths,
+            HillshadeOptions options, int components, Path target) throws IOException {
+        writePcaMultiHillshade(TerrainOutput.file(target), new ElevationBand(dem, 0), window,
+                azimuths, options, components);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param components number of leading axes from 1 to the light count
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshade(ElevationBand dem, Window window, List<Double> azimuths,
+            HillshadeOptions options, int components, Path target) throws IOException {
+        writePcaMultiHillshade(TerrainOutput.file(target), dem, window, azimuths, options, components);
+    }
+
+    /**
+     * Signed principal component scores in descending variance order.
+     * Every call scans the entire source once before projecting the window.
+     * @param target output settings and destination
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param components number of leading axes from 1 to the light count
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshade(TerrainOutput target, ElevationBand dem, Window window,
+            List<Double> azimuths, HillshadeOptions options, int components) throws IOException {
+        PcaHillshade.numeric(dem, window, azimuths, options, components).write(target);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshadeColor(RasterSource dem, Window window) throws IOException {
+        return pcaMultiHillshadeColor(new ElevationBand(dem, 0), window,
+                AZIMUTHS, HillshadeOptions.DEFAULT, PCA_CLIP_SIGMA);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshadeColor(ElevationBand dem, Window window) throws IOException {
+        return pcaMultiHillshadeColor(dem, window, AZIMUTHS, HillshadeOptions.DEFAULT, PCA_CLIP_SIGMA);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param clipSigma positive half span in sample standard deviations
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshadeColor(RasterSource dem, Window window,
+            List<Double> azimuths, HillshadeOptions options, double clipSigma) throws IOException {
+        return pcaMultiHillshadeColor(new ElevationBand(dem, 0), window, azimuths, options, clipSigma);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param clipSigma positive half span in sample standard deviations
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples pcaMultiHillshadeColor(ElevationBand dem, Window window,
+            List<Double> azimuths, HillshadeOptions options, double clipSigma) throws IOException {
+        return PcaHillshade.color(dem, window, azimuths, options, clipSigma).compute();
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshadeColor(RasterSource dem, Window window, Path target) throws IOException {
+        writePcaMultiHillshadeColor(TerrainOutput.file(target), new ElevationBand(dem, 0), window,
+                AZIMUTHS, HillshadeOptions.DEFAULT, PCA_CLIP_SIGMA);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshadeColor(ElevationBand dem, Window window, Path target) throws IOException {
+        writePcaMultiHillshadeColor(TerrainOutput.file(target), dem, window,
+                AZIMUTHS, HillshadeOptions.DEFAULT, PCA_CLIP_SIGMA);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param clipSigma positive half span in sample standard deviations
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshadeColor(RasterSource dem, Window window, List<Double> azimuths,
+            HillshadeOptions options, double clipSigma, Path target) throws IOException {
+        writePcaMultiHillshadeColor(TerrainOutput.file(target), new ElevationBand(dem, 0), window,
+                azimuths, options, clipSigma);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param clipSigma positive half span in sample standard deviations
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshadeColor(ElevationBand dem, Window window, List<Double> azimuths,
+            HillshadeOptions options, double clipSigma, Path target) throws IOException {
+        writePcaMultiHillshadeColor(TerrainOutput.file(target), dem, window, azimuths, options, clipSigma);
+    }
+
+    /**
+     * The first three hillshade components as RGB. Zero variance maps to 128.
+     * Every call scans the entire source once before projecting the window.
+     * @param target output settings and destination
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param azimuths 3 to 64 distinct light bearings in degrees
+     * @param options illumination and source edge rule
+     * @param clipSigma positive half span in sample standard deviations
+     * @throws IOException if raster access fails
+     */
+    public static void writePcaMultiHillshadeColor(TerrainOutput target, ElevationBand dem, Window window,
+            List<Double> azimuths, HillshadeOptions options, double clipSigma) throws IOException {
+        PcaHillshade.color(dem, window, azimuths, options, clipSigma).write(target);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples enhancedPrismaticOpenness(RasterSource dem, Window window) throws IOException {
+        return enhancedPrismaticOpenness(new ElevationBand(dem, 0), window, EnhancedPrismaticOpennessOptions.DEFAULT);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples enhancedPrismaticOpenness(ElevationBand dem, Window window) throws IOException {
+        return enhancedPrismaticOpenness(dem, window, EnhancedPrismaticOpennessOptions.DEFAULT);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples enhancedPrismaticOpenness(RasterSource dem, Window window,
+            EnhancedPrismaticOpennessOptions options) throws IOException {
+        return enhancedPrismaticOpenness(new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @return UInt8 RGBA with transparent black for missing support
+     * @throws IOException if raster access fails
+     */
+    public static RasterSamples enhancedPrismaticOpenness(ElevationBand dem, Window window,
+            EnhancedPrismaticOpennessOptions options) throws IOException {
+        return Archaeology.enhancedPrismaticOpenness(grid(dem), options).compute(dem, window);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeEnhancedPrismaticOpenness(RasterSource dem, Window window, Path target) throws IOException {
+        writeEnhancedPrismaticOpenness(TerrainOutput.file(target), new ElevationBand(dem, 0), window,
+                EnhancedPrismaticOpennessOptions.DEFAULT);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeEnhancedPrismaticOpenness(ElevationBand dem, Window window, Path target) throws IOException {
+        writeEnhancedPrismaticOpenness(TerrainOutput.file(target), dem, window,
+                EnhancedPrismaticOpennessOptions.DEFAULT);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem open source, band 0
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeEnhancedPrismaticOpenness(RasterSource dem, Window window,
+            EnhancedPrismaticOpennessOptions options, Path target) throws IOException {
+        writeEnhancedPrismaticOpenness(TerrainOutput.file(target), new ElevationBand(dem, 0), window, options);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @param target new GeoTIFF path
+     * @throws IOException if raster access fails
+     */
+    public static void writeEnhancedPrismaticOpenness(ElevationBand dem, Window window,
+            EnhancedPrismaticOpennessOptions options, Path target) throws IOException {
+        writeEnhancedPrismaticOpenness(TerrainOutput.file(target), dem, window, options);
+    }
+
+    /**
+     * RGB hillshade with two openness overlays.
+     * Complete neighbourhoods are required even at zero opacity.
+     * @param target output settings and destination
+     * @param dem selected elevation band
+     * @param window output extent in source pixels
+     * @param options sampling and colour settings
+     * @throws IOException if raster access fails
+     */
+    public static void writeEnhancedPrismaticOpenness(TerrainOutput target, ElevationBand dem,
+            Window window, EnhancedPrismaticOpennessOptions options) throws IOException {
+        Archaeology.enhancedPrismaticOpenness(grid(dem), options).write(dem, window, target);
     }
 }

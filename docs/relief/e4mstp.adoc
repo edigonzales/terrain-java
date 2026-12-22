@@ -1,0 +1,83 @@
+[[e4mstp]]
+= e4mstp
+
+Enhanced multi-scale topographic position combines the magnitudes of
+<<mstp,three standardised deviations>> with slope, <<local-dominance,local dominance>>
+and the horizon at two distances. Use numeric MSTP to distinguish rises from hollows.
+
+.CLI syntax
+[source,text]
+----
+terrain relief e4mstp <dem.tif> <out.tif> [options]
+----
+
+.Parameters
+[cols="2,3,3,2",options="header"]
+|===
+|Option |Description |Valid values |Default
+|`--local-scale` |Local radii (m) |Minimum, maximum, step |`2,6,2`
+|`--meso-scale` |Intermediate radii (m) |Minimum, maximum, step |`8,16,4`
+|`--broad-scale` |Broad radii (m) |Minimum, maximum, step |`20,40,10`
+|`--lightness` |Multiplier for MSTP magnitudes |Positive |0.9
+|`--mstp-opacity` |MSTP overlay strength (%) |Integer 0–100 |90
+|`--observer-height` |Dominance observer height (m) |Positive |1.7
+|`--radii` |Dominance distances (m) |Minimum, maximum, step |`10,20,1`
+|`--angular-resolution` |Dominance sampling step (°) |Integer divisor of 360 in 1–180 |15
+|`--radius` |First sky view and both openness layers (m) |Positive |5
+|`--flat-radius` |Second sky view (m) |Greater than `--radius` |10
+|`--directions` |Even horizon bearings from grid north |Integer 3–65,535 |16
+|===
+
+Use positive triples with minimum ≤ maximum. Stop at the last step within
+the range. Ordered scale ranges may touch. Each must contribute a distinct
+window as in <<mstp,MSTP>>. Every horizon ray must reach a sample.
+See <<inputs,common options>> for source band and output window.
+
+.Java API
+[source,java]
+----
+var image = Relief.e4Mstp(dem, window);
+var d = E4MstpOptions.DEFAULT;
+var custom = new E4MstpOptions(d.scales(), d.dominance(), 4, 12, 32, 0.9, 75);
+Relief.writeE4Mstp(dem, window, custom, output);
+----
+
+.Algorithm
+Use central differences in metres and true heights. Define `N(x,l,h)`
+as `(x−l)/(h−l)` clipped to [0,1]. Use the near <<svf,sky view>> with
+noise level 0 and the far one with level 3. Use angles in degrees on
+the original and inverted DEM for positive and negative openness.
+
+[source,text]
+----
+sky    = (N(near,0.7,1) + N(far,0.9,1)) / 2
+detail = (N(positive−negative,−15,15) + N(dominance,0.5,1.8)) / 2
+base   = Reds(N(slope,0,55)) × detail × (0.75 + 0.25 × N(sky,−0.5,0.5))
+layer  = 1 − exp(−lightness × abs(deviation))
+----
+
+Use broad, intermediate and local deviations for red, green and blue.
+Interpolate the nine ColorBrewer Reds anchors linearly per channel
+at equal intervals, from `fff5f0` through `fee0d2`, `fcbba1`, `fc9272`,
+`fb6a4a`, `ef3b2c`, `cb181d`, `a50f15` to `67000d`.
+
+[[relief-overlay]]
+.Overlay and opacity
+For background b and layer a use `2 × b × a` when b ≤ 0.5,
+otherwise `1 − 2 × (1 − b) × (1 − a)`. Interpolate from the original
+background to the overlay result by the requested percentage.
+Round only the final channels to the nearest byte, rounding halves up.
+
+This follows the https://rvt-py.readthedocs.io/en/latest/listofvis_emstp.html[fourth RVT recipe].
+RVT-Py 2.2.3 can overwrite the background before applying opacity.
+Terrain preserves it, uses continuous palette interpolation and samples
+dominance bilinearly. Terrain accumulates height differences in Float64.
+RVT-Py squares Float32 heights in its MSTP calculation, which can change
+local contrast substantially on nearly level ground.
+
+.Output
+UInt8 RGBA, alpha 255 with full support and transparent black otherwise,
+even at 0% opacity. No edge extrapolation. Use nearest overviews.
+
+.Example
+* <<recipe-e4mstp,Compare ordinary and enhanced MSTP>>

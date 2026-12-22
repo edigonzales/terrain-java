@@ -1,8 +1,8 @@
 # Terrain Java – Produktumfang und Etappen
 
-**Stand vom 21. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2, T6.1, T6.2 und T7 sind auf der JVM unter macOS ARM64
+**Stand vom 22. Dezember 2026** — T0, T1, T2.1, T2.2, T2.3, T2.4, T2.5, T3.1, T3.2, T4, T5.1, T5.2, T6.1, T6.2 und T7 sind auf der JVM unter macOS ARM64
 [abgenommen](implementation-log.md). Die [Java-API und CLI](../README.md)
-umfassen neun morphometrische Verfahren, fünfzehn Reliefverfahren,
+umfassen neun morphometrische Verfahren, achtzehn Reliefverfahren,
 Höhendifferenz, Volumenbilanz, je vier Verfahren für Vermessung und Sichtbarkeit
 sowie zehn Verfahren für [Senken und Abfluss](#t51--senken-und-abfluss),
 [Einzugsgebiete, Gewässernetz und Nässeindex](#t52--einzugsgebiete-und-gewässernetz)
@@ -11,8 +11,11 @@ sowie [HAND und Mehrfachabfluss](#t62--erweiterte-hydrologie).
 [T7](#t7--schatten-und-solarenergie) ergänzt fünf Verfahren für Sonnenstand,
 Schatten, potenzielle Sonnenscheindauer, Strahlungsleistung und Energie.
 [T8.0](#t80--konsolidierung) ist für alle 49 Verfahren
-[abgenommen](implementation-log.md#t80--konsolidierung). T8.1 bis T8.4
-beschreiben den weiteren Ausbau.
+[abgenommen](implementation-log.md#t80--konsolidierung).
+[T8.1](#t81--erweiterte-archäologische-reliefdarstellungen) ist
+[abgenommen](implementation-log.md#t81--erweiterte-archäologische-reliefdarstellungen).
+Die CLI umfasst damit 52 Verfahren.
+T8.2 bis T8.4 beschreiben den weiteren Ausbau.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -6186,29 +6189,316 @@ Die folgenden Etappen lassen sich unabhängig voneinander beauftragen.
 
 ## T8.1 – Erweiterte archäologische Reliefdarstellungen
 
-**Ziel.** Zuerst e4MSTP als nachvollziehbare Kombination bestehender
-Verfahren prüfen. Danach PCA-Multi-Hillshade und Enhanced Prismatic
-Openness jeweils separat fachlich abgrenzen.
+**[Abgenommen am 22. Dezember 2026](implementation-log.md#t81--erweiterte-archäologische-reliefdarstellungen).**
+Drei eigenständige Verfahren auf Basis
+von T2.1, T2.2 und T2.4. Zuerst e4MSTP, danach PCA-Multi-Hillshade und
+Enhanced Prismatic Openness. Jede Berechnung erhält eine eigene Abnahme.
+MSTP, Mehrfachschummerung, Openness und VAT behalten ihre bisherigen
+Ergebnisse und Aufrufe.
 
-- **e4MSTP.** Den [Vorversuch aus T2.4](#8-vorversuche-und-externe-referenzen)
-  reproduzieren. In RVT-Py 2.2.3 scheiterte der direkte Aufruf beim
-  Maskieren. Das Kachelrezept ergab am Prüfpunkt RGB (90, 2, 3), das
-  bisherige MSTP (122, 59, 34). Vor einem neuen Befehl das massgebende
-  Rezept festlegen. Skalen, Neigung, beide SVF, Openness, Dominanz,
-  Normalisierung, Mischreihenfolge und gemeinsame Gültigkeit offenlegen.
-  Das bestehende MSTP unverändert lassen.
-- **PCA-Multi-Hillshade.** Richtungsstapel aus T2.1 nutzen. Bezugsfläche
-  der Statistik, Zentrierung, Komponentenwahl, Vorzeichen und Verhalten
-  bei gleichen Eigenwerten festlegen. Eine Kachelgrenze darf die
-  Farbdarstellung nicht verändern.
-- **Enhanced Prismatic Openness.** Richtungen, Radien, Winkelkonvention,
-  Kanalzuordnung und Unterschiede zur bisherigen Openness vorab mit
-  einer reproduzierbaren Referenz klären.
+### 1. Java-API, CLI und Ausgabe
 
-**Abnahme.** Ebene, Graben und Wall sowie denselben Solothurn-Ausschnitt
-mit mehreren Kachelgrössen prüfen. Gültigkeit und numerische Zwischenwerte
-vor dem fertigen Bild vergleichen. Eine einzelne RGB-Probe reicht für
-die Freigabe eines Rezepts nicht aus.
+[Relief](../src/main/java/ch/so/agi/terrain/relief/Relief.java) bleibt
+der Einstieg. Die CLI verwendet `terrain relief`.
+
+| Java-Methode | Befehl mit Eingabe und Ausgabe | Ergebnis |
+| --- | --- | --- |
+| `e4Mstp` | `e4mstp dem.tif e4.tif` | Mikrorelief in drei Massstabsbereichen mit Neigung, Dominanz und Horizont, RGBA |
+| `pcaMultiHillshade` | `pca-multi-hillshade dem.tif pc.tif` | Zentrierte Projektionen der Schummerungen, Float64, Einheit `1`, Bänder `pc_1` bis `pc_k` |
+| `pcaMultiHillshadeColor` | `pca-multi-hillshade dem.tif rgb.tif --color` | Erste drei Komponenten als RGB mit Alpha |
+| `enhancedPrismaticOpenness` | `enhanced-prismatic-openness dem.tif prism.tif` | Drei Beleuchtungsrichtungen mit positiver und negativer Openness, RGBA |
+
+Wie bei `mstp` je eine Kurzform mit `RasterSource, Window` und eine
+gezielte Bandwahl mit `ElevationBand, Window` anbieten. Die Optionen
+folgen dem Fenster. Für Dateien `write…` mit abschliessendem `Path` oder
+vorangestelltem `TerrainOutput`. Die Quelle bleibt beim Aufrufer.
+Vorgaben und Prüfungen in Java bündeln. [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+übersetzt nur Argumente und meldet Fehler.
+
+| Java / CLI | Bedeutung und zulässige Werte | Vorgabe |
+| --- | --- | --- |
+| `ElevationBand` / `--band` | Höhenband ab 0 bis Bandzahl − 1, metrisches DEM gemäss T1 | 0 |
+| `Window` / `--window` oder `--bounds` | Wahlweise `col,row,width,height` in Pixeln oder `west,south,east,north` in Quellkoordinaten. Begrenzt die Ausgabe. | Java verlangt ein Fenster, CLI ganze Quelle |
+| `radiusMetres` / `--radius` | e4MSTP und prismatische Openness. Suchradius > 0 m mit mindestens einer Probe je Richtung nach T2.2 | 5 m |
+| `directions` / `--directions` | Bei beiden Horizontverfahren 3…65 535 gleichmässig verteilte Strahlen. Für PCA gilt Abschnitt 3. | 16 |
+
+Winkel im Uhrzeigersinn ab Gitternord, Sonnenhöhe über dem Horizont.
+Alle Zahlen endlich, Stufen und Anzahlen ganzzahlig. Die bestehenden
+[Ausgabeoptionen](output.adoc) übernehmen. Numerische PCA erlaubt
+`--nodata` und gemittelte Übersichten. RGBA verwendet UInt8 mit geradem
+Alpha, nur nächste Nachbarn für Übersichten und kein `--nodata`.
+Ungültige Zellen sind transparent schwarz. Gültige Zellen haben Alpha 255,
+auch bei Schwarz. In allen Farbprodukten erst am Schluss pro Kanal
+`floor(255 × clamp(c,0,1) + 0.5)` bilden.
+
+**Gemeinsame Mischregel für e4MSTP und prismatische Openness.** Jede
+benötigte Ebene muss am selben Ort gültig sein, auch bei Deckkraft 0.
+Alle Rechnungen bis zur Ausgabe in Float64. Die Deckkraft t ist der
+Prozentwert geteilt durch 100. Pro Kanal mit unverändertem Hintergrund b
+und Auflage a rechnen.
+
+```text
+N(x,l,h)     = clamp((x-l)/(h-l), 0, 1)
+overlay(b,a) = 2*b*a                       für b <= 0.5
+             = 1-2*(1-b)*(1-a)            sonst
+mix(b,a,t)   = b + t*(overlay(b,a)-b)
+```
+
+**Referenzentscheidung.** Im geprüften [Overlay-Code](https://github.com/EarthObservation/rvt-qgis/blob/cc4c01608a6385202c206cfc191c4a96d35818a7/rvt/blend_func.py#L252-L257)
+wird der Hintergrund vor der [Anwendung der Deckkraft](https://github.com/EarthObservation/rvt-qgis/blob/cc4c01608a6385202c206cfc191c4a96d35818a7/rvt/blend.py#L607-L613)
+überschrieben. Auch RVT-Py 2.2.3 liefert für b = 0,25 und a = 0,8
+bei 50 und 90 % jeweils 0,4. Terrain Java verwendet die angegebenen
+Deckkräfte. Die Sollwerte 0,325 und 0,385 als Regressionstest sichern.
+Abweichungen zum unveränderten Referenzlauf getrennt ausweisen.
+
+### 2. e4MSTP
+
+Massgebend sind die Ebenen der [vierten Variante](https://rvt-py.readthedocs.io/en/latest/listofvis_emstp.html)
+und die Reihenfolge im [RVT-Kachelrezept](https://github.com/EarthObservation/RVT_py/blob/57f820d5c1883406e93b60e44fee6cf33ae91972/examples/tiled_processing/tiled_multiprocess.py#L1020-L1159).
+Der [T2.4-Vorversuch](#8-vorversuche-und-externe-referenzen) liess sich
+wiederholen. `rvt.blend.e4mstp` aus [RVT-Py 2.2.3](https://pypi.org/project/rvt-py/2.2.3/)
+scheitert beim Maskieren des DEM-Arrays. Zudem nutzt der zweite SVF
+erneut die ersten Einstellungen und die Neigung kommt ohne Einheitenwahl
+in Radiant. Für die Referenz alle Ebenen einzeln berechnen, Neigung in
+Grad anfordern und beide SVF-Konfigurationen explizit setzen.
+
+`E4MstpOptions.DEFAULT` setzt sich aus `MstpOptions.DEFAULT`,
+`LocalDominanceOptions.DEFAULT` und den folgenden Rezeptwerten zusammen.
+
+| Java / CLI | Bedeutung und zulässige Werte | Vorgabe |
+| --- | --- | --- |
+| `localScale` / `--local-scale` | Lokale MSTP-Radien in m | `2,6,2` |
+| `mesoScale` / `--meso-scale` | Mittlere MSTP-Radien in m | `8,16,4` |
+| `broadScale` / `--broad-scale` | Grossräumige MSTP-Radien in m | `20,40,10` |
+| `lightness` / `--lightness` | Helligkeitsfaktor der MSTP-Kanäle > 0 | 0,9 |
+| `radii` / `--radii` | Tastweiten der lokalen Dominanz in m | `10,20,1` |
+| `observerHeightMetres` / `--observer-height` | Beobachterhöhe für Dominanz > 0 m | 1,7 m |
+| `angularResolution` / `--angular-resolution` | Gradschritt der Dominanz, positiver ganzzahliger Teiler von 360 bis 180° | 15° |
+| `flatRadiusMetres` / `--flat-radius` | Radius des zweiten SVF in m, grösser als `--radius`, mindestens eine nutzbare Probe je Strahl | 10 m |
+| `mstpOpacity` / `--mstp-opacity` | Deckkraft des MSTP, ganze Prozent 0…100 | 90 |
+
+Für alle vier Radienfolgen `Radii(min,max,step)` aus T2.4 nutzen.
+Positive Meterwerte, min ≤ max, ab min ganze Schritte bis höchstens max.
+Die MSTP-Bereiche dürfen sich am Endpunkt berühren. Jeder muss auf dem
+Grid mindestens ein eigenes Fenster beitragen. Pro Skala die betragsgrösste
+standardisierte Abweichung verwenden, bei Gleichstand den kleineren
+Radius, bei konstanter Höhe 0.
+
+Feste Rezeptwerte sind der zentrale Gradient nach Zevenbergen–Thorne,
+Überhöhung 1 und strenge Nachbarschaften. `--radius` gilt für SVF₁ und
+beide Openness-Werte mit Rauschstufe 0, `--flat-radius` für SVF₂ mit
+Stufe 3. Beide nutzen `--directions`. O⁺ und O⁻ sind die mittleren
+Zenitwinkel in Grad auf dem DEM und dem höheninvertierten DEM. LD ist
+die bilinear abgetastete lokale Dominanz aus T2.4.
+
+```text
+S = (N(SVF₁,0.7,1) + N(SVF₂,0.9,1)) / 2
+D = (N(O⁺-O⁻,-15,15) + N(LD,0.5,1.8)) / 2
+B = Reds(N(Neigung in Grad,0,55)) * D * (0.75 + 0.25*N(S,-0.5,0.5))
+M = 1 - exp(-lightness * abs(Abweichung))    je Kanal gross, mittel, lokal
+C = mix(B,M,mstpOpacity/100)
+```
+
+Die doppelte Umkehr von Neigung und `Reds_r` ergibt helles Rot für
+flache und dunkles Rot für steile Flächen. Die neun [ColorBrewer-Stützfarben
+aus Matplotlib 3.10.8](https://github.com/matplotlib/matplotlib/blob/v3.10.8/lib/matplotlib/_cm.py)
+bei i/8 je Kanal linear interpolieren und durch 255 teilen. Das vermeidet
+die zusätzliche Quantisierung der Python-Farbtabelle. Diese Abweichung
+im Vergleich getrennt von der Deckkraft messen.
+
+```text
+(255,245,240) (254,224,210) (252,187,161) (252,146,114) (251,106,74)
+(239,59,44)   (203,24,29)   (165,15,21)   (103,0,13)
+```
+
+### 3. PCA-Multi-Hillshade
+
+Das [RVT-Handbuch](https://www.zrc-sazu.si/sites/default/files/rvt_2.2.1_0.pdf#page=5)
+beschreibt die ersten drei Hauptkomponenten als RGB. Für Terrain Java
+legen wir Bezugsfläche, Vorzeichen, Rang und Farbskala wie folgt fest.
+Die numerischen Komponenten bleiben unabhängig von der Farbgebung nutzbar.
+
+| Java / CLI | Bedeutung und zulässige Werte | Vorgabe |
+| --- | --- | --- |
+| `HillshadeOptions.method` / `--method` | Gradient `zevenbergen-thorne` oder `horn` | `zevenbergen-thorne` |
+| `zFactor` / `--z-factor` | Höhenüberhöhung > 0 | 1 |
+| `sunElevation` / `--sun-elevation` | Gemeinsame Sonnenhöhe 0…90° | 35° |
+| `edges` / `--compute-edges` | Nur echten Quellrand wie in T2.1 linear fortsetzen. Lücken bleiben ungültig. | streng |
+| `evenAzimuths(d)` / `--directions` | d = 3…64 gleichmässige Lichter ab Nord, schliesst `--azimuths` aus | 16 |
+| `azimuths` / `--azimuths` | Alternativ 3…64 verschiedene Azimute in [0°, 360°), Reihenfolge beibehalten | wie oben |
+| `components` / `--components` | Anzahl k der führenden Komponenten, ganzzahlig 1…d, nur numerisch | 3 |
+| `pcaMultiHillshadeColor` / `--color` | PC1, PC2, PC3 in dieser Reihenfolge als R, G, B. Keine explizite Komponentenwahl. | aus |
+| `clipSigma` / `--clip-sigma` | Halbe Farbspanne in Standardabweichungen > 0, nur mit `--color` | 2 |
+
+Wie bei `multiHillshade` eine Azimutliste und `HillshadeOptions` verwenden.
+Je nach Methode folgt k oder `clipSigma`. Die Obergrenze von 64 gilt nur
+für PCA. Sie begrenzt den quadratischen Aufwand je gültiger Zelle und
+die Grösse der Eigenwertaufgabe. Die vorhandene Mehrfachschummerung
+bleibt unverändert.
+
+1. **Statistik der ganzen Quelle.** Vorab Band, Fenster, Optionen,
+   Bandzahl und Ziel prüfen. Einmal pro API-Aufruf alle Zellen des
+   gewählten Quellbandes in fester Reihenfolge in begrenzten Blöcken
+   besuchen. Pro Zelle denselben d-dimensionalen Beleuchtungsvektor h
+   wie in T2.1 bilden. Nur vollständige Vektoren zählen. Mittelwert μ
+   und zentrierte Kreuzprodukte stabil online nach Welford bestimmen.
+   Stichprobenkovarianz mit Divisor n−1, ohne Standardisierung der
+   Richtungen. Lesereihenfolge unabhängig von Ausgabe und Threadzahl.
+2. **Basis einmal bestimmen.** Die symmetrische d×d-Matrix mit zyklischen
+   Jacobi-Rotationen in fester Reihenfolge diagonalisieren. Die Frobeniusnorm
+   der Nebendiagonalelemente muss auf höchstens 10⁻¹⁴ der Matrixnorm sinken.
+   Nach 100 erfolglosen Umläufen mit Fehler abbrechen. Eigenwerte absteigend
+   ordnen. Bei
+   τ = 10⁻¹² × grösstem Eigenwert sind Werte unter −τ ein Fehler und
+   Beträge bis τ null. Nullmatrix direkt behandeln.
+3. **Mehrdeutigkeit beseitigen.** Positive Werte mit Abstand höchstens
+   τ zum ersten Wert der Gruppe gemeinsam behandeln. Die Richtungsachsen
+   in Eingabereihenfolge auf den Eigenraum projizieren, linear abhängige
+   Vektoren mit Restnorm ≤ 10⁻¹² überspringen und die übrigen erneut
+   orthogonalisieren und normieren. Pro Achse die betragsgrösste Ladung
+   positiv setzen, bei Beträgen innerhalb 10⁻¹² des Maximums entscheidet
+   der erste Index. Erst danach auf k kürzen.
+   Für die Farbskala die Varianz der jeweiligen gewählten Achse verwenden.
+4. **Ausgabe projizieren.** Die Beleuchtung für das Ausgabefenster erneut
+   berechnen und `pc_i = (h−μ) · v_i` schreiben. Farbkanal
+   `clamp(0.5 + pc_i / (2 × clipSigma × sqrt(Varianz_i)),0,1)`.
+   Nullachsen ergeben exakt 0 und Farbwert 128. Bei n = 0 bleibt alles
+   ungültig, bei n = 1 oder konstanter Beleuchtung bleiben gültige
+   Zellen neutral. Eine fehlende Richtung macht die ganze Zelle ungültig.
+
+Auch ein kleines `--window` oder `--bounds` erfordert den ersten Leselauf
+über die **gesamte Quelle**. Das in Hilfe und Handbuch ausdrücklich nennen.
+Für `--tile-files`, `--start-tile`, COG und alle Threads dieselbe unveränderliche
+Basis verwenden. Eine separat zugeschnittene Eingabedatei hat eine eigene
+Statistik. Für den Schreibweg genügen O(d²) Statistik plus die vorhandenen
+Fensterpuffer. Keinen vollständigen Richtungsstapel zwischenspeichern.
+
+### 4. Enhanced Prismatic Openness
+
+Als [erweiterte Variante](https://rvt-py.readthedocs.io/en/latest/listofvis_openness_prismatic.html)
+das [Rezept «Prismatic openness» von RVT-QGIS](https://github.com/EarthObservation/rvt-qgis/blob/cc4c01608a6385202c206cfc191c4a96d35818a7/settings/default_blender_combinations.json#L48-L79)
+mit den [drei RGB-Lichtern](https://github.com/EarthObservation/rvt-qgis/blob/cc4c01608a6385202c206cfc191c4a96d35818a7/rvt/blend.py#L465-L478)
+verwenden. Die ältere Variante mit dreifacher Überhöhung bleibt ausserhalb
+dieser Etappe. Die bisherigen Openness-Verfahren liefern weiterhin Winkel
+in Grad. Das neue Verfahren kombiniert sie mit farbiger Schummerung.
+
+| `EnhancedPrismaticOpennessOptions` / CLI | Bedeutung und zulässige Werte | Vorgabe |
+| --- | --- | --- |
+| `azimuths` / `--azimuths` | Genau drei verschiedene Winkel in [0°, 360°) in der Reihenfolge R, G, B | `315,22.5,90` |
+| `sunElevation` / `--sun-elevation` | Gemeinsame Sonnenhöhe 0…90° | 35° |
+| `method` / `--method` | Nur Schummerung, `zevenbergen-thorne` oder `horn` | `zevenbergen-thorne` |
+| `noise` / `--noise` | Stufe 0…3 verschiebt den Suchbeginn für beide Horizonte auf 0, 10, 20 oder 40 % des Radius | 0 |
+| `zFactor` / `--z-factor` | Überhöhung > 0, je einmal auf Gradient und Horizonthöhenunterschiede anwenden | 1 |
+| `opennessOpacity` / `--openness-opacity` | Deckkraft je Openness-Ebene, ganze Prozent 0…100 | 50 |
+
+Hier sind `--azimuths` und `--directions` kombinierbar. Die drei Lichter
+bilden die Basis H aus den ungerundeten T2.1-Schummerungen. Die Richtungen
+aus Abschnitt 1 gelten nur für O⁺ und O⁻. Der gemeinsame Standardradius
+5 m entspricht den zehn Zellen des Referenzlaufs bei 0,5 m Zellweite.
+Zuerst die negative Openness invertiert auflegen, danach die positive.
+
+```text
+t = opennessOpacity/100
+C = mix(mix(H,1-N(O⁻,68,93),t),N(O⁺,68,93),t)
+```
+
+Wie bei e4MSTP sind vollständige Horizontproben erforderlich.
+`--compute-edges` für beide Farbverfahren ablehnen.
+
+### 5. Vorversuch und unabhängige Sollwerte
+
+Für die Planung auf Stand `6a963ed` die vorhandenen numerischen
+Einzelverfahren auf [Solothurn](../examples/fixtures/solothurn.tif)
+ausgeführt. Das DEM hat 290 × 242 Zellen mit 0,5 m Zellweite.
+Die folgenden Werte stammen aus separaten Python-Rechnungen mit NumPy
+2.4.6. Die Java-Umsetzung erreicht die folgenden Prüfziele.
+Alle Angaben verwenden die Vorgaben und den Prüfpunkt Spalte 145,
+Zeile 121 ab 0.
+
+| Verfahren | Vollständig gültige Zellen | Zwischenwerte am Prüfpunkt | RGB |
+| --- | ---: | --- | --- |
+| e4MSTP | 10 660 | Neigung 51,717616°, SVF 0,653372 und 0,745979, O⁺ 83,142144°, O⁻ 78,845847°, LD 2,263067, S = 0, D = 0,821605 | (91, 3, 4) |
+| PCA | 69 120 | PC1 bis PC3 −1,53846289, −0,51258965, −0,24915357 | (0, 40, 40) |
+| Prismatische Openness | 59 940 | H = (0,11123587, 0,81151742, 0,94860232), O⁺ und O⁻ wie oben | (33, 215, 244) |
+
+- **e4MSTP.** Im RVT-Kachelrezept mit Radien in Zellen `4,12,4`,
+  `16,32,8` und `40,80,20`, Dominanz `20,40,2` und Horizonten 10/20
+  ergibt sich erneut (90, 2, 3). Mit den Terrain-Ebenen, 90 % Deckkraft
+  und Python-Farbtabelle ergibt sich (90, 3, 4), mit linearer Palette
+  (91, 3, 4). Auch LD weicht durch die Abtastung ab (RVT 2,268249).
+  Am Prüfpunkt liegen beide LD-Werte über der oberen Streckgrenze.
+- **PCA.** Die drei grössten Eigenwerte 0,20501302, 0,13820856 und
+  0,03327132 erklären zusammen 98,3986 % der Varianz. `numpy.linalg.eigh`
+  der Kovarianz und `numpy.linalg.svd` des zentrierten Richtungsstapels
+  lieferten nach Vorzeichenabgleich über alle gültigen Zellen höchstens
+  3,83 × 10⁻¹⁵ Differenz in den ersten drei Komponenten.
+- **Prismatische Openness.** Das JSON-Rezept aus RVT-QGIS 1.0.1 über `BlenderCombination`
+  direkt auf dem DEM-Array mit Auflösung 0,5 ausführen. Unverändert
+  ergibt es (39, 222, 246). Wird beim Überblenden der Hintergrund
+  kopiert, ergibt es (33, 215, 244). Gegenüber der Rechnung aus
+  Terrain-Ebenen beträgt die maximale Differenz vor Rundung 2,29 × 10⁻⁷
+  oder weniger. Drei von 179 820 Kanälen weichen gerundet um eine Stufe ab.
+
+### 6. Umsetzung und Abnahme
+
+1. **Referenz sichern und e4MSTP umsetzen.** Den [Reliefvergleich](../src/test/reference/verify.py)
+   um unabhängige Formeln auf den Einzelrastern ergänzen. In
+   [Landforms](../src/main/java/ch/so/agi/terrain/internal/Landforms.java)
+   die drei Abweichungen vor der Farbumrechnung und die Dominanz
+   wiederverwenden. In [Archaeology](../src/main/java/ch/so/agi/terrain/internal/Archaeology.java)
+   Gradient, `Horizon.view` und diese Werte direkt pro Zelle kombinieren.
+   SVF₁ und O⁺ in einem Durchgang gewinnen. `Padding.union` nimmt je
+   Seite das Maximum aller benötigten Puffer. Keine Zwischenraster auf
+   Platte. MSTP, LD und VAT gegen den Ausgangsstand prüfen.
+2. **PCA getrennt prüfen.** Den vorhandenen Lichtstapel für Statistik und
+   Projektion nutzen. Die Basis vor der Ausgabe berechnen und in einer
+   `Operation` für alle Blöcke halten. Kleine analytische Matrizen für
+   Rangverlust, doppelte Eigenwerte, Vorzeichen und Schnitt durch eine
+   Eigenwertgruppe prüfen. Orthogonalität, Rekonstruktion mit allen
+   Komponenten und Projektoren gleicher Eigenräume gegen NumPy prüfen.
+   Auf Solothurn die ersten drei Projektionen mit absoluter Toleranz
+   10⁻⁸ gegen SVD vergleichen. Diese Reserve gilt für unterschiedliche
+   Summations- und Diagonalisierungsreihenfolgen bei getrennten Eigenwerten.
+3. **Prismatische Openness ergänzen.** Mit `Illumination.Sun` und beiden
+   `Horizon.view`-Aufrufen im selben Fenster rechnen. Mit vertauschten
+   Azimuten müssen sich genau die betreffenden Kanäle vertauschen.
+   Bei 0 % bleibt H auf der gemeinsamen Maske. Bei 100 % die beiden
+   Überlagerungen einzeln prüfen. Reihenfolge und Inversion mit einem
+   asymmetrischen Graben sichern.
+4. **Fachliche Gegenproben.** Auf einer horizontalen Ebene im gültigen
+   Innern e4MSTP (11, 11, 11), PCA (128, 128, 128) und prismatische
+   Openness (145, 145, 145) erwarten. Geneigte Ebene, Wall, Graben,
+   rechteckige Zellen, Lücke, leere und einzelne gültige PCA-Probe
+   ergänzen. Für beide Mischrezepte Zwischenwerte aus denselben Float64-
+   Eingaben vor Rundung bis 10⁻⁹ absolut vergleichen. Die Toleranz lässt
+   Spielraum für die Reihenfolge der Gleitkommaoperationen und bleibt
+   weit unter einer Farbstufe von 1/255. Masken und gerundete Bytes
+   exakt prüfen. Die gerundeten Tabellenwerte dienen
+   zur Orientierung. Für externe Varianten über die gesamte gemeinsame
+   Fläche Anzahl, Maximum und Lage der Differenzen je Ebene ausweisen.
+5. **API, CLI und Speicher.** Je Option Vorgabe, Wirkung und Fehler
+   prüfen. `TerrainCliTest.eachCommandDocumentsExactlyItsOptions` von
+   49 auf 52 Verfahren erweitern, davon 18 im Relief. Java, CLI,
+   Gesamtbild, Fenster, Randkacheln, Kacheldateien mit Wiederaufnahme
+   und COG vergleichen. Nähte durch Wall und NoData legen. Blockgrössen
+   und Threadzahlen wechseln. Bei PCA auch ein Fenster mit lokal
+   anderer Verteilung prüfen. Mit einer zählenden Quelle den einmaligen
+   Statistiklauf belegen. Abbruch in beiden Phasen, unverändertes Ziel
+   und Bereinigung prüfen. Laufzeit, Heap und RSS für 16 und 64 Lichter
+   sowie für beide lokalen Rezepte mit der T2.5-Messung festhalten.
+6. **Dokumentation und Freigabe.** Je ein ausführbares Java- und CLI-Rezept
+   in [Beispielen](../examples/relief) und [Handbuch](recipes/relief)
+   ergänzen. Auf demselben Ausschnitt MSTP und e4MSTP, Komponenten und
+   PCA-Farbe sowie RGB-Schummerung und prismatische Openness gegenüberstellen.
+   In [Reliefreferenz](relief), README, Javadoc und Hilfe die Parameter,
+   Gültigkeit, PCA-Lesekosten und Rezeptabweichungen nachführen.
+   `./gradlew clean check installDist javadoc distZip` mit JDK 25,
+   Beispiele und CLI unter Java 21 sowie `python3 src/test/reference/verify.py --relief`
+   ausführen. Alle Bilder zweimal mit `./gradlew docImages` erzeugen,
+   Dateinamen und SHA-256 vergleichen. [Biblios bauen](../README.md#handbuch)
+   und Werte, Bilder, Links und Navigation prüfen. Erst nach der
+   [gemeinsamen Abnahme](#gemeinsame-abnahme) den Stand und das
+   [Etappenprotokoll](implementation-log.md) aktualisieren.
 
 ## T8.2 – Gewässerlinien, Strahler-Ordnung und Fliessweglänge
 

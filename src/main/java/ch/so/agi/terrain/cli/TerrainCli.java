@@ -43,7 +43,9 @@ final class TerrainCli {
             "plan-curvature", "tri", "tpi", "roughness", "geomorphons");
     private static final List<String> RELIEF = List.of("hillshade", "multi-hillshade", "mean-hillshade", "slrm",
             "svf", "asvf", "positive-openness", "negative-openness", "vat", "simple-red-relief", "ambient-occlusion",
-            "sky-illumination", "local-dominance", "msrm", "mstp");
+            "sky-illumination", "local-dominance", "msrm", "mstp", "e4mstp", "pca-multi-hillshade",
+            "enhanced-prismatic-openness");
+    private static final Set<String> RGBA = Set.of("simple-red-relief", "e4mstp", "enhanced-prismatic-openness");
     private static final List<String> SOLAR = List.of("shadow-mask", "position", "sunshine-duration", "irradiance", "irradiation");
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX", java.util.Locale.ROOT)
             .withResolverStyle(ResolverStyle.STRICT);
@@ -99,6 +101,12 @@ final class TerrainCli {
                     "--compute-shadow", "--sun-azimuth", "--sun-elevation", "--shadow-distance", "--shadow-weight")),
             Map.entry("local-dominance", Set.of("--observer-height", "--radii", "--angular-resolution")),
             Map.entry("msrm", Set.of("--feature-min", "--feature-max", "--scaling-factor")),
+            Map.entry("e4mstp", Set.of("--radius", "--flat-radius", "--directions", "--mstp-opacity", "--lightness",
+                    "--observer-height", "--radii", "--angular-resolution", "--local-scale", "--meso-scale", "--broad-scale")),
+            Map.entry("pca-multi-hillshade", Set.of("--directions", "--azimuths", "--sun-elevation", "--method",
+                    "--z-factor", "--compute-edges", "--components", "--color", "--clip-sigma")),
+            Map.entry("enhanced-prismatic-openness", Set.of("--radius", "--directions", "--noise", "--z-factor",
+                    "--method", "--azimuths", "--sun-elevation", "--openness-opacity")),
             Map.entry("mstp", Set.of("--local-scale", "--meso-scale", "--broad-scale", "--color", "--lightness")));
     private static final Set<String> SIGHT = Set.of("--observer-height", "--earth-radius", "--refraction-coefficient");
 
@@ -116,8 +124,8 @@ final class TerrainCli {
             Choose at most one extent. It limits output only. Default is the whole raster.
             """;
     private static String writing(String command) {
-        boolean nearest = switch (command) {
-            case "aspect", "normals", "geomorphons", "simple-red-relief", "viewshed", "cumulative-viewshed",
+        boolean nearest = RGBA.contains(command) || switch (command) {
+            case "aspect", "normals", "geomorphons", "viewshed", "cumulative-viewshed",
                     "flow-direction", "flow-accumulation", "mfd-accumulation", "watershed", "streams", "shadow-mask" -> true;
             default -> false;
         };
@@ -135,7 +143,7 @@ final class TerrainCli {
               --start-tile <id>                      First file ID in row order (default 0), only with --tile-files
             """ + (nearest ? "  --overview nearest                   COG only, nearest required\n"
                     : "  --overview nearest|average           COG only, default nearest\n")
-                + (command.equals("simple-red-relief") ? ""
+                + (RGBA.contains(command) ? ""
                     : "  --nodata <value>                     Numeric output only, finite or NaN (default NaN)\n")
                 + (command.isEmpty() ? "Use nearest for aspect, normals, geomorphons, visibility, D8 directions, "
                     + "accumulation, watersheds, streams, shadow masks and RGBA.\n" : "");
@@ -159,6 +167,18 @@ final class TerrainCli {
               --directions <count>                  3 to 65535, equally spaced from north (default 16)
               --noise <level>                       0, 1, 2, 3 start at 0, 10, 20, 40 percent (default 0)
             Requires complete support. No edge extrapolation.
+            """;
+
+    private static final String DOMINANCE = """
+              --observer-height <metres>            Positive (default 1.7)
+              --radii <min,max,step>                Dominance distances in metres (default 10,20,1)
+              --angular-resolution <degrees>        Positive divisor of 360 up to 180 (default 15)
+            """;
+
+    private static final String SCALES = """
+              --local-scale <min,max,step>          Metres (default 2,6,2)
+              --meso-scale <min,max,step>           Metres (default 8,16,4)
+              --broad-scale <min,max,step>          Metres (default 20,40,10)
             """;
 
     private static String localHelp(String group, String command) {
@@ -249,9 +269,7 @@ final class TerrainCli {
                     """;
                 case "local-dominance" -> """
                     local-dominance is 1 on a level surface and can exceed 1.
-                      --observer-height <metres>            Positive (default 1.7)
-                      --radii <min,max,step>                Search distances in metres (default 10,20,1)
-                      --angular-resolution <degrees>        Positive divisor of 360 up to 180 (default 15)
+                    """ + DOMINANCE + """
                     Full support required. No edge extrapolation.
                     """;
                 case "msrm" -> """
@@ -261,11 +279,38 @@ final class TerrainCli {
                       --scaling-factor <integer>            Positive radius exponent (default 2)
                     Full support required. No edge extrapolation.
                     """;
+                case "e4mstp" -> """
+                    Enhanced MSTP in RGBA. Strict support, central slope, true heights, noise levels 0 and 3.
+                    """ + SCALES + """
+                      --lightness <factor>                  Positive MSTP multiplier (default 0.9)
+                      --mstp-opacity <percent>              Integer 0 to 100 (default 90)
+                    """ + DOMINANCE + """
+                      --radius <metres>                     Both openness layers and first sky view (default 5)
+                      --flat-radius <metres>                Larger second sky view radius (default 10)
+                      --directions <count>                  Horizon bearings, 3 to 65535 (default 16)
+                    Use ordered positive radius triples with min <= max and distinct scale windows.
+                    """;
+                case "pca-multi-hillshade" -> SHADE + """
+                    Centred scores, highest variance first. A full source scan precedes even a small output window.
+                      --directions <count>                  3 to 64 lights, equal spacing from north (default 16)
+                      --azimuths <a,b,...>                  Instead of count, 3 to 64 distinct ordered angles
+                      --components <count>                  1 to number of lights (default 3), numeric only
+                      --color                               First three scores as RGBA, nearest overviews only
+                      --clip-sigma <factor>                 Positive half range in standard deviations (default 2), only with --color
+                    """;
+                case "enhanced-prismatic-openness" -> FACTOR + """
+                    RGB hillshade with inverted negative then positive openness. Complete support required.
+                      --method zevenbergen-thorne|horn      Central (default) or weighted differences for shading
+                      --azimuths <r,g,b>                    Distinct lights clockwise from north [0,360) (default 315,22.5,90)
+                      --sun-elevation <degrees>             Above horizon, 0 to 90 (default 35)
+                      --radius <metres>                     Both openness layers (default 5)
+                      --directions <count>                  Horizon bearings, 3 to 65535 (default 16)
+                      --noise <level>                       0, 1, 2, 3 start at 0, 10, 20, 40 percent (default 0)
+                      --openness-opacity <percent>          Integer 0 to 100 per overlay (default 50)
+                    """;
                 case "mstp" -> """
                     mstp returns signed standardised deviations in local, meso, broad order.
-                      --local-scale <min,max,step>          Metres (default 2,6,2)
-                      --meso-scale <min,max,step>           Metres (default 8,16,4)
-                      --broad-scale <min,max,step>          Metres (default 20,40,10)
+                    """ + SCALES + """
                       --color                               Broad, meso, local magnitudes as RGB with alpha
                       --lightness <factor>                  Positive, only with --color (default 0.9)
                     Use ordered positive radius triples with min <= max and distinct windows.
@@ -623,7 +668,7 @@ final class TerrainCli {
         }
         if (group.equals("visibility")) allowed.addAll(SIGHT);
         if (!report(group, command)) allowed.addAll(OUTPUT);
-        if (command.equals("simple-red-relief")) allowed.remove("--nodata");
+        if (RGBA.contains(command)) allowed.remove("--nodata");
         return allowed;
     }
 
@@ -730,12 +775,14 @@ final class TerrainCli {
                         Relief.writeSkyIllumination(target, dem, window, radius, light);
                     }
                 }
-                case "local-dominance" -> {
-                    var d = LocalDominanceOptions.DEFAULT;
-                    Relief.writeLocalDominance(target, dem, window, new LocalDominanceOptions(
-                            number(options, "--observer-height", d.observerHeightMetres()),
-                            radii(options, "--radii", d.radii()),
-                            count(options, "--angular-resolution", d.angularResolution())));
+                case "local-dominance" -> Relief.writeLocalDominance(target, dem, window, dominance(options));
+                case "enhanced-prismatic-openness" -> {
+                    var d = EnhancedPrismaticOpennessOptions.DEFAULT;
+                    var lights = options.containsKey("--azimuths") ? numbers(options.get("--azimuths"), "--azimuths") : d.azimuths();
+                    Relief.writeEnhancedPrismaticOpenness(target, dem, window, new EnhancedPrismaticOpennessOptions(
+                            number(options, "--radius", d.radiusMetres()), sky(options, d.sky()), lights,
+                            number(options, "--sun-elevation", d.sunElevation()), choice(options, "--method", d.method()),
+                            count(options, "--openness-opacity", d.opennessOpacity())));
                 }
                 case "msrm" -> {
                     var d = MsrmOptions.DEFAULT;
@@ -743,11 +790,19 @@ final class TerrainCli {
                             number(options, "--feature-max", d.featureMaxMetres()),
                             count(options, "--scaling-factor", d.scalingFactor())));
                 }
-                case "mstp" -> {
+                case "mstp", "e4mstp" -> {
                     var d = MstpOptions.DEFAULT;
                     var scales = new MstpOptions(radii(options, "--local-scale", d.localScale()),
                             radii(options, "--meso-scale", d.mesoScale()), radii(options, "--broad-scale", d.broadScale()));
-                    if (options.containsKey("--color")) {
+                    if (command.equals("e4mstp")) {
+                        var recipe = E4MstpOptions.DEFAULT;
+                        Relief.writeE4Mstp(target, dem, window, new E4MstpOptions(scales, dominance(options),
+                                number(options, "--radius", recipe.radiusMetres()),
+                                number(options, "--flat-radius", recipe.flatRadiusMetres()),
+                                count(options, "--directions", recipe.directions()),
+                                number(options, "--lightness", recipe.lightness()),
+                                count(options, "--mstp-opacity", recipe.mstpOpacity())));
+                    } else if (options.containsKey("--color")) {
                         Relief.writeMstpColor(target, dem, window, scales, number(options, "--lightness", Relief.MSTP_LIGHTNESS));
                     } else {
                         if (options.containsKey("--lightness")) throw new IllegalArgumentException("--lightness requires --color");
@@ -758,9 +813,7 @@ final class TerrainCli {
                         number(options, "--radius"), ambientOptions(options));
                 case "svf", "asvf", "positive-openness", "negative-openness" -> {
                     double radius = number(options, "--radius");
-                    var d = SkyViewOptions.DEFAULT;
-                    var search = new SkyViewOptions(count(options, "--directions", d.directions()),
-                            count(options, "--noise", d.noise()), number(options, "--z-factor", d.zFactor()));
+                    var search = sky(options, SkyViewOptions.DEFAULT);
                     switch (command) {
                         case "svf" -> Relief.writeSvf(target, dem, window, radius, search);
                         case "asvf" -> Relief.writeAsvf(target, dem, window, radius, search,
@@ -781,7 +834,7 @@ final class TerrainCli {
                 }
                 case "simple-red-relief" -> Relief.writeSimpleRedRelief(target, dem, window,
                         number(options, "--radius", Relief.RED_RELIEF_RADIUS));
-                case "hillshade", "multi-hillshade", "mean-hillshade" -> {
+                case "hillshade", "multi-hillshade", "mean-hillshade", "pca-multi-hillshade" -> {
                     var d = HillshadeOptions.DEFAULT;
                     var light = new HillshadeOptions(number(options, "--sun-elevation", d.sunElevation()),
                             choice(options, "--method", d.method()), number(options, "--z-factor", d.zFactor()), edges);
@@ -790,7 +843,21 @@ final class TerrainCli {
                     } else {
                         var angles = azimuths(options);
                         if (command.equals("multi-hillshade")) Relief.writeMultiHillshade(target, dem, window, angles, light);
-                        else if (options.containsKey("--weights")) Relief.writeMeanHillshade(target, dem, window, angles,
+                        else if (command.equals("pca-multi-hillshade")) {
+                            if (options.containsKey("--color")) {
+                                if (options.containsKey("--components")) {
+                                    throw new IllegalArgumentException("--components requires numeric output");
+                                }
+                                Relief.writePcaMultiHillshadeColor(target, dem, window, angles, light,
+                                        number(options, "--clip-sigma", Relief.PCA_CLIP_SIGMA));
+                            } else {
+                                if (options.containsKey("--clip-sigma")) {
+                                    throw new IllegalArgumentException("--clip-sigma requires --color");
+                                }
+                                Relief.writePcaMultiHillshade(target, dem, window, angles, light,
+                                        count(options, "--components", Relief.PCA_COMPONENTS));
+                            }
+                        } else if (options.containsKey("--weights")) Relief.writeMeanHillshade(target, dem, window, angles,
                                 numbers(options.get("--weights"), "--weights"), light);
                         else Relief.writeMeanHillshade(target, dem, window, angles, light);
                     }
@@ -817,6 +884,17 @@ final class TerrainCli {
                 default -> throw new IllegalArgumentException("Unknown terrain command " + command);
             }
         }
+    }
+
+    private static LocalDominanceOptions dominance(Map<String, String> options) {
+        var d = LocalDominanceOptions.DEFAULT;
+        return new LocalDominanceOptions(number(options, "--observer-height", d.observerHeightMetres()),
+                radii(options, "--radii", d.radii()), count(options, "--angular-resolution", d.angularResolution()));
+    }
+
+    private static SkyViewOptions sky(Map<String, String> options, SkyViewOptions d) {
+        return new SkyViewOptions(count(options, "--directions", d.directions()),
+                count(options, "--noise", d.noise()), number(options, "--z-factor", d.zFactor()));
     }
 
     private static List<Double> azimuths(Map<String, String> options) {

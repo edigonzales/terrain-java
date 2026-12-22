@@ -116,7 +116,10 @@ class TerrainOutputTest {
         "relief ambient-occlusion --radius 3 --rays 16 --bounces 1",
         "relief ambient-occlusion --radius 3 --method horizon",
         "relief sky-illumination --radius 4 --compute-shadow", "relief local-dominance",
-        "relief msrm", "relief mstp", "relief mstp --color"
+        "relief msrm", "relief mstp", "relief mstp --color", "relief e4mstp --local-scale 1,2,1 "
+                + "--meso-scale 3,4,1 --broad-scale 5,7,2 --radii 1,4,1 --radius 3 --flat-radius 6",
+        "relief pca-multi-hillshade --components 5", "relief pca-multi-hillshade --color",
+        "relief enhanced-prismatic-openness"
     })
     void sameResultsAcrossThreadsBlocksAndBothCogPaths(String request) throws IOException {
         hill();

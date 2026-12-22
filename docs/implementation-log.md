@@ -1906,3 +1906,100 @@ neuen JARs. Alle 14 Beispielprogramme auch neu übersetzt und ausgeführt.
 Die Rasterzugriffe und numerischen Verfahren blieben unverändert.
 Keine neuen Leistungsmessungen oder separaten GRASS- und WhiteboxTools-
 Läufe. Die dokumentierten Referenzunterschiede aus T4 gelten weiterhin.
+
+## T8.1 – Erweiterte archäologische Reliefdarstellungen
+
+Am 22. Dezember 2026 auf Basis von `6a963ed` unter macOS ARM64
+[abgenommen](roadmap.md#t81--erweiterte-archäologische-reliefdarstellungen).
+Die Java-API und `terrain relief` ergänzen e4MSTP, PCA-Multi-Hillshade
+und Enhanced Prismatic Openness. Die beiden Mischrezepte verwenden
+ungerundete Ebenen im gleichen gepufferten Fenster. Die PCA sammelt
+die Statistik einmal je Aufruf über das gesamte gewählte Quellband in
+festen Blöcken von 128 × 128 Zellen. Jedes Ausgabefenster verwendet
+dieselbe Basis. Bei einer neuen Eingabedatei kann die Basis wechseln.
+Keine neue Abhängigkeit.
+
+### Fachliche Prüfung
+
+`python3 src/test/reference/verify.py --relief` mit GDAL 3.12.3, NumPy
+2.4.6, SciPy 1.17.1, Matplotlib 3.10.8 und RVT-Py 2.2.3 bestanden.
+Die [Solothurner Eingabe](../examples/fixtures/README.md) misst
+290 × 242 Zellen bei 0,5 m. Spalte und Zeile beginnen bei 0.
+Die unabhängigen Mischungen verwenden die separat geprüften numerischen
+Ebenen und die in der Roadmap festgelegten Deckkräfte. Vor der Rundung
+wurden die Kanäle zusätzlich in einer temporär instrumentierten Kopie
+abgegriffen. Die Tabelle gibt die grösste absolute Abweichung an.
+
+| Vergleich | Werte | Maximum | Spalte, Zeile und Kanal |
+| --- | ---: | ---: | --- |
+| e4MSTP, Float64 vor Rundung | 31 980 | 2,23 × 10⁻¹⁶ | 131, 84 rot |
+| Prismatische Openness, Float64 vor Rundung | 179 820 | 0 | alle gleich |
+| Zentrierte PCA gegen NumPy-SVD | 207 360 | 1,43 × 10⁻¹² | 2, 1 PC1 |
+| Alle drei RGBA-Bilder einschliesslich Alpha und Rändern | je 280 720 | 0 | alle gleich |
+
+Gültig sind 10 660, 59 940 und 69 120 Zellen für e4MSTP, prismatische
+Openness und PCA. Am Prüfpunkt (145, 121) stimmen RGB (91, 3, 4),
+(33, 215, 244) und (0, 40, 40) mit den Vorversuchen überein.
+Combined VAT bleibt auf 50 500 Zellen identisch. Die numerischen
+MSTP-Bänder weichen von den direkt berechneten NumPy-Fenstern höchstens
+um 1,98 × 10⁻¹² ab.
+
+**Abweichungen von den unveränderten RVT-Rezepten.** Die in der
+[Planung verlinkten Versionen](roadmap.md#1-java-api-cli-und-ausgabe)
+überschreiben den Hintergrund vor der Deckkraftmischung. Terrain Java
+erhält ihn. Die folgenden Vergleiche auf der gemeinsamen Fläche verwenden
+das RVT-Kachelbeispiel und die Python-Funktionen des QGIS-Plugins.
+
+- **e4MSTP.** Bei 10 190 von 10 660 Pixeln weicht mindestens ein Kanal ab.
+  Der grösste Abstand beträgt 164 im Blaukanal bei (109, 114).
+  Dort ändert allein der Austausch der RVT-MSTP-Ebene bei 90 % Deckkraft
+  Blau von 234 auf 81. RVT-Py `mstp` quadriert die Höhen in Float32.
+  Bei einer Standardabweichung von nur 0,014616 m im 9 × 9-Fenster
+  liefert die lokale Skala 3,42673 statt 0,26261. Nach Abzug konstanter
+  450 m liefert RVT 0,26255. Terrain summiert Differenzen zum Zentrum
+  in Float64. Der neue JUnit-Fall für Zentimeterrelief prüft unveränderte
+  Werte und Farben bei einer Verschiebung um 450 m. Weitere Unterschiede
+  stammen aus der bilinearen Dominanzabtastung, kontinuierlichen Palette
+  und Rundung.
+- **Prismatische Openness.** RVT-QGIS 1.0.1 weicht bei 59 893 von 59 940
+  Pixeln ab, maximal 112 in Rot bei (29, 205). Mit erhaltenem Hintergrund
+  unterscheiden sich drei der 179 820 Kanalwerte um eine Stufe. Maximale
+  Abweichung vor Rundung 2,29 × 10⁻⁷. Keine Prüfung der QGIS-Oberfläche.
+
+### Laufzeit und Speicher
+
+Temurin 21.0.10, `-Xmx128m`, ein Worker, neuer Reader je Lauf und warmer
+Dateisystemcache. Je Fall eine JVM, ein Warmlauf, drei neue GeoTIFFs mit
+Standardoptionen und 256 × 256 Blöcken. Die Ausgaben waren je Fall
+bytegleich. Mediane in ms für 70 180 Ausgabezellen. Die instrumentierte
+Kopie misst Lesen der Höhenblöcke und Rechnen separat. Rest umfasst
+Vorbereitung, Öffnen und Schreiben. Heap ist die Summe der einzelnen
+Heap-Pool-Spitzen, eine obere Abschätzung. RSS ist das Prozessmaximum
+gemäss `/usr/bin/time -l`. Beide Angaben in MiB.
+
+| Fall | Lesen | Rechnen | Rest | Gesamt (min–max) | Zellen/s | Heap | RSS | Gelesene Zellen / Fenster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| e4MSTP | 1,39 | 316,82 | 5,18 | 323,70 (319,83–324,51) | 216 806 | 18,0 | 81,7 | 70 180 / 1 |
+| Prismatische Openness | 2,80 | 165,01 | 9,38 | 177,20 (175,08–257,59) | 396 059 | 24,7 | 88,8 | 75 020 / 2 |
+| PCA, 16 Lichter, 3 Komponenten | 13,01 | 11,09 | 36,82 | 62,19 (58,40–63,12) | 1 128 423 | 70,2 | 123,4 | 143 472 / 12 |
+| PCA, 64 Lichter, 3 Komponenten | 13,64 | 39,70 | 36,76 | 90,32 (86,30–93,50) | 777 049 | 64,3 | 130,4 | 143 472 / 12 |
+
+### Build und Handbuch
+
+- `./gradlew --offline clean check installDist javadoc distZip docImages`
+  mit JDK 25.0.5. Nach dem letzten Regressionstest `./gradlew --offline check`
+  mit 348 bestandenen JUnit-Fällen, keine übersprungen. Hilfe und zulässige
+  Optionen stimmen bei 52 Befehlen überein, davon 18 im Relief.
+- Gleiche und rangdefiziente Eigenräume, Vorzeichen, einzelne und fehlende
+  Proben, Masken, Bandwahl, Fenster und Parameterwirkungen geprüft.
+  Mehrere Blockgrössen, Threads, beide COG-Wege und Wiederaufnahme
+  verglichen. Der lokale HTTP-Server zählt gelesene Bytes und simuliert
+  Quellenwechsel bei Statistik und Ausgabe. Die fehlerhaften Läufe
+  hinterlassen keine Zieldatei.
+- Die [neuen Rezepte](recipes/relief/advanced.adoc) mit Installation und
+  entpackter ZIP unter Java 21 ausgeführt. Alle sechs Ergebnispaare
+  zwischen Java und CLI sowie beiden Distributionen sind bytegleich.
+  Zwei Läufe von `./gradlew docImages` ergeben dieselben 66 SHA-256-Werte.
+  [Biblios](../README.md#handbuch) lokal gebaut. 163 eindeutige IDs,
+  721 interne Links ohne fehlendes Ziel und 66 bytegleiche Bilder mit
+  Alt-Text. Die drei neuen Abbildungen visuell geprüft.

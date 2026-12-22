@@ -46,7 +46,9 @@ Supply each option at most once. `--bounds` and `--window` are mutually exclusiv
 For morphometry and relief, windows and tiles limit the output only. Neighbours beyond them still contribute.
 An invalid centre gives NaN across all numeric bands by default. A missing required neighbour
 also invalidates all bands, except for <<tpi,multiscale TPI>>, where each radius has its own support.
-Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>> and <<mstp,MSTP colour>> use
+Numeric outputs use Float64. <<simple-red-relief,Simple Red Relief>>, <<mstp,MSTP colour>>,
+<<e4mstp,e4MSTP>>, <<pca-multi-hillshade,PCA colour>> and
+<<enhanced-prismatic-openness,enhanced prismatic openness>> use
 UInt8 RGBA with transparent black for missing pixels. By default each raster command writes
 a new local GeoTIFF preserving the horizontal grid and pixel convention.
 Only filled and breached elevations retain the vertical CRS.
@@ -114,6 +116,9 @@ include::relief/sky-illumination.adoc[leveloffset=+3]
 include::relief/local-dominance.adoc[leveloffset=+3]
 include::relief/msrm.adoc[leveloffset=+3]
 include::relief/mstp.adoc[leveloffset=+3]
+include::relief/e4mstp.adoc[leveloffset=+3]
+include::relief/pca-multi-hillshade.adoc[leveloffset=+3]
+include::relief/enhanced-prismatic-openness.adoc[leveloffset=+3]
 
 [[change]]
 === Change
@@ -345,6 +350,7 @@ include::recipes/relief/relief.adoc[leveloffset=+1]
 include::recipes/relief/archaeology.adoc[leveloffset=+1]
 include::recipes/relief/ambient-occlusion.adoc[leveloffset=+1]
 include::recipes/relief/scales.adoc[leveloffset=+1]
+include::recipes/relief/advanced.adoc[leveloffset=+1]
 include::recipes/change/earthworks.adoc[leveloffset=+1]
 include::recipes/measurement/survey.adoc[leveloffset=+1]
 include::recipes/visibility/lookout.adoc[leveloffset=+1]

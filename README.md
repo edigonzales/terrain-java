@@ -4,7 +4,8 @@ Terrain Java berechnet Hangneigung, Exposition, Oberflächennormalen,
 Profil- und Plankrümmung, TRI, TPI, Rauheit und Geomorphons aus digitalen Höhenmodellen.
 Zum Relief gehören Schummerungen, das lokale Reliefmodell (SLRM),
 Sky-View Factor, Openness, VAT, Simple Red Relief, Ambient Occlusion,
-Himmelsbeleuchtung, lokale Dominanz, MSRM und MSTP.
+Himmelsbeleuchtung, lokale Dominanz, MSRM, MSTP, e4MSTP,
+PCA-Multi-Hillshade und Enhanced Prismatic Openness.
 Für ein Höhenmodell liefert Terrain Profile, Geländeoberfläche, Volumen über einer Ebene und Höhenlinien.
 Für einen oder mehrere Standorte berechnet Terrain Horizont, Sichtlinien und Sichtbarkeitskarten.
 Die Solarverfahren berechnen Sonnenstand, Schatten, Sonnenscheindauer, Strahlungsleistung und Energie.
@@ -180,7 +181,8 @@ Der Aufrufer hält die Quelle bis zur Rückkehr offen und unverändert.
   Normalen und allen drei Schummerungen setzt `--compute-edges` das
   Gelände am äusseren Quellrand linear fort. Datenlücken bleiben erhalten.
 - Numerische Rasterausgaben enthalten Float64-Werte mit standardmässig NaN als NoData.
-  Simple Red Relief und `mstp --color` liefern UInt8-RGBA mit transparenten Lücken. Das horizontale
+  Simple Red Relief, `mstp --color`, e4MSTP, PCA-Farbe und Enhanced Prismatic
+  Openness liefern UInt8-RGBA mit transparenten Lücken. Das horizontale
   CRS und die Pixelkonvention bleiben erhalten. Nur aufgefüllte und durchbrochene Höhenmodelle behalten den Höhenbezug.
 
 ## Geländeveränderung, Abtrag und Auftrag
@@ -448,5 +450,26 @@ Fläche 1. [MSRM](docs/relief/msrm.adoc) misst Relief in Metern.
 standardisierte Abweichungen. `--color` zeigt deren Beträge in umgekehrter
 Bandfolge als RGB mit Alpha. Die [acht Beispiele](docs/recipes/relief/scales.adoc)
 zeigen auch den Einfluss von Auflösung und Beobachterhöhe.
+
+### Erweiterte archäologische Reliefdarstellungen
+
+```sh
+terrain relief e4mstp dem.tif enhanced.tif
+terrain relief pca-multi-hillshade dem.tif scores.tif
+terrain relief pca-multi-hillshade dem.tif pc-rgb.tif --color
+terrain relief enhanced-prismatic-openness dem.tif prism.tif
+```
+
+[e4MSTP](docs/relief/e4mstp.adoc) kombiniert die drei MSTP-Skalen mit
+Neigung, Dominanz und zwei Horizontweiten.
+[PCA-Multi-Hillshade](docs/relief/pca-multi-hillshade.adoc) verdichtet
+16 Beleuchtungsrichtungen auf standardmässig drei Hauptkomponenten.
+Jeder Aufruf liest zuerst das ganze gewählte Höhenband, auch bei
+`--window`, `--bounds` und `--start-tile`. So bleibt die Farbskala über
+Kachelgrenzen hinweg gleich.
+[Enhanced Prismatic Openness](docs/relief/enhanced-prismatic-openness.adoc)
+überlagert drei farbige Schummerungen mit negativer und positiver Openness.
+Die [drei Beispiele](docs/recipes/relief/advanced.adoc) zeigen die Wirkung
+am gleichen Geländeausschnitt.
 
 Der [Etappenplan](docs/roadmap.md) beschreibt den weiteren Ausbau.

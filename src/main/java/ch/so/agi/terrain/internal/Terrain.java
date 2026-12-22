@@ -11,6 +11,7 @@ import ch.so.agi.terrain.morphometry.Morphometry.Edges;
 import ch.so.agi.terrain.morphometry.Morphometry.ElevationBand;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.concurrent.ExecutorService;
@@ -50,13 +51,18 @@ final class Terrain extends Calculation {
     }
 
     @Override RasterMetadata outputMetadata(Window window, double marker) throws IOException {
+        return outputMetadata(window, marker, op.type, op.bands);
+    }
+
+    RasterMetadata outputMetadata(Window window, double marker, SampleType type,
+            List<RasterMetadata.BandMetadata> bands) throws IOException {
         var output = elevation.horizontal(window);
-        if (op.type == SampleType.UInt8) {
-            return new RasterMetadata(output.width(), output.height(), op.type, 2,
+        if (type == SampleType.UInt8) {
+            return new RasterMetadata(output.width(), output.height(), type, 2,
                     RasterMetadata.Alpha.UNASSOCIATED, output.geoKeys(), elevation.metadata.rasterType(),
-                    Optional.of(output.reference()), OptionalDouble.empty(), op.bands);
+                    Optional.of(output.reference()), OptionalDouble.empty(), bands);
         }
-        return RasterMetadata.numeric(output, SampleType.Float64, OptionalDouble.of(marker), op.bands);
+        return RasterMetadata.numeric(output, SampleType.Float64, OptionalDouble.of(marker), bands);
     }
 
     RasterSamples compute(Window window) throws IOException {
