@@ -1819,3 +1819,90 @@ IDs, 684 interne Links ohne fehlende Ziele, alle 63 Bilder bytegleich
 zu den Quellen. JRuby/JFFI melden beim Start Warnungen zu Unsafe und
 nativem Zugriff. Geprüft auf macOS ARM64 mit lokalen Daten und einem
 lokalen HTTP-Testserver.
+
+## T8.0 – Konsolidierung
+
+[Umfang und Abnahme](roadmap.md#t80--konsolidierung). Vergleich mit
+einem separaten Export von `e8c9f7e` unter macOS ARM64 am 21. Dezember
+2026. Gradle 9.9.3, Temurin 25.0.5 für den Build, Temurin 21.0.10
+für die Aufrufer. Gemeinsame Optionen mit `RasterCli` und `raster --help`
+aus `raster-java` (`ba8ecb9`) abgeglichen. Band und Fenster beginnen bei
+0. Für die Ausgabe bleibt die Auswahl auf neue, dichte, verlustfreie
+Dateien beschränkt.
+
+### Was sich vereinfacht hat
+
+- [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java)
+  liest Argumente einmal ein. Pflichtangaben, optionale Werte und die
+  vier Schalter sind getrennt. Ein Befehl verwendet nur seine eigenen
+  Einstellungen. Fehler bei Zahlen nennen Option und Wert, bei Listen
+  das fehlerhafte Element. `--nodata NaN` bleibt gültig.
+- Die Einzelhilfe nennt die passenden Optionen, etwa `--weights` nur
+  beim gewichteten Mittel. Schattenmasken erfordern `--overview nearest`.
+  Simple Red Relief verwendet Alpha und weist `--nodata` bereits beim
+  Einlesen ab. Die sieben Gruppenhilfen nutzen dieselben Texte.
+- `TerrainWriter` prüft das explizite Arbeitsverzeichnis unabhängig von
+  der Blockgrösse. Bei 5 × 5, 256 × 256, 257 × 256 und 256 × 257 Zellen
+  führen fehlende Verzeichnisse und reguläre Dateien in Java und CLI
+  zum Fehler. Auch der Test mit entzogenen Schreibrechten lief. Bei
+  gültigem Verzeichnis sind die direkten und temporär berechneten
+  COGs bytegleich. Der Einblockfall benötigt keine Zwischenablage.
+- Die Reliefverfahren ermitteln das Gitter einheitlich. Beim mittleren
+  Hillshade entfällt eine Kopie der Winkel. Der Richtungsstapel behält
+  die Kopie für die Zuordnung von Bandnamen zu Richtungen. Profil,
+  Auslässe und Beobachter verwenden dieselbe Koordinatenprüfung.
+
+### Java-API und Parameter
+
+Alle 49 Verfahren mit Java-Aufrufen, CLI, Referenzeinträgen und Rezepten
+abgeglichen. Die 13 Varianten von `slope` und `writeSlope` führen bereits
+auf `Operation.slope`. `slope(dem, window)` genügt für Band 0.
+`slope(new ElevationBand(dem, 1), window, GradientMethod.HORN)` wählt
+Band 1 und Horn. `SlopeOptions` ergänzt Einheit, Überhöhung und Rand.
+Im Test mit dem um 8 m erhöhten Nordostnachbarn ergaben sich bei 1 m
+Zellweite 0° bzw. 54,735610317245346°. Die Rampe ergab 45° bzw. 100 %.
+
+Die Options-Records bündeln zusammengehörige fachliche Werte. Bei
+VAT delegieren die Presets auf dieselbe Berechnung mit 100, 0 oder
+50 % allgemeinem Anteil. D8 verarbeitet vor dem Ausschnitt das gesamte
+Netz. Die globale Verarbeitung bleibt vom lokalen Fensterpuffer getrennt.
+Es ergab sich kein begründeter Bedarf für einen neuen Parameter oder
+eine inkompatible Streichung. `javap -public -s` ergab identische
+Signaturen für alle 56 öffentlichen Typen einschliesslich verschachtelter
+Typen. Die gegen den alten Stand kompilierten Beispiele liefen mit den
+neuen JARs. Alle 14 Beispielprogramme auch neu übersetzt und ausgeführt.
+
+### Nachweise
+
+- `./gradlew --offline clean check installDist javadoc distZip docImages`
+  und nach dem Zusammenlegen zweier Tests nochmals `check installDist
+  distZip javadoc`. 292 JUnit-Fälle gegenüber 275 zuvor, keine Fehler
+  und keine übersprungenen Fälle.
+- Einzelhilfe und zulässige Optionen stimmen für alle 49 Befehle überein.
+  Zusätzlich je Befehl den ersten passenden Rezeptaufruf mit ungültigen
+  Werten bzw. doppelten Schaltern geprüft. 810 Kombinationen mit 93
+  verschiedenen Optionsnamen ergaben Exit-Code 1, leeres stdout, Diagnose
+  auf stderr und keine Zieldatei. Das prüft die Ablehnung. Für die
+  fachliche Wirkung gelten die einzelnen Verfahrens- und Vergleichstests.
+- Alle Bash-Beispiele aus den 14 Rezeptkapiteln je einmal mit der
+  Installation und der entpackten ZIP in frischen Verzeichnissen
+  ausgeführt. Je 157 CLI-Aufrufe für 49 Verfahren. Alle 225 Eingabe-
+  und Ergebnisdateien sowie die Textausgaben stimmen bytegenau mit
+  dem Ausgangsstand überein. Auch alle 61 unmittelbar zuordenbaren
+  Paare `name.tif` und `name-cli.tif` sind bytegleich.
+- `python3 src/test/reference/verify.py --relief` mit GDAL 3.12.3 und
+  RVT-Py 2.2.3 bestanden. Matplotlib 3.11.2 fehlte `cm.get_cmap`,
+  daher den Vergleich mit 3.10.8 ausgeführt. Combined VAT auf 50 500
+  gültigen Zellen ohne Abweichung. `--solar` mit GDAL 3.13.3, SciPy
+  1.18.1 und pvlib 0.16.2 bestanden. Bei 8640 Sonnenständen betrug
+  der grösste Winkelabstand 0,011724° gerundet.
+- Zwei Läufe von `./gradlew docImages` lieferten für alle 63 PNGs
+  identische SHA-256-Werte zum Ausgangsstand. [Thoth Biblios](../README.md#handbuch)
+  aus dem Arbeitsbaum gebaut. 155 eindeutige IDs, 684 interne Links
+  ohne fehlendes Ziel, 63 bytegleiche Bilder mit Alt-Text. 17 Verfahren
+  mit einem, 27 mit zwei und fünf mit drei verlinkten Rezepten.
+  SLF4J, JRuby und JFFI meldeten Startwarnungen.
+
+Die Rasterzugriffe und numerischen Verfahren blieben unverändert.
+Keine neuen Leistungsmessungen oder separaten GRASS- und WhiteboxTools-
+Läufe. Die dokumentierten Referenzunterschiede aus T4 gelten weiterhin.

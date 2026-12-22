@@ -11,7 +11,14 @@ Build from the repository root with JDK 25. The resulting JARs and CLI run on Ja
 ----
 ./gradlew check installDist
 build/install/terrain/bin/terrain --help
+build/install/terrain/bin/terrain relief --help
+build/install/terrain/bin/terrain relief svf --help
 ----
+
+Use the group help to compare commands. The last call lists only options
+for sky-view factor. Help works without a DEM. For example, `--radius`
+is required for `svf` and specifies a horizontal distance in metres.
+If a number cannot be parsed, the error identifies the option and the offending value.
 
 Look up commands, Java calls and defaults in the <<command-reference,command reference>>.
 

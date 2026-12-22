@@ -54,6 +54,12 @@ final class TerrainWriter {
     }
 
     void write() throws IOException {
+        if (target.cogTemp().isPresent()) {
+            var directory = target.cogTemp().get();
+            if (!Files.isDirectory(directory) || !Files.isWritable(directory)) {
+                throw new IOException("--cog-temp requires an existing writable directory: " + directory);
+            }
+        }
         try (var pool = workers == 1 ? null : Executors.newFixedThreadPool(workers)) {
             if (target.parts().isPresent()) {
                 writeParts(target.parts().get(), pool);

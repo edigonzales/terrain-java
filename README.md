@@ -89,6 +89,10 @@ Gradle-Modulmetadaten wieder herunter und vergleicht sie mit dem Build.
 
 ## Kommandozeile
 
+Mit `terrain --help` erhältst du die Gesamtübersicht. `terrain relief --help`
+zeigt die Verfahren einer Gruppe. `terrain relief svf --help` beschränkt
+sich auf die Eingaben und Optionen für den Sky-View Factor.
+
 ```sh
 build/install/terrain/bin/terrain morphometry slope dem.tif slope.tif
 build/install/terrain/bin/terrain morphometry slope dem.tif subset.tif --bounds 2600002,1199994,2600006,1199998
@@ -127,6 +131,8 @@ separate georeferenzierte Dateien und lässt vollständig ungültige Kerne aus.
 Nur dabei kannst du mit `--start-tile` ab einer bestimmten ID fortsetzen.
 Bei lokalen Verfahren mit COG-Übersichten vermeidet `--cog-temp` die zweite
 Berechnung durch eine temporäre BigTIFF-Datei im angegebenen Verzeichnis.
+Das Verzeichnis muss auch dann existieren und beschreibbar sein, wenn
+das Ergebnis in einen Block passt. In diesem Fall entfällt die Zwischendatei.
 
 ## Java-API
 

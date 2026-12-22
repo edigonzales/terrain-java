@@ -12,6 +12,7 @@ import ch.so.agi.raster.RasterReader;
 import ch.so.agi.raster.RasterSamples;
 import ch.so.agi.raster.RasterWriter;
 import ch.so.agi.raster.SampleType;
+import ch.so.agi.terrain.TerrainOutput;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
@@ -437,6 +438,39 @@ class MorphometryTest {
             for (int i = 0; i < 4; i++) {
                 var channel = new ElevationBand(reader, i);
                 assertThrows(IllegalArgumentException.class, () -> slope(channel, ALL));
+            }
+        }
+    }
+
+    @Test
+    void slopeOverloadsPreserveMethodBandAndOutput() throws IOException {
+        try (var reader = open(dem(9, 9, 1, BandMetadata.EMPTY), (x, y) -> x == 5 && y == 3 ? 8 : 0)) {
+            var band = new ElevationBand(reader, 0);
+            var horn = GradientMethod.HORN;
+            var options = new SlopeOptions(horn, SlopeUnit.DEGREE, 1, Edges.STRICT);
+            assertEquals(0, slope(reader, CENTRE).value(0));
+            assertEquals(0, slope(band, CENTRE).value(0));
+            double expected = 54.735610317245346;
+            assertEquals(expected, slope(reader, CENTRE, horn).value(0), TOLERANCE);
+            assertEquals(expected, slope(band, CENTRE, horn).value(0), TOLERANCE);
+            assertEquals(expected, slope(reader, CENTRE, options).value(0), TOLERANCE);
+            assertEquals(expected, slope(band, CENTRE, options).value(0), TOLERANCE);
+            var standard = dir.resolve("standard.tif");
+            var explicit = dir.resolve("explicit.tif");
+            writeSlope(reader, CENTRE, standard);
+            writeSlope(band, CENTRE, explicit);
+            assertEquals(-1, Files.mismatch(standard, explicit));
+            var reference = dir.resolve("reference.tif");
+            writeSlope(TerrainOutput.file(reference), band, CENTRE, options);
+            try (var written = RasterReader.open(reference)) {
+                assertEquals(expected, written.readBands(0, 0, 1, 1).value(0), TOLERANCE);
+            }
+            writeSlope(reader, CENTRE, horn, dir.resolve("a.tif"));
+            writeSlope(band, CENTRE, horn, dir.resolve("b.tif"));
+            writeSlope(reader, CENTRE, options, dir.resolve("c.tif"));
+            writeSlope(band, CENTRE, options, dir.resolve("d.tif"));
+            for (var name : List.of("a.tif", "b.tif", "c.tif", "d.tif")) {
+                assertEquals(-1, Files.mismatch(reference, dir.resolve(name)));
             }
         }
     }

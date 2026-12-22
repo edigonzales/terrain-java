@@ -45,7 +45,7 @@ record Illumination(List<BandMetadata> output, Sun[] lights, double[] weights, d
         if (angles.size() != weights.size()) {
             throw new IllegalArgumentException("Expected one weight per azimuth");
         }
-        Sun[] lights = directions(List.copyOf(angles), elevation);
+        Sun[] lights = directions(angles, elevation);
         double[] scaled = new double[lights.length];
         double max = 0;
         int i = 0;
@@ -66,15 +66,14 @@ record Illumination(List<BandMetadata> output, Sun[] lights, double[] weights, d
     }
 
     private static Sun[] directions(List<Double> angles, double elevation) {
-        if (angles.isEmpty()) throw new IllegalArgumentException("At least one azimuth is required");
         var seen = new HashSet<Double>();
         var lights = new Sun[angles.size()];
-        for (int i = 0; i < lights.length; i++) {
-            double angle = angles.get(i);
+        int i = 0;
+        for (double angle : angles) {
             if (!seen.add(angle == 0 ? 0 : angle)) {
                 throw new IllegalArgumentException("Duplicate azimuth " + angle);
             }
-            lights[i] = Sun.at(angle, elevation);
+            lights[i++] = Sun.at(angle, elevation);
         }
         return lights;
     }

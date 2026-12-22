@@ -105,8 +105,9 @@ public record TerrainOutput(Path path, Options writer, OptionalDouble noData, in
     }
 
     /**
-     * Compute each COG base block only once.
-     * @param directory existing scratch directory for computing the base only once when a COG needs overviews
+     * Compute each COG base block only once. The writer validates the directory even
+     * when the output fits in one block and no temporary file is needed.
+     * @param directory existing writable scratch directory
      * @return single-file COG output with temporary BigTIFF storage
      */
     public TerrainOutput withCogTemp(Path directory) {

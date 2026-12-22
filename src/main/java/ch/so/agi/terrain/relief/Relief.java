@@ -33,6 +33,10 @@ import java.util.stream.IntStream;
 public final class Relief {
     private Relief() {}
 
+    private static RasterGrid grid(ElevationBand dem) {
+        return RasterGrid.from(dem.source().metadata());
+    }
+
     /** Default single light from the northwest, in degrees. */
     public static final double SUN_AZIMUTH = 315;
     /** Default stack and mean, starting at north and spaced at 22.5 degrees. */
@@ -812,7 +816,7 @@ public final class Relief {
      */
     public static RasterSamples ambientOcclusion(ElevationBand dem, Window window,
             double radiusMetres, OcclusionOptions options) throws IOException {
-        return AmbientOcclusion.operation(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+        return AmbientOcclusion.operation(grid(dem), radiusMetres, options)
                 .compute(dem, window);
     }
 
@@ -841,7 +845,7 @@ public final class Relief {
      */
     public static void writeAmbientOcclusion(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, OcclusionOptions options) throws IOException {
-        AmbientOcclusion.operation(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+        AmbientOcclusion.operation(grid(dem), radiusMetres, options)
                 .write(dem, window, target);
     }
 
@@ -936,7 +940,7 @@ public final class Relief {
      */
     public static RasterSamples svf(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options) throws IOException {
-        return Horizon.svf(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+        return Horizon.svf(grid(dem), radiusMetres, options)
                 .compute(dem, window);
     }
 
@@ -965,7 +969,7 @@ public final class Relief {
      */
     public static void writeSvf(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options) throws IOException {
-        Horizon.svf(RasterGrid.from(dem.source().metadata()), radiusMetres, options)
+        Horizon.svf(grid(dem), radiusMetres, options)
                 .write(dem, window, target);
     }
 
@@ -1068,7 +1072,7 @@ public final class Relief {
      */
     public static RasterSamples asvf(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel) throws IOException {
-        return Horizon.asvf(RasterGrid.from(dem.source().metadata()), radiusMetres, options, azimuth, anisotropyLevel)
+        return Horizon.asvf(grid(dem), radiusMetres, options, azimuth, anisotropyLevel)
                 .compute(dem, window);
     }
 
@@ -1101,7 +1105,7 @@ public final class Relief {
      */
     public static void writeAsvf(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options, double azimuth, int anisotropyLevel) throws IOException {
-        Horizon.asvf(RasterGrid.from(dem.source().metadata()), radiusMetres, options, azimuth, anisotropyLevel)
+        Horizon.asvf(grid(dem), radiusMetres, options, azimuth, anisotropyLevel)
                 .write(dem, window, target);
     }
 
@@ -1196,7 +1200,7 @@ public final class Relief {
      */
     public static RasterSamples positiveOpenness(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options) throws IOException {
-        return Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, false)
+        return Horizon.openness(grid(dem), radiusMetres, options, false)
                 .compute(dem, window);
     }
 
@@ -1225,7 +1229,7 @@ public final class Relief {
      */
     public static void writePositiveOpenness(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options) throws IOException {
-        Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, false)
+        Horizon.openness(grid(dem), radiusMetres, options, false)
                 .write(dem, window, target);
     }
 
@@ -1320,7 +1324,7 @@ public final class Relief {
      */
     public static RasterSamples negativeOpenness(ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options) throws IOException {
-        return Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, true)
+        return Horizon.openness(grid(dem), radiusMetres, options, true)
                 .compute(dem, window);
     }
 
@@ -1349,7 +1353,7 @@ public final class Relief {
      */
     public static void writeNegativeOpenness(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, SkyViewOptions options) throws IOException {
-        Horizon.openness(RasterGrid.from(dem.source().metadata()), radiusMetres, options, true)
+        Horizon.openness(grid(dem), radiusMetres, options, true)
                 .write(dem, window, target);
     }
 
@@ -1498,7 +1502,7 @@ public final class Relief {
      */
     public static RasterSamples vat(ElevationBand dem, Window window,
             int generalOpacityPercent) throws IOException {
-        return Archaeology.vat(RasterGrid.from(dem.source().metadata()), generalOpacityPercent)
+        return Archaeology.vat(grid(dem), generalOpacityPercent)
                 .compute(dem, window);
     }
 
@@ -1525,7 +1529,7 @@ public final class Relief {
      */
     public static void writeVat(TerrainOutput target, ElevationBand dem, Window window,
             int generalOpacityPercent) throws IOException {
-        Archaeology.vat(RasterGrid.from(dem.source().metadata()), generalOpacityPercent)
+        Archaeology.vat(grid(dem), generalOpacityPercent)
                 .write(dem, window, target);
     }
 
@@ -1609,7 +1613,7 @@ public final class Relief {
      */
     public static RasterSamples simpleRedRelief(ElevationBand dem, Window window,
             double radiusMetres) throws IOException {
-        return Archaeology.simpleRedRelief(RasterGrid.from(dem.source().metadata()), radiusMetres)
+        return Archaeology.simpleRedRelief(grid(dem), radiusMetres)
                 .compute(dem, window);
     }
 
@@ -1636,7 +1640,7 @@ public final class Relief {
      */
     public static void writeSimpleRedRelief(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres) throws IOException {
-        Archaeology.simpleRedRelief(RasterGrid.from(dem.source().metadata()), radiusMetres)
+        Archaeology.simpleRedRelief(grid(dem), radiusMetres)
                 .write(dem, window, target);
     }
 
@@ -1861,7 +1865,7 @@ public final class Relief {
      */
     public static RasterSamples skyIllumination(ElevationBand dem, Window window,
             double radiusMetres, SkyIlluminationOptions options) throws IOException {
-        return Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, null)
+        return Horizon.skyIllumination(grid(dem), radiusMetres, options, null)
                 .compute(dem, window);
     }
 
@@ -1890,7 +1894,7 @@ public final class Relief {
      */
     public static void writeSkyIllumination(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, SkyIlluminationOptions options) throws IOException {
-        Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, null)
+        Horizon.skyIllumination(grid(dem), radiusMetres, options, null)
                 .write(dem, window, target);
     }
 
@@ -1936,7 +1940,7 @@ public final class Relief {
      */
     public static RasterSamples skyIllumination(ElevationBand dem, Window window,
             double radiusMetres, SkyIlluminationOptions options, Shadow shadow) throws IOException {
-        return Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, Objects.requireNonNull(shadow))
+        return Horizon.skyIllumination(grid(dem), radiusMetres, options, Objects.requireNonNull(shadow))
                 .compute(dem, window);
     }
 
@@ -1967,7 +1971,7 @@ public final class Relief {
      */
     public static void writeSkyIllumination(TerrainOutput target, ElevationBand dem, Window window,
             double radiusMetres, SkyIlluminationOptions options, Shadow shadow) throws IOException {
-        Horizon.skyIllumination(RasterGrid.from(dem.source().metadata()), radiusMetres, options, Objects.requireNonNull(shadow))
+        Horizon.skyIllumination(grid(dem), radiusMetres, options, Objects.requireNonNull(shadow))
                 .write(dem, window, target);
     }
 
@@ -2053,7 +2057,7 @@ public final class Relief {
      */
     public static RasterSamples localDominance(ElevationBand dem, Window window,
             LocalDominanceOptions options) throws IOException {
-        return Landforms.localDominance(RasterGrid.from(dem.source().metadata()), options)
+        return Landforms.localDominance(grid(dem), options)
                 .compute(dem, window);
     }
 
@@ -2080,7 +2084,7 @@ public final class Relief {
      */
     public static void writeLocalDominance(TerrainOutput target, ElevationBand dem, Window window,
             LocalDominanceOptions options) throws IOException {
-        Landforms.localDominance(RasterGrid.from(dem.source().metadata()), options)
+        Landforms.localDominance(grid(dem), options)
                 .write(dem, window, target);
     }
 
@@ -2166,7 +2170,7 @@ public final class Relief {
      */
     public static RasterSamples msrm(ElevationBand dem, Window window,
             MsrmOptions options) throws IOException {
-        return Landforms.msrm(RasterGrid.from(dem.source().metadata()), options)
+        return Landforms.msrm(grid(dem), options)
                 .compute(dem, window);
     }
 
@@ -2193,7 +2197,7 @@ public final class Relief {
      */
     public static void writeMsrm(TerrainOutput target, ElevationBand dem, Window window,
             MsrmOptions options) throws IOException {
-        Landforms.msrm(RasterGrid.from(dem.source().metadata()), options)
+        Landforms.msrm(grid(dem), options)
                 .write(dem, window, target);
     }
 
@@ -2279,7 +2283,7 @@ public final class Relief {
      */
     public static RasterSamples mstp(ElevationBand dem, Window window,
             MstpOptions options) throws IOException {
-        return Landforms.mstp(RasterGrid.from(dem.source().metadata()), options)
+        return Landforms.mstp(grid(dem), options)
                 .compute(dem, window);
     }
 
@@ -2306,7 +2310,7 @@ public final class Relief {
      */
     public static void writeMstp(TerrainOutput target, ElevationBand dem, Window window,
             MstpOptions options) throws IOException {
-        Landforms.mstp(RasterGrid.from(dem.source().metadata()), options)
+        Landforms.mstp(grid(dem), options)
                 .write(dem, window, target);
     }
 
@@ -2395,7 +2399,7 @@ public final class Relief {
      */
     public static RasterSamples mstpColor(ElevationBand dem, Window window,
             MstpOptions options, double lightness) throws IOException {
-        return Landforms.mstpColor(RasterGrid.from(dem.source().metadata()), options, lightness)
+        return Landforms.mstpColor(grid(dem), options, lightness)
                 .compute(dem, window);
     }
 
@@ -2424,7 +2428,7 @@ public final class Relief {
      */
     public static void writeMstpColor(TerrainOutput target, ElevationBand dem, Window window,
             MstpOptions options, double lightness) throws IOException {
-        Landforms.mstpColor(RasterGrid.from(dem.source().metadata()), options, lightness)
+        Landforms.mstpColor(grid(dem), options, lightness)
                 .write(dem, window, target);
     }
 }

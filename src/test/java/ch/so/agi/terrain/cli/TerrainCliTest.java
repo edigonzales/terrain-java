@@ -19,9 +19,12 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -69,6 +72,76 @@ class TerrainCliTest {
         assertEquals(1, run("morphometry", "slope", "input.tif", "--unknown"));
         assertEquals(0, out.size());
         assertTrue(err.toString().contains("Usage"));
+    }
+
+    @Test
+    void eachCommandDocumentsExactlyItsOptions() {
+        assertEquals(0, run("--help"));
+        var commands = Pattern.compile("(?m)^terrain ([a-z]+) ([a-z-]+) ").matcher(out.toString());
+        var option = Pattern.compile("--[a-z][a-z0-9-]*");
+        var names = new HashSet<String>();
+        while (commands.find()) {
+            String group = commands.group(1), command = commands.group(2);
+            assertTrue(names.add(group + " " + command));
+            assertEquals(0, run(group, command, "--help"));
+            assertEquals(0, err.size());
+            var text = out.toString();
+            assertTrue(text.startsWith("terrain " + group + " " + command + " "), text);
+            var documented = option.matcher(text).results().map(m -> m.group()).collect(Collectors.toSet());
+            assertEquals(TerrainCli.allowedOptions(group, command), documented, command);
+        }
+        assertEquals(49, names.size());
+    }
+
+    @Test
+    void helpDistinguishesCommandsAndOverviewFilters() {
+        assertEquals(0, run("morphometry", "aspect", "--help"));
+        assertFalse(out.toString().contains("--unit"));
+        assertFalse(out.toString().contains("--z-factor"));
+        assertEquals(0, run("relief", "svf", "--help"));
+        assertFalse(out.toString().contains("--weights"));
+        assertFalse(out.toString().contains("--rays"));
+        assertEquals(1, out.toString().lines().filter(line -> line.contains("--radius")).count());
+        assertEquals(0, run("relief", "mean-hillshade", "--help"));
+        assertTrue(out.toString().contains("--weights"));
+        assertEquals(0, run("solar", "shadow-mask", "--help"));
+        assertTrue(out.toString().contains("--overview nearest"));
+        assertFalse(out.toString().contains("average"));
+        assertEquals(0, run("solar", "irradiance", "--help"));
+        assertTrue(out.toString().contains("--overview nearest|average"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"morphometry,tpi,--radius,nonsense", "morphometry,slope,--z-factor,Infinity",
+            "relief,svf,--directions,1.5", "relief,multi-hillshade,--azimuths,'0,bad,180'",
+            "morphometry,slope,--tile,'16,x'", "morphometry,slope,--start-tile,21474836480000000000",
+            "morphometry,slope,--nodata,invalid", "morphometry,slope,--threads,1e0"})
+    void malformedNumberNamesOptionAndBadValue(String group, String command, String key, String value) throws IOException {
+        var target = dir.resolve("bad.tif");
+        var args = new ArrayList<>(List.of(group, command, ramp(), target.toString(), key, value));
+        if (command.equals("svf")) args.addAll(List.of("--radius", "2"));
+        assertEquals(1, run(args.toArray(String[]::new)));
+        var message = err.toString();
+        String invalid = switch (key) {
+            case "--azimuths" -> "bad";
+            case "--tile" -> "x";
+            default -> value;
+        };
+        assertTrue(message.contains(key) && message.contains("found " + invalid), message);
+        assertEquals(0, out.size());
+        assertFalse(Files.exists(target));
+    }
+
+    @Test
+    void syntaxErrorsPrecedeInputAccess() {
+        assertEquals(1, run("relief", "svf", "missing.tif", "output.tif"));
+        assertTrue(err.toString().contains("--radius"));
+        for (var options : List.of("--weights 1", "--radius --band 1", "--radius 3 --radius 4", "--rays 3")) {
+            var args = ("relief svf missing.tif output.tif " + options).split(" ");
+            assertEquals(1, run(args));
+            assertTrue(err.toString().contains(args[4]), err.toString());
+            assertFalse(err.toString().contains("missing.tif"));
+        }
     }
 
     @ParameterizedTest
@@ -347,8 +420,13 @@ class TerrainCliTest {
         Path a = dir.resolve("default.tif"), b = dir.resolve("explicit.tif");
         assertEquals(0, run("morphometry", "slope", input, a.toString()));
         assertEquals(0, run("morphometry", "slope", input, b.toString(), "--band", "0",
-                "--unit", "degree", "--method", "zevenbergen-thorne", "--z-factor", "1"));
-        try (var first = RasterReader.open(a); var second = RasterReader.open(b)) {
+                "--unit", "degree", "--method", "zevenbergen-thorne", "--z-factor", "1e0", "--nodata", "NaN"));
+        var percent = dir.resolve("percent.tif");
+        assertEquals(0, run("morphometry", "slope", input, percent.toString(), "--unit", "percent"));
+        try (var first = RasterReader.open(a); var second = RasterReader.open(b); var ratio = RasterReader.open(percent)) {
+            assertEquals(45, first.readBands(4, 4, 1, 1).value(0), 1e-12);
+            assertEquals(100, ratio.readBands(4, 4, 1, 1).value(0), 1e-12);
+            assertEquals("percent", ratio.metadata().bands().getFirst().unit().orElseThrow());
             assertArrayEquals(first.readBands(0, 0, 9, 9).doubles(), second.readBands(0, 0, 9, 9).doubles());
             assertEquals(first.metadata().bands(), second.metadata().bands());
             assertEquals(first.metadata().geoReference(), second.metadata().geoReference());

@@ -17,9 +17,11 @@ import java.nio.file.StandardWatchEventKinds;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TerrainOutputTest {
@@ -54,6 +56,52 @@ class TerrainOutputTest {
         var stream = new PrintStream(log);
         assertEquals(code, TerrainCli.run(args.toArray(String[]::new), stream, stream), args + " " + log);
         return log.toString();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5,5", "256,256", "257,256", "256,257"})
+    void cogTempIsValidatedEvenWithoutOverviews(int width, int height) throws IOException {
+        create(width, height, (x, y, w, h) -> new RasterSamples(SampleType.Float64, w * h));
+        var output = dir.resolve("slope.tif");
+        var window = new Window(0, 0, width, height);
+        var flags = "--cog --tile 256,256";
+        var scratch = Files.createDirectory(dir.resolve("scratch"));
+        var direct = dir.resolve("direct.tif");
+        run(0, "morphometry slope", direct, flags);
+        try (var dem = RasterReader.open(input())) {
+            var target = TerrainOutput.file(output).withWriter(new RasterWriter.Options(
+                    RasterWriter.Container.BIGTIFF, true, TiffCompression.DEFLATE, 3, 256, 256,
+                    RasterWriter.Overview.NEAREST, false));
+            for (var invalid : List.of(dir.resolve("missing"), input())) {
+                var bad = target.withCogTemp(invalid);
+                var failure = assertThrows(IOException.class, () -> Morphometry.writeSlope(
+                        bad, new ElevationBand(dem, 0), window, Morphometry.SlopeOptions.DEFAULT));
+                var error = run(1, "morphometry slope", output, flags + " --cog-temp " + invalid);
+                for (String message : List.of(failure.getMessage(), error)) {
+                    assertTrue(message.contains("--cog-temp") && message.contains(invalid.toString()), message);
+                }
+                assertFalse(Files.exists(output));
+            }
+        }
+        assertFalse(Files.exists(dir.resolve("missing")));
+        run(0, "morphometry slope", output, flags + " --cog-temp " + scratch);
+        assertEquals(-1, Files.mismatch(direct, output));
+        try (var files = Files.list(scratch)) { assertEquals(0, files.count()); }
+    }
+
+    @Test
+    void cogTempWithoutWritePermission() throws IOException {
+        var scratch = Files.createDirectory(dir.resolve("readonly"));
+        Assumptions.assumeTrue(scratch.toFile().setWritable(false, false));
+        try {
+            Assumptions.assumeFalse(Files.isWritable(scratch));
+            hill();
+            var output = dir.resolve("slope.tif");
+            assertTrue(run(1, "morphometry slope", output, "--cog --cog-temp " + scratch).contains("--cog-temp"));
+            assertFalse(Files.exists(output));
+        } finally {
+            scratch.toFile().setWritable(true);
+        }
     }
 
     @ParameterizedTest

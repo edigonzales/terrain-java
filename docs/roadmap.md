@@ -10,6 +10,9 @@ sowie [HAND und Mehrfachabfluss](#t62--erweiterte-hydrologie).
 [T6.1](#t61--geomorphons-und-geländemassstäbe) ergänzt Geomorphons und TPI für mehrere Radien.
 [T7](#t7--schatten-und-solarenergie) ergänzt fünf Verfahren für Sonnenstand,
 Schatten, potenzielle Sonnenscheindauer, Strahlungsleistung und Energie.
+[T8.0](#t80--konsolidierung) ist für alle 49 Verfahren
+[abgenommen](implementation-log.md#t80--konsolidierung). T8.1 bis T8.4
+beschreiben den weiteren Ausbau.
 Es gelten die [Projektregeln](../AGENTS.md)
 und vier Skills.
 
@@ -58,6 +61,11 @@ für zusätzliche Klassen oder Module.
 | [T6.1](#t61--geomorphons-und-geländemassstäbe) | Geomorphons und Mehrskalenanalyse | T1, T2.2 |
 | [T6.2](#t62--erweiterte-hydrologie) | Höhe über dem Gewässer (HAND) und Mehrfachabfluss (MFD) | T5.1, T5.2 |
 | [T7](#t7--schatten-und-solarenergie) | Schatten, Sonnenstand, potenzielle Sonnenscheindauer und Einstrahlung | T1, T2.1, T2.4, T4 |
+| [T8.0](#t80--konsolidierung) | Java-API und CLI vereinfachen, Parameter, Ausgabe und Dokumentation prüfen | T0–T7 |
+| [T8.1](#t81--erweiterte-archäologische-reliefdarstellungen) | e4MSTP, PCA-Multi-Hillshade und Enhanced Prismatic Openness | T8.0, T2.1, T2.2, T2.4 |
+| [T8.2](#t82--gewässerlinien-strahler-ordnung-und-fliessweglänge) | Gewässerlinien, Strahler-Ordnung und Fliessweglänge aus D8 | T8.0, T5.1, T5.2 |
+| [T8.3](#t83--erweiterte-sichtbarkeit) | Minimale sichtbare Zielhöhe und visuelle Exposition | T8.0, T4 |
+| [T8.4](#t84--globale-hydrologie-für-grosse-datenbestände) | D8-Akkumulation mit begrenztem Arbeitsspeicher und temporären Dateien | T8.0, T5.1 |
 
 ## Was aus terrainvis bleibt
 
@@ -1951,9 +1959,9 @@ Openness bei 10 Zellen und Stufe 0, Dominanz und Skalen wie oben,
 Helligkeit 0,9. Am Prüfpunkt ergab RVT-Py für MSTP RGB (122, 59, 34),
 für das separate Rezept (90, 2, 3). Bei der Abnahme auch den Bildausschnitt,
 die Zwischenebenen und die gültige gemeinsame Fläche vergleichen.
-Einen eigenen Befehl erst nach Klärung des Referenzrezepts und einer
-separaten Entscheidung einplanen. PCA-Multi-Hillshade und erweiterte
-prismatische Openness bleiben ebenfalls offen.
+[T8.1](#t81--erweiterte-archäologische-reliefdarstellungen) greift die
+Klärung des Referenzrezepts, PCA-Multi-Hillshade und erweiterte
+prismatische Openness auf.
 
 ### 9. Reihenfolge und Abnahme
 
@@ -3196,7 +3204,7 @@ Alle vier verwenden dieselbe Geländeoberfläche und dieselbe Geometrie.
 Die Einzelabfrage muss für jedes Zellzentrum die Klasse des Viewsheds
 reproduzieren. Die kumulative Rechnung muss sich aus den Einzelrastern
 erklären lassen. Minimale sichtbare Zielhöhe und visuelle Exposition
-bleiben Erweiterungen für konkrete Planungsfälle. Sonnenstand und
+folgen in [T8.3](#t83--erweiterte-sichtbarkeit). Sonnenstand und
 Schattenmasken gehören zu [T7](#t7--schatten-und-solarenergie).
 
 ### 1. Bestand und Entscheidung für das Geländemodell
@@ -4190,8 +4198,9 @@ entscheiden die Aufrufenden. Kein automatisches Füllen oder Durchbrechen.
 Das Netz ist ein Raster potenzieller Abflusswege. Die Schwelle entscheidet,
 wo ein Gerinne beginnt. Der TWI beschreibt die topografische Neigung zur
 Vernässung. Daraus lassen sich weder Abflussmengen noch Überflutungstiefen
-ableiten. Gewässerlinien, Strahler-Ordnung, HAND und Mehrfachabfluss
-gehören nicht zu T5.2.
+ableiten. HAND und Mehrfachabfluss gehören zu [T6.2](#t62--erweiterte-hydrologie),
+Gewässerlinien und Strahler-Ordnung zu
+[T8.2](#t82--gewässerlinien-strahler-ordnung-und-fliessweglänge).
 
 ### 1. Aufrufe und Parameter
 
@@ -5014,8 +5023,9 @@ die spezifische Fläche zusammen mit der Neigung in `twi`.
 Die Wahl der Oberfläche bleibt sichtbar. Kein automatisches Füllen,
 Durchbrechen, Ausrichten der Raster oder Ableiten eines Gewässernetzes. Die Ergebnisse
 beschreiben das vorgegebene Gelände. Sie liefern weder Wasserstände noch
-Überflutungstiefen oder Abflussmengen. D-Infinity, Strahler-Ordnung,
-Fliessweglänge, Senkenspeicher und Einbrennen von Gewässern bleiben offen.
+Überflutungstiefen oder Abflussmengen. Strahler-Ordnung und Fliessweglänge
+folgen in [T8.2](#t82--gewässerlinien-strahler-ordnung-und-fliessweglänge).
+D-Infinity, Senkenspeicher und Einbrennen von Gewässern bleiben offen.
 
 ### 1. Aufrufe und Parameter
 
@@ -5972,3 +5982,304 @@ prüfen. [Gemeinsame Abnahme](#gemeinsame-abnahme) mit Gradle, Javadoc,
 installierter CLI und entpackter ZIP unter Java 21. Ergebnisse,
 Messungen und offene Grenzen im [Etappenprotokoll](implementation-log.md)
 festhalten. Erst danach den Umsetzungsstand oben aktualisieren.
+
+## T8.0 – Konsolidierung
+
+**Abgenommen am 21. Dezember 2026.** Die vier Befunde am Ausgangsstand
+sind behoben. [Ergebnisse und Grenzen](implementation-log.md#t80--konsolidierung).
+
+**Ziel.** Die 49 Verfahren sollen sich in Java und über die CLI einfacher
+aufrufen, prüfen und erklären lassen. Gültige Aufrufe, Rechenergebnisse,
+Dateiformate und Standardwerte bleiben erhalten. Bei fehlerhaften Eingaben
+soll klar sein, welches Argument zu ändern ist. Kein neues Geländeverfahren.
+
+### 1. Ausgangslage und Prüfumfang
+
+Ausgangsstand `e8c9f7e`. Vor dem ersten Umbau die vorhandenen Tests und
+Beispiele als Vergleich laufen lassen. Die folgenden Fälle gezielt ergänzen.
+
+| Beobachtung am Ausgangsstand | Erwartetes Ergebnis |
+|---|---|
+| `morphometry aspect --help` zeigt auch `--unit` und `--z-factor`. `relief svf --help` nennt unter anderem `--weights`, `--rays` und mehrere Bedeutungen von `--radius`. | Die Einzelhilfe nennt genau die zulässigen Optionen und ihre Bedeutung für diesen Aufruf. |
+| `morphometry tpi` mit `--radius nonsense` meldet nur `For input string: "nonsense"`. | Die Meldung enthält den Optionsnamen, den Wert und die erwartete Eingabe. |
+| `--cog-temp` mit fehlendem Verzeichnis gelingt bei einem kleinen Fenster. Bei Übersichten nennt der Fehler einen zufällig erzeugten Unterpfad. | Derselbe Pfad führt in beiden Fällen zu einem Fehler mit `--cog-temp` und dem angegebenen Verzeichnis. |
+| Die gemeinsame Hilfe zu `--overview` lässt Schattenmasken in der Liste der Einschränkungen aus. | Bei `solar shadow-mask` ist nur `nearest` zulässig und dokumentiert. |
+
+Alle sieben Fachgebiete durchgehen. Je Verfahren den kurzen Java-Aufruf,
+die Variante mit eigenen Parametern, Ausgabe, CLI, Tests und Rezept
+nebeneinander prüfen. Abweichungen mit einem konkreten Aufruf belegen.
+
+| Fachgebiet | Anzahl | Besonderer Prüfpunkt |
+|---|---:|---|
+| Morphometrie | 9 | Überladungen für Quelle und Band, Gradient, Ränder, TPI mit einem oder mehreren Radien |
+| Relief | 15 | Bedeutungen von Radius und Richtungen, Verfahrenswahl, Presets, numerische und farbige Ergebnisse |
+| Veränderung | 2 | Alte und neue Quelle, Höhenbezug, Raster gegenüber Bilanz |
+| Vermessung | 4 | Koordinaten, Einheiten, CSV-Spalten, Gültigkeit an Lücken |
+| Sichtbarkeit | 4 | Einzelabfrage und Raster, Zielhöhe, Reichweite, Erdkrümmung |
+| Hydrologie | 10 | Globale Quelle und Ausgabefenster, Einheiten, Bandwahl für TWI und HAND |
+| Solarenergie | 5 | Sonnenstand ohne Raster, Zeitpunkt und Intervall, Strahlungsanteile und Masken |
+
+### 2. Java-API und interne Vereinfachung
+
+1. Öffentliche Typen, Methoden, Options-Records und Vorgaben pro Fachgebiet
+   erfassen. Als ersten Fall die 13 Methoden `slope` und `writeSlope` in
+   [Morphometry](../src/main/java/ch/so/agi/terrain/morphometry/Morphometry.java)
+   verfolgen. Welchen Aufruf braucht man für Band 0, für ein anderes Band,
+   für eine Methodenwahl und für die Dateiausgabe? Je Fall den kürzesten
+   eindeutigen Aufruf zeigen und mit der vollständigen Variante vergleichen.
+2. Überladungen mit derselben Bedeutung an eine Implementierung delegieren.
+   Fachliche Vorgaben und gültige Kombinationen gehören in die Java-API.
+   Etwa `SlopeOptions.DEFAULT` und `VatPreset.COMBINED` bis zu den
+   CLI-Aufrufen verfolgen. Bei jedem Record prüfen, welche zusammengehörigen
+   Werte und Regeln er tatsächlich kapselt. Getrennte Optionen für fachlich
+   unterschiedliche Verfahren beibehalten.
+3. Für jeden einstellbaren Wert prüfen, ob er Aussage, Reproduzierbarkeit
+   oder Aufwand beeinflusst. Fehlende Wahlmöglichkeiten mit Anwendungsfall,
+   Einheit und Testfall im Etappenprotokoll benennen. Implementierungsdetails
+   intern lassen. Keine neuen Schalter allein für eine symmetrische API.
+4. Interne Aufrufwege an Neigung, VAT und D8-Akkumulation vergleichen.
+   Doppelte Prüfungen und reine Weiterleitungen ohne Aufgabe entfernen.
+   Fensterpuffer, globale Abhängigkeiten, Abbruch und Bereinigung beim
+   Schreiben jeweils beim zuständigen Code belassen. Keine gemeinsame
+   Basisklasse für alle Verfahren und keine neue Abhängigkeit einführen.
+5. Öffentliche Signaturen einschliesslich verschachtelter Typen vor und
+   nach dem Umbau mit `javap -public -s` vergleichen. Bestehende Java-21-
+   Beispiele gegen das alte JAR übersetzen und mit dem neuen ausführen,
+   dann neu übersetzen. Fehlende Aufrufer im Repository belegen keine
+   externe Nichtnutzung. Vorschläge für inkompatible Streichungen mit
+   Ersatzaufruf separat festhalten.
+
+### 3. Parameter und CLI
+
+Die Parametertabellen von T0 bis T7 gelten weiter. T8.0 führt keine neuen
+Optionen ein. Für die gemeinsamen Fälle gelten folgende Prüfvorgaben.
+Schreibweise und Argumentfolge mit `RasterCli` und `raster --help`
+abgleichen (Vergleichsstand `ba8ecb9`). Abweichungen im Funktionsumfang,
+etwa ausschliesslich verlustfreie Ausgabe, ausdrücklich erklären.
+
+| Java | CLI | Bedeutung, Werte und Kombinationen | Vorgabe |
+|---|---|---|---|
+| `ElevationBand` bzw. Bandindex | `--band` | Eine Rasterquelle, ganzzahlig von 0 bis Bandzahl minus 1 | 0 |
+| Bandindex je Quelle | `--old-band`, `--new-band` / `--sca-band`, `--slope-band` / `--dem-band`, `--direction-band`, `--stream-band` | Änderung / TWI / HAND. Jede Quelle unabhängig wie oben, kein gemeinsames `--band` | je 0 |
+| `RasterGrid.Window` | `--window` | Spalte, Zeile ab 0 und positive Breite, Höhe in Pixeln innerhalb der Quelle | ganze Quelle |
+| `RasterGrid.Bounds` zur Fensterwahl | `--bounds` | West, Süd, Ost, Nord in Quellkoordinaten, positive Überdeckung. Schliesst `--window` aus | ganze Quelle |
+| `Edges.EXTRAPOLATE` | `--compute-edges` | Schalter bei unterstützten Gradienten. Nur am Quellrand linear fortsetzen. Lücken bleiben ungültig | aus |
+| `RasterWriter.Options` | `--tile`, `--cog` | Breite,Höhe in Pixeln, positive Vielfache von 16. COG quadratisch bis 1024 | `256,256`, COG aus |
+| `RasterWriter.Overview` | `--overview` | Nur mit `--cog`. `nearest`, bei geeigneten numerischen Bändern auch `average` gemäss [Ausgabetabelle](output.adoc) | `nearest` |
+| `TerrainOutput.withCogTemp` | `--cog-temp` | Bestehendes beschreibbares Verzeichnis, nur für eine einzelne COG-Datei, schliesst `--tile-files` aus | aus |
+
+**Umsetzung in [TerrainCli](../src/main/java/ch/so/agi/terrain/cli/TerrainCli.java).**
+
+1. In `TerrainCliTest` und den Tests je Fachgebiet zuerst die gültigen
+   Aufrufe festhalten. Die Fälle ohne Raster (`position`), mit einer,
+   zwei und drei Quellen sowie Berichte ohne Ausgabepfad abdecken.
+   `rasterInputs`, `report` und `firstOption` für die Positionsargumente nutzen.
+2. Die heute auf `OPTIONS` und den zweiten `switch` in `execute` verteilte
+   Zulassung der Optionen pro Befehl zusammenführen. Eingabe, Ausschnitt
+   und Schreiboptionen nur dort ergänzen, wo sie gelten. Argumente einmal
+   lesen, doppelte, unbekannte und unvollständige Angaben vor dem Öffnen
+   der Quellen ablehnen. `--cog`, `--color`, `--compute-shadow` und
+   `--compute-edges` verbrauchen keinen Folgewert.
+3. Zahlen über die vorhandenen Helfer `integer` und `decimal` einlesen,
+   wo ganze bzw. endliche Zahlen verlangt sind. Bei Listen auch das
+   fehlerhafte Element nennen. Negative Koordinaten, Exponentialschreibweise
+   und `--nodata NaN` erhalten. Fachliche Grenzen und Kombinationen über
+   die jeweiligen Java-Methoden und Records prüfen.
+4. Die Einzelhilfe aus kurzen gemeinsamen und verfahrensspezifischen
+   Texten zusammensetzen. Gruppenhilfe und Gesamthilfe verwenden dieselben
+   Texte. Gleiche Namen wie `--method` oder `--radius` im jeweiligen
+   Kontext erklären. Keine zweite Optionsbeschreibung in einer externen
+   Datei pflegen. Hilfe funktioniert ohne Eingaben und ohne Datei-I/O.
+5. Je Befehl die angebotenen Optionen mit den zulässigen vergleichen.
+   Dazu Positiv- und Negativfälle unabhängig vom Parser formulieren.
+   Etwa `--weights` bei `mean-hillshade`, Ablehnung bei `svf`.
+   `--method horn` bei `slope`, Ablehnung bei `tri`. Ein Bericht darf
+   keine Schreiboptionen anbieten. Gültige Hilfe liefert 0 und stdout,
+   Bedienfehler liefern 1 und eine verständliche Meldung auf stderr.
+
+### 4. Verzeichnis für die COG-Ausgabe
+
+Den Fehler aus T2.5 unabhängig vom CLI-Umbau beheben. Reproduktion mit
+[Solothurn](../examples/fixtures/solothurn.tif) (290 × 242 Zellen) aus
+dem Projektverzeichnis mit einem neuen, leeren Arbeitsverzeichnis.
+
+```bash
+work=$(mktemp -d)
+terrain=build/install/terrain/bin/terrain
+dem=examples/fixtures/solothurn.tif
+"$terrain" morphometry slope "$dem" "$work/small.tif" --window 5,5,5,5 \
+  --format bigtiff --cog --predictor 3 --cog-temp "$work/missing"
+"$terrain" morphometry slope "$dem" "$work/full.tif" \
+  --format bigtiff --cog --predictor 3 --cog-temp "$work/missing"
+```
+
+Bisher liefert der erste Aufruf 0 und schreibt `small.tif`, der zweite
+liefert 1. Nach der Korrektur müssen beide mit 1 enden. Das Verzeichnis
+bleibt leer. Den gleichen Fall in Java mit geöffneter Quelle `dem`,
+dem jeweiligen `window` und einem neuen Ziel `path` prüfen.
+
+```java
+var options = new RasterWriter.Options(RasterWriter.Container.BIGTIFF, true,
+        TiffCompression.DEFLATE, 3, 256, 256, RasterWriter.Overview.NEAREST, false);
+var target = TerrainOutput.file(path).withWriter(options).withCogTemp(work.resolve("missing"));
+Morphometry.writeSlope(target, new ElevationBand(dem, 0), window, SlopeOptions.DEFAULT);
+```
+
+- [TerrainOutput](../src/main/java/ch/so/agi/terrain/TerrainOutput.java)
+  prüft weiterhin Kombinationen ohne Dateizugriff. In
+  [TerrainWriter.write](../src/main/java/ch/so/agi/terrain/internal/TerrainWriter.java)
+  ein explizites Verzeichnis vor dem ersten Block und vor der Wahl des
+  Schreibwegs mit `Files.isDirectory` und `Files.isWritable` prüfen.
+  Bei Fehler `IOException` mit Option und Pfad auslösen.
+- Bei gültigem Pfad und höchstens einem Block direkt schreiben. Keine
+  Probe- oder Zwischendatei anlegen. Erst für Übersichten die Basis
+  wie bisher einmal schreiben. Ein späterer I/O-Fehler, etwa durch
+  Rechteentzug oder Platzmangel, muss weiterhin zum Abbruch führen.
+  Vorhandene Ziele schützen und die eigene Zwischenablage entfernen.
+- [TerrainOutputTest](../src/test/java/ch/so/agi/terrain/cli/TerrainOutputTest.java)
+  um synthetische Raster ergänzen. Bei `--tile 256,256` die Grössen
+  5 × 5, 256 × 256, 257 × 256 und 256 × 257 prüfen. Jeweils fehlendes
+  Verzeichnis, reguläre Datei und gültiges Verzeichnis durchspielen.
+  Fehlende Schreibrechte nur dort testen, wo der Prozess sie tatsächlich
+  entzogen bekommt. Übersprungene Fälle ausweisen.
+- Mit und ohne Zwischenablage Basis, Übersichten, Metadaten und Masken
+  vergleichen. Abbruch, bestehendes Ziel, `--tile-files` und fehlendes
+  `--cog` als Gegenproben behalten. Die Verzeichnisregel in Javadoc,
+  CLI-Hilfe und [Handbuch](output.adoc) gleich beschreiben.
+
+### 5. Umsetzung und Abnahme
+
+1. **Vergleichsstand sichern.** Die 49 Befehle aus Abschnitt 1 mit
+   öffentlichen Aufrufen und Rezepten abgleichen. Pro Parameter vorhandene
+   Tests für Vorgabe, Wirkung und Fehler prüfen. Eine Textfundstelle
+   allein belegt keine Wirkung. Fehlende Fälle in die vorhandenen
+   JUnit-Klassen aufnehmen, etwa die Bandwahl pro Quelle mit verschiedenen
+   Zellwerten oder 45° gegenüber 100 % bei gleicher Neigung.
+2. **COG-Korrektur isolieren.** Abschnitt 4 mit Java und CLI absichern.
+   Anschliessend die CLI schrittweise je Fachgebiet vereinfachen. Zuerst
+   Morphometrie und Relief, danach die fünf übrigen Gruppen. Gruppen-
+   und Einzelhilfe sowie fehlerhafte Eingaben nach jedem Schritt prüfen.
+3. **Java vereinfachen.** Die in Abschnitt 2 belegten Doppelungen einzeln
+   entfernen. Nach jedem Eingriff die betroffenen Verfahren gegen den
+   Ausgangsstand vergleichen. Zahlen, Masken, Einheiten, Bandreihenfolge,
+   CSV und Kachelgrenzen müssen gleich bleiben. Bei verändertem Zugriff
+   auf Raster die betroffene Messung aus T2.5 bzw. der Fachetappe unter
+   gleichen Bedingungen wiederholen und Laufzeit, Heap und RSS festhalten.
+4. **Dokumentation synchronisieren.** README, Javadoc, CLI-Hilfe,
+   [Einstieg](getting-started.adoc), Referenz und [Rezepte](recipes/index.adoc)
+   nachführen. Je Verfahren ein bis drei bebilderte Beispiele. Alle Java-
+   Beispiele und CLI-Rezepte mit frischen Ausgabepfaden ausführen und
+   entsprechende Resultate vergleichen. Am Ausgangsstand sind es 63 PNGs.
+   Sämtliche Bilder zweimal mit `./gradlew docImages` erzeugen, Dateiliste
+   und SHA-256 vergleichen. [Biblios lokal bauen](../README.md#handbuch)
+   und Anker, gegenseitige Links, Abbildungen, Einheiten und Werte prüfen.
+5. **Gesamtabnahme.** Mit JDK 25 `./gradlew clean check installDist javadoc distZip`
+   ausführen. Installierte CLI und entpackte ZIP unter Java 21 prüfen.
+   `python3 src/test/reference/verify.py --relief` und
+   `python3 src/test/reference/verify.py --solar` in den jeweiligen
+   Referenzumgebungen laufen lassen. Die [gemeinsame Abnahme](#gemeinsame-abnahme)
+   gilt auch hier. Im [Etappenprotokoll](implementation-log.md) die
+   tatsächlichen Vereinfachungen, geänderten Fehlermeldungen, verbleibenden
+   Abweichungen und ungeprüften Fälle dokumentieren.
+
+Die folgenden Etappen lassen sich unabhängig voneinander beauftragen.
+
+## T8.1 – Erweiterte archäologische Reliefdarstellungen
+
+**Ziel.** Zuerst e4MSTP als nachvollziehbare Kombination bestehender
+Verfahren prüfen. Danach PCA-Multi-Hillshade und Enhanced Prismatic
+Openness jeweils separat fachlich abgrenzen.
+
+- **e4MSTP.** Den [Vorversuch aus T2.4](#8-vorversuche-und-externe-referenzen)
+  reproduzieren. In RVT-Py 2.2.3 scheiterte der direkte Aufruf beim
+  Maskieren. Das Kachelrezept ergab am Prüfpunkt RGB (90, 2, 3), das
+  bisherige MSTP (122, 59, 34). Vor einem neuen Befehl das massgebende
+  Rezept festlegen. Skalen, Neigung, beide SVF, Openness, Dominanz,
+  Normalisierung, Mischreihenfolge und gemeinsame Gültigkeit offenlegen.
+  Das bestehende MSTP unverändert lassen.
+- **PCA-Multi-Hillshade.** Richtungsstapel aus T2.1 nutzen. Bezugsfläche
+  der Statistik, Zentrierung, Komponentenwahl, Vorzeichen und Verhalten
+  bei gleichen Eigenwerten festlegen. Eine Kachelgrenze darf die
+  Farbdarstellung nicht verändern.
+- **Enhanced Prismatic Openness.** Richtungen, Radien, Winkelkonvention,
+  Kanalzuordnung und Unterschiede zur bisherigen Openness vorab mit
+  einer reproduzierbaren Referenz klären.
+
+**Abnahme.** Ebene, Graben und Wall sowie denselben Solothurn-Ausschnitt
+mit mehreren Kachelgrössen prüfen. Gültigkeit und numerische Zwischenwerte
+vor dem fertigen Bild vergleichen. Eine einzelne RGB-Probe reicht für
+die Freigabe eines Rezepts nicht aus.
+
+## T8.2 – Gewässerlinien, Strahler-Ordnung und Fliessweglänge
+
+**Ziel.** Aus dem D8-Richtungsraster von T5.1 und der binären
+[Gewässermaske](hydrology/streams.adoc) von T5.2 ein gerichtetes Netz
+ableiten. Beide Eingaben müssen dasselbe Gitter haben. Bänder getrennt
+wählen. Lücken, unterbrochene Gerinne und ungültige Pfeile explizit behandeln.
+
+1. Linien entlang der Zellzentren an Quellen, Zusammenflüssen und Auslässen
+   teilen. Stabile Abschnittskennungen, Fliessrichtung, Anschluss und
+   Koordinaten für Java und eine einfache tabellarische Ausgabe festlegen.
+   Keine eigene Vektorformatbibliothek.
+2. Strahler-Ordnung am vollständigen Netz bestimmen. Quellen beginnen bei 1.
+   Treffen mindestens zwei Zuflüsse der höchsten Ordnung zusammen, steigt
+   diese um eins. Sonst gilt die höchste eingehende Ordnung.
+3. Zuerst die horizontale Fliessweglänge ab einer Zelle bis zum Auslass
+   in Metern planen. Für Diagonalen beide Zellweiten berücksichtigen.
+   Länge im gesamten D8-Gitter und Länge eines Gewässerabschnitts klar
+   unterscheiden. Ausschnitte begrenzen erst die Ausgabe.
+
+**Abnahme.** Y-Netz mit zwei Zuflüssen der Ordnung 1, danach ein weiterer
+Zufluss der Ordnung 1. Die Hauptlinie hat nach beiden Zusammenflüssen
+Ordnung 2. Auf einem 3 × 4-m-Gitter misst ein diagonaler Schritt 5 m,
+der Auslass hat Restlänge 0 m. Linienanschlüsse, Einzelzellen, getrennte
+Gebiete und einen Zyklus ausserhalb des Ausgabefensters prüfen.
+
+## T8.3 – Erweiterte Sichtbarkeit
+
+**Ziel.** Zuerst die minimale sichtbare Zielhöhe über dem Gelände in
+Metern bestimmen. Danach visuelle Exposition für einen konkreten
+Planungsfall definieren.
+
+- Die bilineare Oberfläche und die Sichtlinie von [T4](#t4--sichtbarkeit)
+  verwenden. Beobachterhöhe, Reichweite, Erdkrümmung und Refraktion
+  gleich behandeln. Bereits sichtbarer Boden ergibt 0 m. Fehlende Daten
+  und Ziele ausser Reichweite getrennt kennzeichnen. Eine Tangente bleibt
+  sichtbar. Die Mindesthöhe entlang des gesamten Strahls bestimmen.
+- Für Exposition zuerst die fachliche Frage, Bezugsgrösse, Gewichtung,
+  Einheit und den Umgang mit fehlenden Beobachtern festlegen. Wenn das
+  Ergebnis allein die Zahl sichtbarer Beobachter ist, genügt der
+  bestehende kumulative Viewshed.
+
+**Abnahme.** Beim Grat aus T4 liegen Auge und Zielboden auf 100 m. Der
+Grat erreicht nach 10 m eine Höhe von 110 m. In 20 m Entfernung müssen
+19 m Zielhöhe verdeckt und 20 m sichtbar sein. Ergebnis mit
+`lineOfSight` gegenprüfen. Zusätzlich eine Diagonale mit einem Maximum
+zwischen Zellzentren, eine Lücke und eine Reichweitengrenze prüfen.
+Die [bekannten Referenzunterschiede](implementation-log.md#t4--sichtbarkeit)
+bei der Auswertung berücksichtigen.
+
+## T8.4 – Globale Hydrologie für grosse Datenbestände
+
+**Ziel.** Als ersten Anwendungsfall die [D8-Akkumulation](hydrology/flow-accumulation.adoc)
+aus einem vorhandenen Richtungsraster mit begrenztem Arbeitsspeicher
+berechnen. Die bisherige Berechnung im Speicher bleibt der Vergleichsfall.
+
+1. Den Speicherbedarf von Richtungen, Zuflusszahlen, Warteschlange und
+   Summen aus T5.1 messen. Festlegen, welche Daten auf Platte liegen,
+   wie viel Arbeitsspeicher der Aufrufer vorgeben kann und wie Bedarf,
+   freier Platz und temporäres Verzeichnis geprüft werden.
+2. Zuflüsse über beliebig viele Blockgrenzen verfolgen. Ein fester
+   Randpuffer reicht dafür nicht aus. Die gesamte Quelle einschliesslich
+   getrennter Gebiete auf ungültige Ziele und Zyklen prüfen. Bei Abbruch,
+   Platzmangel und I/O-Fehlern Zwischenstände bereinigen und das Ziel schützen.
+3. Erst nach diesem Nachweis über weitere globale Verfahren entscheiden.
+   Keine allgemeine Verarbeitungsplattform vorab bauen.
+
+**Abnahme.** Eine lange Kette, ein verzweigtes Einzugsgebiet und einen
+blockübergreifenden Zyklus prüfen. Bei einer Kette mit n Zellen muss
+der Auslass einschliesslich seiner eigenen Zelle n Beiträge erhalten.
+Alle Einheiten, Masken und Ausschnitte bei wechselnden Blockgrössen mit
+T5.1 vergleichen. Einen Lauf oberhalb der bisherigen Speichergrenze mit
+festem Heap nachweisen. Eingabegrösse, Heap, maximalen RSS, temporären
+Platzbedarf und Laufzeit protokollieren.

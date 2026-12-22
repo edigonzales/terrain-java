@@ -43,8 +43,11 @@ A direct COG with overviews requests the base twice.
 Global <<hydrology,hydrology>> commands compute the full result once
 per invocation, including when resuming, and copy windows for each
 request. Streams and TWI compute each requested window locally.
-With `--cog-temp`, allow space for a full uncompressed BigTIFF rounded up
-to block boundaries (8 bytes per numeric sample or 4 per RGBA pixel).
+For a single COG, `--cog-temp` and Java's `TerrainOutput.withCogTemp`
+require an existing writable directory. The writer checks it even when
+the result fits in one block. In that case it writes directly.
+For larger results, allow space for a full uncompressed BigTIFF rounded
+up to block boundaries (8 bytes per numeric sample or 4 per RGBA pixel).
 Both methods also need room beside the target for the new file and temporary
 overviews. Each complete file is published atomically using a hard link.
 Existing files are never replaced.
